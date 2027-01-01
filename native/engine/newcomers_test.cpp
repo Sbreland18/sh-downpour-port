@@ -501,7 +501,22 @@ namespace
             in(op, u"m_PawnArchetype") = nullptr, text(op, u"m_PawnArchetypeName") = PathOf(machine, s.like), AskForNewcomer(machine, state, op);
             Expect(in(op, u"m_PawnArchetype") == s.like, "or looked for");
             in(op, u"m_PawnArchetype") = nullptr, text(op, u"m_PawnArchetypeName") = PathOf(machine, s.place);
-            Expect(fails([&] { AskForNewcomer(machine, state, op); }, "not in memory yet") && !in(op, u"m_PawnArchetype"), "or loaded");
+            Expect(fails([&] { AskForNewcomer(machine, state, op); }, "without a game that can load"), "a game that cannot load anything");
+            std::u16string asked;
+            std::vector<std::function<void(ScriptObject*)>> comes_later;
+            state.load_package = [&](const std::u16string& package, const std::function<void(ScriptObject*)>& then) { asked = package, comes_later.push_back(then); };
+            const auto waiting = [&] { return list(loader, u"m_CallbackHolders").count; };
+            const int32_t before = waiting();
+            AskForNewcomer(machine, state, op);
+            const int32_t asks = count(op, u"m_UniqueLoadingID");
+            Expect(asks > 0 && asks == count(loader, u"m_IDCounter") && asked.ends_with(u"_SF") && waiting() == before + 1 && !in(op, u"m_PawnArchetype"), "or loaded");
+            comes_later.back()(nullptr);
+            Expect(waiting() == before && count(op, u"m_UniqueLoadingID") == asks, "a package that cannot be read tells nobody");
+            AskForNewcomer(machine, state, op);
+            ForgetRequest(machine, state, count(op, u"m_UniqueLoadingID")), comes_later.back()(s.like);
+            Expect(waiting() == before && !in(op, u"m_PawnArchetype"), "nor one that nobody waits for any more");
+            count(loader, u"m_IDCounter") = INT32_MAX, AskForNewcomer(machine, state, op);
+            Expect(count(loader, u"m_IDCounter") == 1, "numbers begin again");
             state.subsystems.clear(), AskForNewcomer(machine, state, op);
             Expect(!in(op, u"m_PawnArchetype"), "if something can load them");
         }
@@ -538,7 +553,8 @@ namespace
             Expect(!all[0].ticks && !all[0].keeps_sounding, "or all");
             ScriptObject &hammer = make(u"SHGame.SHPawnBogeymanBase");
             named(hum, u"DataName") = name(u"AttackSlam"), in(holder_, u"Owner") = &hammer;
-            Expect(fails([&] { StartSocketEffects(machine, p.state, holder_, {}); }, "hammer"), "a wave of a hammer is not written"), in(holder_, u"Owner") = nullptr;
+            StartSocketEffects(machine, p.state, holder_, {});
+            Expect(Inside(machine, hammer, u"m_EffectInstance").Get<int32_t>(u"Dummy") == 0, "without a blow his hammer makes no wave"), in(holder_, u"Owner") = nullptr;
             StartSocketEffects(machine, p.state, make(u"SHGame.SocketDataInstanceComponent"), {}), RemoveSocketEffects(machine, p.state, holder_);
             Expect(!p.state.socket_effects.contains(&holder_), "in the end there are none");
         }

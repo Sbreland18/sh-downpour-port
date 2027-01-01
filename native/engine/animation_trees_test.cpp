@@ -787,7 +787,8 @@ int main()
         kind(walking, u"PawnState") = 11;
         const int special = refused([&] { start(scene); });
         in(graph, u"m_InitialState") = &busy;
-        Expect(special == 1 && refused([&] { start(scene); }) == 1, "states that are not written");
+        const int thrown = refused([&] { start(scene); });
+        Expect(special == 0 && thrown == 1, "a state for somebody who is not there");
         in(graph, u"m_InitialState") = nullptr, start(scene);
         const bool no_first = !in(scene, u"m_ActiveState") && !in(scene, u"m_TransitionState");
         in(scene, u"m_AnimGraph") = nullptr, start(scene);

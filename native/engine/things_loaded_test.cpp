@@ -41,7 +41,7 @@ namespace
         words.Structure("Way", "one: SplineComponent ConnectTo"), cls("SplineActor", actor, "list-Way: Connections");
         const char* const kShared = "flag: CastShadow bCastDynamicShadow bForceDirectLightMap BlockRigidBody bAcceptsDynamicLights Channels: LightingChannels one: PhysMaterialOverride";
         cls("TerrainComponent", root, kShared + std::string(" whole: SectionBaseX SectionBaseY SectionSizeX SectionSizeY"));
-        cls("Terrain", actor, "things: TerrainComponents bytes: InfoData flag: bCastShadow bCastDynamicShadow bForceDirectLightMap bBlockRigidBody bAcceptsDynamicLights Channels: LightingChannels "
+        cls("Terrain", actor, "things: TerrainComponents flag: bCastShadow bCastDynamicShadow bForceDirectLightMap bBlockRigidBody bAcceptsDynamicLights Channels: LightingChannels "
                               "one: TerrainPhysMaterialOverride whole: MaxTesselationLevel CollisionTesselationLevel NumVerticesX NumVerticesY");
         cls("SceneCaptureReflectActor", actor, "one: SceneCapture StaticMesh ReflectMaterialInst"), cls("SceneCaptureReflectComponent", root, "one: TextureTarget"), cls("StaticMeshComponent", root, "things: Materials");
         words.Structure("Painted", "name: ParameterName one: ParameterValue"), cls("MaterialInstanceConstant", root, "one: Parent list-Painted: TextureParameterValues");
@@ -180,7 +180,7 @@ namespace
             put(ground, u"TerrainComponents", &seen), put(ground, u"TerrainComponents", static_cast<ScriptObject*>(nullptr)), put(ground, u"TerrainComponents", &hole);
             whole(ground, u"NumVerticesX") = 5, whole(ground, u"NumVerticesY") = 3, whole(ground, u"MaxTesselationLevel") = 2;
             for (int32_t i = 0; i < 15; i++)
-                put(ground, u"InfoData", uint8_t(i % 5 >= 2 || i == 1));
+                state.grounds[&ground].places.push_back(uint8_t(i % 5 >= 2 || i == 1));
             for (ScriptObject* o : { &seen, &hole })
                 whole(*o, u"SectionSizeX") = whole(*o, u"SectionSizeY") = 1;
             whole(hole, u"SectionBaseX") = 2, whole(hole, u"SectionBaseY") = 1;
@@ -189,7 +189,7 @@ namespace
             loaded(ground);
             Expect(things(ground, u"Components") == All{ &other } && things(ground, u"TerrainComponents") == All{ &seen, nullptr, nullptr } && whole(ground, u"CollisionTesselationLevel") == 2, "ground without its holes");
             Expect(yes(seen, u"CastShadow") && yes(seen, u"BlockRigidBody") && !yes(hole, u"bCastDynamicShadow") && in(seen, u"PhysMaterialOverride") == &made_of && Inside(machine, seen, u"LightingChannels").Get<bool>(u"Static"), "its pieces are like it");
-            whole(seen, u"SectionBaseX") = 90, ResizeArray(ElementOf(machine, ground, u"InfoData"), list(ground, u"InfoData"), 3);
+            whole(seen, u"SectionBaseX") = 90, state.grounds[&ground].places.resize(3);
             bool refused = false;
             try { loaded(ground); } catch (const ScriptError&) { refused = true; }
             Expect(refused, "a piece outside of the ground");

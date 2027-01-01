@@ -307,7 +307,7 @@ namespace
             RemoveActor(machine, p.state, *in(taken, u"m_Pickup")), off(taken);
             Expect(byte(taken, u"m_State") == kGone && !in(taken, u"m_Pickup") && !yes(taken, u"m_Enabled"), "nor one whose thing has gone");
             ScriptObject& page = place(l, u"SHGame.SHPickupFactory_Mystery", kThing, nullptr);
-            Expect(fails([&] { on(page); }, "pages of the diary"), "pages are not written yet");
+            Expect(fails([&] { on(page); }, "without the class of its film"), "a page needs something that shows it");
         }
 
         // ---- The steps of scripts ----

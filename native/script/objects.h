@@ -136,6 +136,7 @@ namespace Native
         std::byte* data = nullptr;
         bool loaded = false;
         size_t engine_data = 0; // bytes after the variables, which the class's own code reads
+        size_t early_data = 0;  // where a few classes' own code reads something before the variables
         bool singular = false;       // a singular function runs, and others on this object do nothing meanwhile
         bool pending_kill = false;
         bool is_template = false;    // a class's default object, or one that others are copied from

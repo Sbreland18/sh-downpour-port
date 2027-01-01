@@ -195,6 +195,19 @@ namespace Native
         return value.Get<uint8_t>(u"Type") == kWhole ? value.Get<int32_t>(u"Value1") : 0;
     }
 
+    std::u16string PlayerText(ScriptMachine& m, EngineState& state, int32_t which)
+    {
+        ScriptObject* const settings = SettingsOfPlayer(m, state);
+        const std::optional<Place> place = settings ? Find(m, *settings, which) : std::nullopt;
+        if (!place)
+            return {};
+        const Members value = place->one.Inside(u"Data");
+        if (place->kind.Get<uint8_t>(u"MappingType") != kRaw || value.Get<uint8_t>(u"Type") != kText)
+            throw NotWritten("what a setting says that is no text");
+        const auto text = state.setting_texts.find({ settings, which });
+        return text != state.setting_texts.end() ? text->second : std::u16string();
+    }
+
     bool ChangeSetting(ScriptMachine& m, ScriptObject& settings, int32_t which, int32_t value) { return Change(m, settings, which, kWhole, value); }
     bool ChangeSetting(ScriptMachine& m, ScriptObject& settings, int32_t which, float value) { return Change(m, settings, which, kFraction, value); }
 

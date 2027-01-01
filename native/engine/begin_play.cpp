@@ -3,6 +3,7 @@
 #include "ai_orders.h"
 #include "animation_stages.h"
 #include "animations.h"
+#include "bone_meshes.h"
 #include "character_parts.h"
 #include "components.h"
 #include "diary.h"
@@ -11,13 +12,18 @@
 #include "graded_sounds.h"
 #include "level_steps.h"
 #include "marks.h"
+#include "particles.h"
 #include "menu_water.h"
 #include "newcomers.h"
 #include "pickup_places.h"
 #include "pickups.h"
+#include "pushed_things.h"
 #include "reach.h"
 #include "sequences.h"
 #include "solid_bodies.h"
+#include "sounds.h"
+#include "ultraviolet.h"
+#include "value_lines.h"
 #include "volumes.h"
 
 #include <algorithm>
@@ -84,6 +90,20 @@ namespace Native
             return true;
         }
 
+        std::vector<ScriptObject*> MeshesOf(ScriptMachine& m, const ScriptArray& actors) // 82B1EDD0
+        {
+            std::vector<ScriptObject*> meshes;
+            for (int32_t i = actors.count; i-- > 0;)
+                if (ScriptObject* const actor = m.Use(At(actors, i)))
+                {
+                    const ScriptArray& parts = Field<ScriptArray>(m, *actor, u"Components");
+                    for (int32_t k = parts.count; k-- > 0;)
+                        if (ScriptObject* const mesh = As(m, m.Use(At(parts, k)), u"Engine.MeshComponent"))
+                            meshes.push_back(mesh);
+                }
+            return meshes;
+        }
+
         void InitActions(ScriptMachine& m, EngineState& state, ScriptObject& place) // 82B1C408, 82B1D448
         {
             bool& valid = Field<bool>(m, place, u"m_Valid");
@@ -112,6 +132,105 @@ namespace Native
                     if (!At(path, i))
                         valid = false;
             }
+        }
+
+        // ---- Older places for actions ----
+
+        void InitPlace(ScriptMachine& m, EngineState& state, ScriptObject& place) // 82B195E8
+        {
+            KeepInSaves(m, state, place, u"SHGame.ActionPointSaveData");
+            if (!Field<ScriptObject*>(m, place, u"m_InteractionEntry"))
+                m.Warn("a place for actions without a way to come to it");
+            const auto fits = [&](ScriptObject& offer) { // function 284
+                if (Is(m, offer, u"SHGame.OfferTrajectory")) // 82B1C088
+                    return (Field<ScriptObject*>(m, offer, u"m_Trajectory") = As(m, &place, u"SHGame.ActionPointMoveOnTrajectory")) != nullptr;
+                if (Is(m, offer, u"SHGame.OfferInteractionHidespot")) // 82B1B0B0
+                    return (Field<ScriptObject*>(m, offer, u"HSpot") = As(m, &place, u"SHGame.Hidespot")) != nullptr;
+                if (IsAny(m, offer, { u"SHGame.OfferExamine", u"SHGame.OfferInventoryOpen", u"SHGame.OfferSimpleActionPointUse" })) // 82B1BEC0
+                    Field<ScriptObject*>(m, offer, u"m_ActionPoint") = &place;
+                return true;
+            };
+            ScriptArray& offers = Field<ScriptArray>(m, place, u"m_OfferInteractions");
+            for (int32_t i = offers.count; i-- > 0;)
+                if (ScriptObject* const offer = m.Use(At(offers, i)); !offer || !fits(*offer))
+                    RemoveFromArray(ElementOf(m, place, u"m_OfferInteractions"), offers, i, 1);
+            ScriptArray& points = Field<ScriptArray>(m, place, u"InteractionPoints");
+            for (int32_t i = points.count; i-- > 0;)
+                if (!At(points, i))
+                    RemoveFromArray(ElementOf(m, place, u"InteractionPoints"), points, i, 1);
+            if (const std::vector<ScriptObject*> meshes = MeshesOf(m, Field<ScriptArray>(m, place, u"m_XActors")); !meshes.empty())
+            {
+                if (!state.touched)
+                    throw ScriptError("something that glows without what makes it glow");
+                MayGlow(m, state, *state.touched, place, meshes);
+                Field<bool>(m, place, u"m_Reg4Effects") = true;
+            }
+        }
+        void InitHiding(ScriptMachine& m, ScriptObject& place) // the rest of 82B1D168: how each kind of person moves there
+        {
+            bool& valid = Field<bool>(m, place, u"m_Valid");
+            if (!valid)
+                return;
+            const auto complete = [&](const char16_t* list, std::initializer_list<const char16_t*> names) {
+                const ScriptArray& all = Field<ScriptArray>(m, place, list);
+                for (int32_t i = 0; i < all.count; i++)
+                    if (std::ranges::any_of(names, [&](const char16_t* name) { return InList(m, place, list, all, i).Get<ScriptName>(name) == ScriptName{}; }))
+                        valid = false;
+            };
+            complete(u"m_DataHide", { u"m_AnimEnter", u"m_AnimIdle", u"m_AnimLeave", u"m_AnimTakeOut" });
+            complete(u"m_DataPull", { u"m_AnimTakeOut" });
+            if (!valid)
+                m.Warn("a place to hide without all of its animations");
+        }
+
+        // ---- Heavy things to push ----
+
+        void InitPushed(ScriptMachine& m, EngineState& state, ScriptObject& object) // 82B2FDA8
+        {
+            constexpr uint8_t kBlocksAll = 2, kNoPhysics = 0;
+            const auto make = [&](const char16_t* name, const char16_t* cls) -> ScriptObject& {
+                ScriptObject* const one = m.MakeObject(m.Program().Find(cls), &object, {}, nullptr);
+                return *(Field<ScriptObject*>(m, object, name) = one);
+            };
+            // 82B301F8: its mesh
+            if (ScriptObject*& before = Field<ScriptObject*>(m, object, u"m_SkelMesh"); m.Use(before))
+                DetachFrom(m, state, object, *before), before = nullptr;
+            if (ScriptObject* const shape = Of(m, object, u"m_AssetModel"))
+            {
+                ScriptObject& mesh = make(u"m_SkelMesh", u"SHGame.PushableObjectSkelComp");
+                Field<ScriptObject*>(m, mesh, u"SkeletalMesh") = shape;
+                Field<ScriptObject*>(m, mesh, u"PhysicsAsset") = Of(m, object, u"m_AssetPhysics");
+                for (const char16_t* on : { u"CollideActors", u"BlockActors", u"BlockZeroExtent", u"BlockNonZeroExtent", u"CanBlockCamera", u"BlockRigidBody", u"bNotifyRigidBodyCollision" })
+                    Field<bool>(m, mesh, on) = true;
+                SetLightEnvironment(m, state, mesh, Of(m, object, u"m_DynLightEnv"));
+                AttachToActor(m, state, object, &mesh);
+                FindHolds(m, state, object);
+                MarkActor(m, state, object, Change::Everything);
+                if (state.playing)
+                {
+                    if (!state.touched)
+                        throw ScriptError("something that glows without what makes it glow");
+                    ScriptObject* const all[] = { &mesh };
+                    MayGlow(m, state, *state.touched, object, all);
+                }
+                GiveBoneBodies(m, state, mesh, true);
+                Field<float>(m, mesh, u"PhysicsWeight") = 0.0f;
+                HoldBones(m, state, mesh);
+                Field<uint8_t>(m, object, u"CollisionType") = kBlocksAll;
+                Field<ScriptObject*>(m, object, u"CollisionComponent") = &mesh;
+            }
+            ScriptObject& sound = make(u"m_AudioComponent", u"SHGame.SHAudioComponent");
+            Field<ScriptObject*>(m, sound, u"SoundCue") = nullptr;
+            Field<bool>(m, sound, u"bUseOwnerLocation") = true, Field<bool>(m, sound, u"bAutoPlay") = Field<bool>(m, sound, u"bAutoDestroy") = false;
+            AttachToActor(m, state, object, &sound);
+
+            Field<Vector>(m, object, u"PrevLocation") = Field<Vector>(m, object, u"Location");
+            Field<float>(m, object, u"m_MaterialCheckTime") = 0.0f;
+            Field<bool>(m, object, u"m_IsMoving") = Field<bool>(m, object, u"m_IsRotating") = false;
+            Field<int32_t>(m, object, u"m_BuffIdx") = Field<int32_t>(m, object, u"m_BuffNum") = 0;
+            Field<Vector>(m, object, u"Velocity") = {};
+            SetPhysics(m, state, object, kNoPhysics);
+            KeepInSaves(m, state, object, u"SHGame.PushableObjectSaveData");
         }
 
         // ---- Things that break after some blows ----
@@ -291,13 +410,24 @@ namespace Native
             AppendNew(m, *page, u"Objectives", &objective);
         }
 
-        // Function 888 of an SHGame.SHUVLightActor, 82C32AD8: how strongly its marks can be seen
-        void ShowMarks(ScriptMachine& m, ScriptObject& marks, float strength)
+        // 82C31A08: a plane that looks like fog takes over what its actor says about it. The actor's own script does not begin.
+        void BeginFogPlane(ScriptMachine& m, EngineState& state, ScriptObject& actor)
         {
-            Field<float>(m, marks, u"UVLightIntensity") = strength;
-            ScriptObject* const material = Of(m, Needed(Of(m, marks, u"Decal")), u"DecalMaterial");
-            if (material && Is(m, *material, u"Engine.MaterialInstance"))
-                SetMaterialNumber(m, *material, m.NameFrom(u"UVIntensity"), strength);
+            ScriptObject& plane = Needed(Of(m, actor, u"FogPlane"));
+            ScriptObject *const now = MaterialOf(m, plane, 0), *own = As(m, now, u"Engine.MaterialInstanceConstant");
+            if (!own) // 82C31938
+            {
+                own = m.MakeObject(m.Program().Find(u"Engine.MaterialInstanceConstant"), &actor, {}, nullptr);
+                Field<ScriptObject*>(m, *own, u"Parent") = now; // function 436
+                PaintMesh(m, state, plane, 0, own);
+                MarkActor(m, state, actor, Change::Place);
+            }
+            SetMaterialNumber(m, *own, m.NameFrom(u"Density"), Field<float>(m, actor, u"FogStrength"));
+            SetMaterialNumber(m, *own, m.NameFrom(u"DepthBlend"), -Field<float>(m, actor, u"DepthBlend"));
+            SetMaterialNumber(m, *own, m.NameFrom(u"MaxFogIntensity"), Field<float>(m, actor, u"MaxFogIntensity"));
+            const Vector& colour = Field<Vector>(m, actor, u"FogColor");
+            SetMaterialColour(m, *own, m.NameFrom(u"Color"), { colour.x, colour.y, colour.z, 1.0f });
+            MarkActor(m, state, actor, Change::Place);
         }
     }
 
@@ -373,6 +503,56 @@ namespace Native
             FindBase(m, state, actor);
     }
 
+    void ShowGlass(ScriptMachine& m, EngineState& state, ScriptObject& glass)
+    {
+        constexpr uint8_t kNoCollision = 1, kBlocksAll = 2;
+        if (ScriptObject* const body = state.playing ? Of(m, glass, u"CollisionComponent") : nullptr)
+        {
+            SetBlockBodies(m, state, *body, false);
+            SetCollision(m, state, glass, false, false, true);
+            Field<ScriptObject*>(m, glass, u"CollisionComponent") = nullptr;
+            Field<uint8_t>(m, glass, u"CollisionType") = kNoCollision;
+        }
+        ScriptObject*& mesh = Field<ScriptObject*>(m, glass, u"m_Mesh");
+        if (m.Use(mesh))
+            DetachFrom(m, state, glass, *mesh);
+        const bool whole = Field<int32_t>(m, glass, u"m_Durability") >= 0;
+        ScriptObject* const shape = Inside(m, glass, u"m_Assets").Get<ScriptObject*>(whole ? u"m_MeshNormal" : u"m_MeshBroken");
+        if (!shape)
+            mesh = nullptr;
+        else if (!mesh)
+        {
+            mesh = m.MakeObject(m.Program().Find(u"Engine.StaticMeshComponent"), &glass, {}, nullptr);
+            Field<bool>(m, *mesh, u"bCastDynamicShadow") = Field<bool>(m, *mesh, u"CastShadow") = false;
+        }
+        if (!mesh)
+            return;
+        ChangeStaticMesh(m, state, *mesh, shape);
+        SetLightEnvironment(m, state, *mesh, Of(m, glass, u"LightEnvironment"));
+        AttachToActor(m, state, glass, mesh);
+        if (!whole || !state.playing)
+            return;
+        Field<uint8_t>(m, glass, u"CollisionType") = kBlocksAll, Field<ScriptObject*>(m, glass, u"CollisionComponent") = mesh;
+        SetCollision(m, state, glass, true, true, false);
+        ScriptObject& body = Needed(Of(m, glass, u"CollisionComponent"));
+        Field<bool>(m, body, u"BlockZeroExtent") = Field<bool>(m, body, u"BlockNonZeroExtent") = true;
+        MakeBody(m, state, body, true);
+        SetBlockBodies(m, state, body, true);
+    }
+
+    void StrikeGlass(ScriptMachine& m, EngineState& state, ScriptObject& glass, int32_t damage)
+    {
+        if ((Field<int32_t>(m, glass, u"m_Durability") -= damage) >= 0)
+            return;
+        ShowGlass(m, state, glass);
+        const Members made_of = Inside(m, glass, u"m_Assets");
+        const Vector at = Field<Vector>(m, glass, u"Location");
+        if (ScriptObject* const info = WorldInfo(state))
+            if (ScriptObject* const pool = As(m, Of(m, *info, u"MyEmitterPool"), u"SHGame.SHEmitterPool"))
+                SpawnEffect(m, state, *pool, made_of.Get<ScriptObject*>(u"m_EffectGfx"), at, Field<Rotator>(m, glass, u"Rotation"));
+        PlayFor(m, state, glass, made_of.Get<ScriptObject*>(u"m_EffectSfx"), at, true, false);
+    }
+
     void InitEntity(ScriptMachine& m, EngineState& state, ScriptObject& entity)
     {
         if (!As(m, m.Use(Field<ScriptObject*>(m, Needed(WorldInfo(state)), u"Game")), u"SHGame.SHGameInfo")) // 82B2C398 has a list of those that wait for it
@@ -380,19 +560,36 @@ namespace Native
         Field<bool>(m, entity, u"m_IsInited") = true;
         if (Is(m, entity, u"SHGame.Door")) // 82B27B80
             InitDoor(m, state, entity);
-        else if (Is(m, entity, u"SHGame.ActionPoint2_HideSpot"))
-            throw NotWritten("a place to hide when play begins");
         else if (Is(m, entity, u"SHGame.ActionPoint2"))
+        {
             InitActions(m, state, entity);
+            if (Is(m, entity, u"SHGame.ActionPoint2_HideSpot"))
+                InitHiding(m, entity);
+        }
+        else if (Is(m, entity, u"SHGame.ActionPoint"))
+        {
+            InitPlace(m, state, entity);
+            if (Is(m, entity, u"SHGame.Hidespot")) // 82B1A1B8
+                Field<ScriptObject*>(m, entity, u"Intruder") = nullptr;
+        }
+        else if (Is(m, entity, u"SHGame.PushableObject"))
+            InitPushed(m, state, entity);
+        else if (Is(m, entity, u"SHGame.BreakableGlass")) // 82B2F570
+        {
+            KeepInSaves(m, state, entity, u"SHGame.BreakableGlassSaveData");
+            if (state.playing)
+                ShowGlass(m, state, entity);
+        }
+        else if (Is(m, entity, u"SHGame.Radio")) // 82B2F198
+            KeepInSaves(m, state, entity, u"SHGame.RadioSaveData");
         else if (Is(m, entity, u"SHGame.SmashableActor"))
             InitSmashable(m, state, entity);
         else if (Is(m, entity, u"SHGame.WalkieTalkieTarget")) // 82B39088
             KeepInSaves(m, state, entity, u"SHGame.EntityBaseSaveData");
         else if (Is(m, entity, u"SHGameAI.SHAISphereOfInfluence")) // 82D000E8
             Introduce(m, state, entity, u"Memory");
-        else if (IsAny(m, entity, { u"SHGame.ActionPoint", u"SHGame.TalkPrompt", u"SHGame.Hidespot", u"SHGame.BreakableGlass", u"SHGame.PushableObject", u"SHGame.Radio", u"SHGame.HiddenSoundObject",
-                                    u"SHGame.ObjectCaster", u"SHGame.ProfiledItemsManager" }))
-            throw NotWritten("a special thing in a level when play begins");
+        else if (IsAny(m, entity, { u"SHGame.TalkPrompt", u"SHGame.HiddenSoundObject", u"SHGame.ObjectCaster", u"SHGame.ProfiledItemsManager" })) // none of the game's levels has one
+            throw NotWritten("a special thing in a level when play begins: " + PlainText(m.Program().Path(entity.type->id)));
     }
 
     void BeginPlay(ScriptMachine& m, EngineState& state, ScriptObject& actor)
@@ -402,11 +599,13 @@ namespace Native
             Field<bool>(m, actor, u"bScriptInitialized") = true;
             return;
         }
-        if (IsAny(m, actor, { u"SHGame.SHSceneCapture2DActor", u"SHGame.SHTrigger", u"SHGame.PlaneVolumeFogActor", u"SHGame.SHSunActor", u"SHGame.SkeletalMeshSocketDataActor",
-                              u"Engine.Pawn", u"Engine.Controller", u"SHGame.SHMaterialModifyingVolume", u"SHGame.EmitterWeatherBase", u"Engine.Pylon" }))
-            throw NotWritten("a special actor of a level when play begins");
+        if (IsAny(m, actor, { u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSunActor", u"SHGame.SkeletalMeshSocketDataActor",
+                              u"Engine.Pawn", u"Engine.Controller", u"Engine.Pylon" }))
+            throw NotWritten("a special actor of a level when play begins: " + PlainText(m.Program().Path(actor.type->id)));
         if (Is(m, actor, u"Engine.GameInfo"))
             return BeginGame(m, state, actor);
+        if (Is(m, actor, u"SHGame.PlaneVolumeFogActor"))
+            return BeginFogPlane(m, state, actor);
         BeginAnyPlay(m, state, actor);
         const auto is = [&](const char16_t* cls) { return Is(m, actor, cls); };
         if (is(u"SHGame.EntityBase")) // 82B2C188
@@ -419,6 +618,11 @@ namespace Native
             else if (is(u"SHGameAI.SHAISphereOfInfluenceSpawningZone")) // 82D00378
                 Introduce(m, state, actor, u"DynamicSpawning");
         }
+        else if (is(u"SHGame.SHTrigger")) // 82C3C520
+        {
+            if (Field<bool>(m, actor, u"m_OfferUse"))
+                EnterInteractions(m, state, actor);
+        }
         else if (is(u"SHGame.SHTriggerVolume")) // 82C3CAA8
             SwitchTrigger(m, state, actor, Field<bool>(m, actor, u"m_Enabled"));
         else if (is(u"Engine.Emitter")) // 828A5FB8
@@ -426,6 +630,15 @@ namespace Native
             constexpr uint8_t kAfterUpdate = 3;
             if (ScriptObject* const particles = Of(m, actor, u"ParticleSystemComponent"); particles && Field<bool>(m, actor, u"bPostUpdateTickGroup"))
                 Field<uint8_t>(m, *particles, u"TickGroup") = kAfterUpdate;
+            if (is(u"SHGame.EmitterWeatherBase")) // 82C21AB0
+            {
+                if (bool& hidden = Field<bool>(m, actor, u"bHidden"); !hidden)
+                {
+                    hidden = Field<bool>(m, actor, u"bNetDirty") = true;
+                    MarkActor(m, state, actor, Change::Everything);
+                }
+                m.Event(actor, u"ShutDown");
+            }
         }
         else if (is(u"SHGame.SHCameraActor"))
             BeginCamera(m, actor);
@@ -435,6 +648,8 @@ namespace Native
             BeginStack(m, state, actor);
         else if (is(u"SHGame.SHUVLightActor")) // 82C32A88
             ShowMarks(m, actor, 0.0f);
+        else if (is(u"SHGame.SHUVMaterialModifyingVolume")) // 82C3E4E0
+            LightMaterials(m, actor, 0.0f);
         else if (is(u"SHGame.SHSkeletalMeshActor"))
             BeginIdling(m, state, actor);
         else if (is(u"SHGame.PlayerSkeletalMeshActor")) // 82C73588

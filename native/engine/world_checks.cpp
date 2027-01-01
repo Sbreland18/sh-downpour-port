@@ -2,10 +2,12 @@
 #include "light_environments.h"
 
 #include "components.h"
+#include "fragments.h"
 #include "mesh_checks.h"
 #include "poses.h"
 #include "scalar_math.h"
 #include "sorting.h"
+#include "walls.h"
 
 #include <algorithm>
 #include <cmath>
@@ -429,7 +431,7 @@ namespace Native
                     throw NotWritten("a texture that tells what a mesh is made of");
         }
 
-        // 82747218
+        // 82747218; 825B9660 for a mesh that can shatter
         bool MeshLine(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, LineHit& hit)
         {
             const MeshShape* shape = MeshOf(m, state, component);
@@ -464,15 +466,16 @@ namespace Native
             }
             else
             {
-                if (shape->nodes.empty() || !TrianglesOnLine(*shape, world, Field<float>(m, component, u"LocalToWorldDeterminant"), start, end, extent, any, met))
+                if (shape->nodes.empty() || !TrianglesOnLine(*shape, world, Field<float>(m, component, u"LocalToWorldDeterminant"), start, end, extent, any, met, PiecesThere(m, component)))
                     return false;
                 if (met.time < hit.time)
                 {
                     hit = {};
                     hit.time = met.time;
                     hit.normal = met.normal;
-                    hit.item = 0;
-                    hit.material = MaterialOf(m, *shape, component, met.material);
+                    const int32_t pieces = std::max(int32_t(shape->pieces.size()), 1);
+                    hit.item = met.material % pieces;
+                    hit.material = MaterialOf(m, *shape, component, met.material / pieces);
                     RefuseMask(m, hit.material);
                 }
                 const float a_tenth = 0.1f / length, four = 4.0f / length;
@@ -484,7 +487,7 @@ namespace Native
             return true;
         }
 
-        // 82747B48
+        // 82747B48, 825B9BE0
         bool MeshOverlaps(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& centre, const Vector& extent, uint32_t flags, LineHit* hit)
         {
             const MeshShape* shape = MeshOf(m, state, component);
@@ -506,11 +509,12 @@ namespace Native
             else
             {
                 int32_t material = 0;
-                if (shape->nodes.empty() || !TrianglesInBox(*shape, world, Field<float>(m, component, u"LocalToWorldDeterminant"), centre, extent, met.location, met.normal, material))
+                if (shape->nodes.empty() || !TrianglesInBox(*shape, world, Field<float>(m, component, u"LocalToWorldDeterminant"), centre, extent, met.location, met.normal, material, PiecesThere(m, component)))
                     return false;
                 met.time = std::numeric_limits<float>::max(); // left from the search
-                met.item = 0;
-                met.material = MaterialOf(m, *shape, component, material);
+                const int32_t pieces = std::max(int32_t(shape->pieces.size()), 1);
+                met.item = material % pieces;
+                met.material = MaterialOf(m, *shape, component, material / pieces);
                 RefuseMask(m, met.material);
             }
             met.actor = Field<ScriptObject*>(m, component, u"Owner");
@@ -739,7 +743,7 @@ namespace Native
                 return Shape::Bones;
             if (Is(m, component, u"Engine.FluidSurfaceComponent"))
                 return Shape::Water;
-            for (const char16_t* own : { u"Engine.FracturedStaticMeshComponent", u"Engine.InstancedStaticMeshComponent",
+            for (const char16_t* own : { u"Engine.FracturedSkinnedMeshComponent", u"Engine.InstancedStaticMeshComponent",
                                          u"Engine.ModelComponent", u"Engine.LandscapeHeightfieldCollisionComponent", u"Engine.ApexStaticDestructibleComponent" })
                 if (Is(m, component, own))
                     return Shape::Other;
@@ -1019,13 +1023,21 @@ namespace Native
 
     namespace
     {
-        void RefuseWalls(const EngineState& state, uint32_t flags, const char* what)
+        // The first half of 825FB420: a level's own walls. What lies behind them is not looked at: `end` comes nearer, and `share` is how much is left.
+        std::optional<LineHit> MeetsLevel(ScriptMachine& m, const EngineState& state, const Vector& start, Vector& end, const Vector& extent, uint32_t flags, float& share)
         {
-            if ((flags & kTraceLevel) != 0)
-                for (const Level& level : state.levels)
-                    if (level.has_walls)
-                        throw NotWritten(what);
+            auto hit = (flags & kTraceLevel) != 0 ? LineThroughLevels(m, state, start, end, extent, flags) : std::nullopt;
+            if (!hit)
+                return {};
+            const float x = hit->location.x - start.x, y = hit->location.y - start.y, z = hit->location.z - start.z;
+            const float far = float(std::sqrt(MulAdd(x, x, MulAdd(z, z, y * y))));
+            constexpr float kFurther = 5.0f, kSome = 0.0001f;
+            const float part = (far + kFurther) * hit->time / (far + kSome);
+            share = 1.0f - part >= 0.0f ? part : 1.0f;
+            end = { (end.x - start.x) * share + start.x, (end.y - start.y) * share + start.y, (end.z - start.z) * share + start.z };
+            return hit;
         }
+        bool LooksBehind(const std::optional<LineHit>& wall, float share, uint32_t flags) { return share > 1.0e-8 && !(wall && (flags & kTraceStopAtAnyHit) != 0); }
 
         // Whether a line meets something that counts: 82677FF8, 826786D8
         std::optional<LineHit> Meets(ScriptMachine& m, EngineState& state, ScriptObject* source, ScriptObject& c, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, ScriptObject* light = nullptr)
@@ -1057,14 +1069,18 @@ namespace Native
     }
 
     // 825FB420, 825FB958
-    LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, ScriptObject* light)
+    LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& to, const Vector& extent, uint32_t flags, ScriptObject* light)
     {
         if ((flags & kTraceShadowCast) != 0 && (!light || !IsZero(extent)))
             throw NotWritten("a line for shadows");
-        RefuseWalls(state, flags, "a line through a level's walls");
+        Vector end = to;
+        float share = 1.0f;
+        const std::optional<LineHit> wall = MeetsLevel(m, state, start, end, extent, flags, share);
         std::optional<LineHit> first;
         const bool any = (flags & kTraceStopAtAnyHit) != 0;
-        if (IsZero(extent))
+        if (!LooksBehind(wall, share, flags))
+            first = wall;
+        else if (IsZero(extent))
             state.tree.AlongLine(start, end, [&](ScriptObject& c) -> CollisionTree::Answer {
                 const auto hit = Meets(m, state, source, c, start, end, extent, flags, light);
                 if (!hit)
@@ -1080,6 +1096,10 @@ namespace Native
                     first = hit;
                 return hit && any;
             });
+        if (wall && first)
+            first = LooksBehind(wall, share, flags) && (first->time *= share) < wall->time ? first : wall;
+        else if (wall)
+            first = wall;
         if (first && !light)
             first->phys_material = PhysMaterial(m, state, *first);
         return first.value_or(LineHit{});
@@ -1093,15 +1113,17 @@ namespace Native
         return {};
     }
 
-    std::vector<LineHit> WorldHits(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags)
+    std::vector<LineHit> WorldHits(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& to, const Vector& extent, uint32_t flags)
     {
         constexpr uint32_t kAnyObject = 0x209B;
         if ((flags & (kTraceShadowCast | kTraceStopAtAnyHit)) != 0)
             throw NotWritten("all that is along a special line");
-        RefuseWalls(state, flags, "all that is along a line through a level's walls");
+        Vector end = to;
+        float share = 1.0f;
+        const std::optional<LineHit> wall = MeetsLevel(m, state, start, end, extent, flags, share);
         std::vector<LineHit> hits;
-        if ((flags & kAnyObject) == 0)
-            return hits;
+        if ((flags & kAnyObject) == 0 || !LooksBehind(wall, share, flags))
+            return wall ? std::vector{ *wall } : hits;
         const auto test = [&](ScriptObject& c) {
             if (const auto hit = Meets(m, state, source, c, start, end, extent, flags))
                 hits.push_back(*hit);
@@ -1117,6 +1139,12 @@ namespace Native
                 return false;
             });
         std::reverse(hits.begin(), hits.end()); // the original puts each in front
+        if (wall)
+        {
+            for (LineHit& hit : hits)
+                hit.time = share * hit.time;
+            hits.insert(hits.begin(), *wall);
+        }
         constexpr size_t kMost = 64;
         if (hits.size() > kMost)
             hits.resize(kMost);
@@ -1129,8 +1157,10 @@ namespace Native
     // Also 8267AA90, 82678DF8. The original also asks the solid bodies for the newer kind of ground (829044E8), which the game does not have.
     std::vector<LineHit> WorldPlaces(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags)
     {
-        RefuseWalls(state, flags, "a place in a level with walls");
         std::vector<LineHit> hits;
+        const std::optional<LineHit> wall = (flags & kTraceLevel) != 0 ? BoxInLevels(m, state, centre, extent) : std::nullopt;
+        if (wall && (flags & kTraceStopAtAnyHit) != 0)
+            return { *wall };
         const char16_t* blocks = IsZero(extent) ? u"BlockZeroExtent" : u"BlockNonZeroExtent";
         state.tree.Within({ centre.x - extent.x, centre.y - extent.y, centre.z - extent.z }, { centre.x + extent.x, centre.y + extent.y, centre.z + extent.z }, [&](ScriptObject& c) {
             ScriptObject* owner = Field<ScriptObject*>(m, c, u"Owner");
@@ -1142,8 +1172,20 @@ namespace Native
             hits.push_back(hit);
             return (flags & kTraceStopAtAnyHit) != 0;
         });
+        if (wall)
+            hits.push_back(*wall);
         std::reverse(hits.begin(), hits.end()); // the original puts each in front
         return hits;
+    }
+
+    std::vector<ScriptObject*> ComponentsIn(EngineState& state, const Box& box)
+    {
+        std::vector<ScriptObject*> found;
+        state.tree.Within(box.Low(), box.High(), [&](ScriptObject& c) {
+            found.push_back(&c);
+            return false;
+        });
+        return found;
     }
 
     std::vector<ScriptObject*> ComponentsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius)

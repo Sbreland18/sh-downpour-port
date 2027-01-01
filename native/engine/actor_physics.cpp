@@ -2,6 +2,7 @@
 
 #include "components.h"
 #include "poses.h"
+#include "scalar_math.h"
 #include "world_checks.h"
 #include "solid_bodies.h"
 
@@ -197,6 +198,96 @@ namespace Native
     {
         machine.Register(u"Engine.Actor.SetPhysics", [&state](NativeCall& call) { SetPhysics(call.machine, state, *call.self, call.Get<uint8_t>(0)); }); // 82689910
         machine.Register(u"Engine.Actor.SetNetUpdateTime", [](NativeCall& call) { Field<float>(call.machine, *call.self, u"NetUpdateTime") = call.Get<float>(0); }); // 825AF038
+        machine.Register(u"Engine.Actor.SetHardAttach", [&state](NativeCall& call) { // 826C8F18; 824A9A68 and, for a person, 824A9B70
+            ScriptMachine& m = call.machine;
+            ScriptObject& actor = *call.self;
+            const bool wanted = call.Get<bool>(0);
+            bool& hard = Field<bool>(m, actor, u"bHardAttach");
+            if (wanted == hard)
+                return;
+            ScriptObject* const base = Field<ScriptObject*>(m, actor, u"Base");
+            if (!base) // otherwise it leaves its base and comes back in the other way
+            {
+                hard = wanted;
+                return;
+            }
+            ScriptObject* const bones = Field<ScriptObject*>(m, actor, u"BaseSkelComponent");
+            const ScriptName bone = Field<ScriptName>(m, actor, u"BaseBoneName");
+            const Vector up{ 0.0f, 0.0f, 1.0f }, floor = Is(m, actor, u"Engine.Pawn") ? Field<Vector>(m, actor, u"Floor") : up;
+            SetBase(m, state, actor, nullptr, up, nullptr, {}, false);
+            hard = wanted;
+            SetBase(m, state, actor, base, floor, bones, bone, false);
+        });
+        machine.Register(u"Engine.Actor.SetRelativeLocation", [&state](NativeCall& call) { // 825AB9F0, 826BECE8
+            ScriptMachine& m = call.machine;
+            ScriptObject& actor = *call.self;
+            constexpr uint8_t kInterpolating = 7; // m.EPhysics
+            const Vector to = call.Get<Vector>(0);
+            Vector& relative = Field<Vector>(m, actor, u"RelativeLocation");
+            ScriptObject* const base = m.Use(Field<ScriptObject*>(m, actor, u"Base"));
+            const auto origin = [](const Matrix& a) { return Vector{ a.m[3][0], a.m[3][1], a.m[3][2] }; };
+            if (!base)
+                return call.Return(false);
+            if (ScriptObject* const bones = m.Use(Field<ScriptObject*>(m, actor, u"BaseSkelComponent")))
+            {
+                relative = to;
+                ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, *bones, u"SkeletalMesh"));
+                if (const int32_t bone = shape ? BoneNamed(state, shape, Field<ScriptName>(m, actor, u"BaseBoneName")) : -1; bone != -1)
+                {
+                    Matrix at = BoneInWorld(m, *bones, bone);
+                    at.NormalizeAxes();
+                    PutActor(m, state, actor, origin(Matrix::FromRotationAndOrigin(Field<Rotator>(m, actor, u"RelativeRotation"), relative) * at), false, true);
+                }
+                return call.Return(false); // even then: bl 0x825f88e8 / mr r3,r28
+            }
+            const Rotator turned = Field<Rotator>(m, *base, u"Rotation");
+            const Vector from = Field<Vector>(m, *base, u"Location");
+            if (Field<bool>(m, actor, u"bHardAttach") && (!Field<bool>(m, actor, u"bBlockActors") || Field<uint8_t>(m, actor, u"Physics") == kInterpolating))
+            {
+                relative = to;
+                return call.Return(PutActor(m, state, actor, origin(Matrix::FromRotationAndOrigin(Field<Rotator>(m, actor, u"RelativeRotation"), relative) * Matrix::FromRotationAndOrigin(turned, from)), false, true));
+            }
+            const Matrix t = Matrix::FromRotationAndOrigin(turned, {});
+            const auto along = [&](int i) { return MulAdd(t.m[0][i], to.x, MulAdd(t.m[1][i], to.y, t.m[2][i] * to.z)) + t.m[3][i]; };
+            const bool moved = PutActor(m, state, actor, { from.x + along(0), from.y + along(1), from.z + along(2) }, false, true);
+            if (ScriptObject* const now = m.Use(Field<ScriptObject*>(m, actor, u"Base")))
+            {
+                const Vector here = Field<Vector>(m, actor, u"Location"), there = Field<Vector>(m, *now, u"Location");
+                relative = { here.x - there.x, here.y - there.y, here.z - there.z };
+            }
+            call.Return(moved);
+        });
+        machine.Register(u"Engine.Actor.SetRelativeRotation", [&state](NativeCall& call) { // 825AB978, 826BF170
+            ScriptMachine& m = call.machine;
+            ScriptObject& actor = *call.self;
+            constexpr uint8_t kInterpolating = 7; // m.EPhysics
+            Rotator to = call.Get<Rotator>(0);
+            Rotator& relative = Field<Rotator>(m, actor, u"RelativeRotation");
+            if (ScriptObject* const base = m.Use(Field<ScriptObject*>(m, actor, u"Base")))
+            {
+                if (ScriptObject* const bones = m.Use(Field<ScriptObject*>(m, actor, u"BaseSkelComponent")))
+                {
+                    relative = to;
+                    ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, *bones, u"SkeletalMesh"));
+                    if (const int32_t bone = shape ? BoneNamed(state, shape, Field<ScriptName>(m, actor, u"BaseBoneName")) : -1; bone != -1)
+                    {
+                        Matrix at = BoneInWorld(m, *bones, bone);
+                        at.NormalizeAxes();
+                        to = (Matrix::FromRotationAndOrigin(relative, Field<Vector>(m, actor, u"RelativeLocation")) * at).ToRotator();
+                    }
+                }
+                // rlwinm r9,r11,0,9,9 / beq; rlwinm r11,r11,0,29,29 / beq; lbz r11,148(r31) / cmpwi cr6,r11,7
+                else if (Field<bool>(m, actor, u"bHardAttach") && (!Field<bool>(m, actor, u"bBlockActors") || Field<uint8_t>(m, actor, u"Physics") == kInterpolating))
+                {
+                    const Matrix own = Matrix::FromRotationAndOrigin(to, Field<Vector>(m, actor, u"RelativeLocation"));
+                    relative = own.ToRotator();
+                    to = (own * Matrix::FromRotationAndOrigin(Field<Rotator>(m, *base, u"Rotation"), Field<Vector>(m, *base, u"Location"))).ToRotator();
+                }
+                else
+                    to = (Matrix::FromRotationAndOrigin(to, {}) * Matrix::FromRotationAndOrigin(Field<Rotator>(m, *base, u"Rotation"), {})).ToRotator();
+            }
+            call.Return(MoveActor(m, state, actor, {}, to));
+        });
         machine.Register(u"Engine.Actor.SetBase", [&state](NativeCall& call) { // 826BEAB8
             SetBase(call.machine, state, *call.self, call.Get<ScriptObject*>(0), call.Get(1, Vector{ 0.0f, 0.0f, 1.0f }), call.Get<ScriptObject*>(2), call.Get<ScriptName>(3), true);
         });

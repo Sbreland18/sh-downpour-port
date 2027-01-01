@@ -171,8 +171,17 @@ namespace
             ScriptObject& colours = Track(u"Engine.InterpTrackVectorMaterialParam", u"Engine.InterpTrackInstVectorMaterialParam");
             uses(colours), Of<ScriptName>(colours, u"ParamName") = Name(u"Red"), Point(colours, u"VectorTrack", 0, { 1, 0.25f, 0 }), Begin(murphy), To(1);
             Expect(Count(own, u"VectorParameterValues") == 1 && In(decal, u"DecalMaterial") == &copy, "and red");
-            End(), In(track, u"Material") = &paint, Put(*definition, u"InterpTracks", { &track });
-            Expect(Refused([&] { Begin(murphy); }, "looks for what uses"), "one that says only the material");
+            End();
+
+            // A track that says only the material finds out who has it
+            ScriptObject &level = Make(u"Engine.Object", u"Hall"), &box = Make(u"Engine.Actor"), &cover = Make(u"Engine.DecalComponent"), &other = Make(u"Engine.DecalComponent");
+            state.levels[0].object = &level, track.path = u"Hall.Track";
+            In(cover, u"DecalMaterial") = &paint, In(other, u"DecalMaterial") = &own, Put(box, u"AllComponents", { &cover, nullptr, &other });
+            InList(machine, track, u"Materials", List(track, u"Materials"), 0).Get<ScriptObject*>(u"TargetMaterial") = &paint, Yes(track, u"bNeedsMaterialRefsUpdate") = true;
+            Put(*definition, u"InterpTracks", { &track }), Begin(murphy), To(1);
+            ScriptObject& its = *In(cover, u"DecalMaterial");
+            Expect(&its != &paint && In(its, u"Parent") == &paint && number(its) == 0.5f && In(other, u"DecalMaterial") == &own && !Yes(track, u"bNeedsMaterialRefsUpdate"), "one that says only the material finds out who has it");
+            End(), state.levels[0].object = nullptr;
         }
 
         void Faces()

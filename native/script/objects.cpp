@@ -746,7 +746,10 @@ namespace Native
         if (!(e.object_flags & kClassDefault))
             for (const char16_t* dominant : { u"Engine.DominantDirectionalLightComponent", u"Engine.DominantSpotLightComponent" })
                 if (const DefinitionId light = m_program.Find(dominant); light && m_program.IsA(cls, light))
+                {
+                    object.early_data = in.At();
                     in.Skip(size_t(in.Count(2)) * 2);
+                }
         // A component that is not itself a default object says first which class's default object it belongs to, and inside
         // default objects also under which name.
         if (!(e.object_flags & kClassDefault) && m_program.IsA(cls, m_program.Find(u"Core.Component")))

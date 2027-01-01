@@ -315,6 +315,12 @@ namespace Native
         struct MeshSearch : TriangleSearch
         {
             const MeshShape& mesh;
+            std::span<const uint8_t> seen{};
+            bool IsThere(const MeshTriangle& t) const
+            {
+                const size_t piece = mesh.pieces.empty() ? 0 : t.material % mesh.pieces.size();
+                return mesh.pieces.empty() || (piece < seen.size() && seen[piece]);
+            }
             Corners Of(const MeshTriangle& t) const { return { mesh.points[t.corners[0]], mesh.points[t.corners[1]], mesh.points[t.corners[2]] }; }
 
             // 82750488, 82750688
@@ -326,7 +332,8 @@ namespace Native
                     for (uint32_t i = node.second; i < uint32_t(node.second) + node.first && !(found && any); i++)
                     {
                         const MeshTriangle& t = mesh.triangles[i];
-                        found |= thin ? LineThrough(Of(t), t.material) : BoxThrough(Of(t), t.material);
+                        if (IsThere(t))
+                            found |= thin ? LineThrough(Of(t), t.material) : BoxThrough(Of(t), t.material);
                     }
                     return found;
                 }
@@ -354,8 +361,11 @@ namespace Native
             {
                 bool found = false;
                 if (node.leaf)
+                {
                     for (uint32_t i = node.second; i < uint32_t(node.second) + node.first; i++)
-                        found |= BoxTouches(Of(mesh.triangles[i]), mesh.triangles[i].material);
+                        if (IsThere(mesh.triangles[i]))
+                            found |= BoxTouches(Of(mesh.triangles[i]), mesh.triangles[i].material);
+                }
                 else
                     for (const MeshNode* child : { &mesh.nodes[node.first], &mesh.nodes[node.second] })
                         if (Has(*child))
@@ -951,10 +961,11 @@ namespace Native
         return { length[0], length[1], length[2] };
     }
 
-    bool TrianglesOnLine(const MeshShape& mesh, const Matrix& world, float determinant, const Vector& start, const Vector& end, const Vector& extent, bool any, ShapeHit& hit)
+    bool TrianglesOnLine(const MeshShape& mesh, const Matrix& world, float determinant, const Vector& start, const Vector& end, const Vector& extent, bool any, ShapeHit& hit, std::span<const uint8_t> seen)
     {
         const bool thin = IsZero(extent);
         MeshSearch s = SearchIn(mesh, world, start, end, extent, thin, any);
+        s.seen = seen;
         const MeshNode& root = mesh.nodes.front();
         float when = 0.0f;
         if (!s.LineMeets(thin ? Box{ root.low, root.high } : s.Wider(root), when) || !s.Follow(root, thin))
@@ -965,9 +976,10 @@ namespace Native
         return true;
     }
 
-    bool TrianglesInBox(const MeshShape& mesh, const Matrix& world, float determinant, const Vector& centre, const Vector& extent, Vector& place, Vector& normal, int32_t& material)
+    bool TrianglesInBox(const MeshShape& mesh, const Matrix& world, float determinant, const Vector& centre, const Vector& extent, Vector& place, Vector& normal, int32_t& material, std::span<const uint8_t> seen)
     {
         MeshSearch s = SearchIn(mesh, world, centre, centre, extent, false, false);
+        s.seen = seen;
         const MeshNode& root = mesh.nodes.front();
         if (!s.Has(root) || !s.Visit(root))
             return false;

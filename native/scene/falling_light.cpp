@@ -55,15 +55,16 @@ namespace Native::Scene
     void FallingLights::Begin()
     {
         ScriptMachine& m = m_machine;
-        const auto gather = [&](const LightList& from, std::vector<Known>& to) {
-            to.clear();
-            for (ScriptObject* const light : from.All())
+        m_moving.clear(), m_still.clear();
+        const auto gather = [&](const std::vector<ScriptObject*>& from, std::vector<Known>& to) {
+            for (ScriptObject* const light : from)
             {
                 if (light && Field<bool>(m, *light, u"bEnabled") && Field<float>(m, *light, u"Brightness") > 0 && (Is(m, *light, u"Engine.DirectionalLightComponent") || Is(m, *light, u"Engine.PointLightComponent")))
                     to.push_back({ light, ReadShiningLight(m, *light) });
             }
         };
-        gather(m_state.moving_lights, m_moving), gather(m_state.still_lights, m_still);
+        gather(m_state.moving_lights.All(), m_moving), gather(m_state.still_lights.All(), m_still);
+        gather(m_state.strongest_points.All(), m_still), gather(m_state.strongest_spots.All(), m_still), gather({ m_state.strongest_sun }, m_still);
     }
 
     FallingLight FallingLights::On(ScriptObject& component, bool is_stored)

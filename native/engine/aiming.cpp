@@ -87,44 +87,47 @@ namespace Native
             return best;
         }
 
-        // 82CB75E8: whether nothing is in the way. `others`: people who count even where the level's boxes do not find them.
-        bool IsFree(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& from, const Vector& to, const Vector& extent, uint32_t flags, LineHit& hit, const ScriptArray* others = nullptr)
-        {
-            enum : uint8_t { kBlocksWeapons = 2, kBlocksAll = 3 };
-            bool free = true;
-            for (const LineHit& one : WorldHits(m, state, &person, from, to, extent, flags))
-            {
-                ScriptObject* const met = m.Use(one.actor);
-                if (ScriptObject* const body = Person(m, met))
-                {
-                    if (ScriptObject* const parts = m.Use(Field<ScriptObject*>(m, *body, u"m_DmgModel")))
-                    {
-                        if (!PartsOnLine(m, *parts, from, to, extent, hit))
-                            continue;
-                    }
-                    else
-                        hit = one;
-                }
-                else if (!met || !Field<ScriptObject*>(m, *met, u"CollisionComponent"))
-                    hit = one;
-                else if (const uint8_t how = Field<uint8_t>(m, *met, u"CollisionType"); how == kBlocksWeapons || how == kBlocksAll)
-                    hit = one;
-                else
-                    continue;
-                free = false;
-                break;
-            }
-            for (int32_t i = 0; others && i < others->count; i++)
-            {
-                ScriptObject& body = The(m, Person(m, Field<ScriptObject*>(m, The(m, At(*others, i)), u"m_WrappedObject")));
-                ScriptObject* const parts = m.Use(Field<ScriptObject*>(m, body, u"m_DmgModel"));
-                LineHit met;
-                if (parts && PartsOnLine(m, *parts, from, to, extent, met) && (free || met.time < hit.time || hit.actor == met.actor))
-                    hit = met, free = false;
-            }
-            return free;
-        }
+    }
 
+    bool Minds::IsFree(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& from, const Vector& to, const Vector& extent, uint32_t flags, LineHit& hit, const ScriptArray* others)
+    {
+        enum : uint8_t { kBlocksWeapons = 2, kBlocksAll = 3 };
+        bool free = true;
+        for (const LineHit& one : WorldHits(m, state, &person, from, to, extent, flags))
+        {
+            ScriptObject* const met = m.Use(one.actor);
+            if (ScriptObject* const body = Person(m, met))
+            {
+                if (ScriptObject* const parts = m.Use(Field<ScriptObject*>(m, *body, u"m_DmgModel")))
+                {
+                    if (!PartsOnLine(m, *parts, from, to, extent, hit))
+                        continue;
+                }
+                else
+                    hit = one;
+            }
+            else if (!met || !Field<ScriptObject*>(m, *met, u"CollisionComponent"))
+                hit = one;
+            else if (const uint8_t how = Field<uint8_t>(m, *met, u"CollisionType"); how == kBlocksWeapons || how == kBlocksAll)
+                hit = one;
+            else
+                continue;
+            free = false;
+            break;
+        }
+        for (int32_t i = 0; others && i < others->count; i++)
+        {
+            ScriptObject& body = The(m, Person(m, Field<ScriptObject*>(m, The(m, At(*others, i)), u"m_WrappedObject")));
+            ScriptObject* const parts = m.Use(Field<ScriptObject*>(m, body, u"m_DmgModel"));
+            LineHit met;
+            if (parts && PartsOnLine(m, *parts, from, to, extent, met) && (free || met.time < hit.time || hit.actor == met.actor))
+                hit = met, free = false;
+        }
+        return free;
+    }
+
+    namespace
+    {
         // 82CEB868: the enemies that one sees near the middle of the picture
         std::vector<ScriptObject*> SeenEnemies(ScriptMachine& m, EngineState& state, ScriptObject& service, ScriptObject& person, const Vector& from, const Vector& to)
         {

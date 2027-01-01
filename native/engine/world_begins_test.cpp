@@ -258,7 +258,7 @@ namespace
             in(rules, u"MyAutoTestManager") = &still;
             Expect(fails([&] { BeginWorld(machine, s, address); }, "tests itself"), "tests are not for players"), in(rules, u"MyAutoTestManager") = nullptr;
             s.levels[0].has_walls = true;
-            Expect(fails([&] { BeginWorld(machine, s, address); }, "walls"), "walls are not written"), s.levels[0].has_walls = false;
+            Expect(fails([&] { BeginWorld(machine, s, address); }, "not read"), "walls without their file"), s.levels[0].has_walls = false;
 
             // Who plays
             nickname = u"Murphy", in(*player, u"Player") = local;

@@ -5,13 +5,16 @@
 #include "light_environments.h"
 
 #include "bone_meshes.h"
+#include "fragments.h"
 #include "graded_sounds.h"
+#include "interface_films.h"
 #include "level_steps.h"
 #include "particles.h"
 #include "poses.h"
 #include "pushed_things.h"
 #include "sequences.h"
 #include "sounds.h"
+#include "ultraviolet.h"
 #include "value_lines.h"
 #include "water.h"
 
@@ -24,6 +27,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
 
 namespace Native
 {
@@ -61,9 +65,14 @@ namespace Native
             Sprite,   // a flat picture that always turns to who looks
             Ground,   // a part of a terrain
             Haze,     // fog that fills a shape
+            Look,     // a camera of its own whose picture is shown somewhere in the level
+            Smear,    // the picture is smeared away from it
+            Ball,     // only seen in the editor
+            Pyramid,  // what a camera sees, only shown in the editor
+            Spline,   // a way through the level, from point to point
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
-        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark || kind == Kind::Grades || kind == Kind::View || kind == Kind::Haze; }
+        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark || kind == Kind::Grades || kind == Kind::View || kind == Kind::Haze || kind == Kind::Look || kind == Kind::Smear; }
         Kind KindOf(ScriptMachine& m, ScriptObject& c)
         {
             if (Is(m, c, u"Engine.CylinderComponent"))
@@ -75,8 +84,10 @@ namespace Native
             for (const char16_t* one : { u"Engine.StaticMeshComponent", u"OurGameFramework.BillboardMeshComponent", u"SHGame.SHFxLightningBoltComponent" })
                 if (IsExactly(m, c, one))
                     return Kind::Mesh;
-            if (IsExactly(m, c, u"Engine.FracturedStaticMeshComponent")) // 825B8F40, 825B92F8, 825B9068 and 825B8DC0 do more only for a mesh
-                return !Field<ScriptObject*>(m, c, u"StaticMesh") ? Kind::Mesh : throw NotWritten("a mesh that can shatter");
+            if (IsExactly(m, c, u"Engine.FracturedStaticMeshComponent")) // 825B8F40, 825B92F8, 825B9068, 825B8DC0
+                return Kind::Mesh;
+            if (IsExactly(m, c, u"Engine.FracturedSkinnedMeshComponent")) // 825BB718, 825B6D68, 825BB3B8
+                return Kind::Mesh;
             for (const char16_t* one : { u"Engine.LineBatchComponent", u"SHGame.SHFxSceneRainSurfaceComponent" })
                 if (IsExactly(m, c, one))
                     return Kind::Picture;
@@ -96,7 +107,7 @@ namespace Native
                 return Kind::Ground;
             if (IsExactly(m, c, u"Engine.DynamicLightEnvironmentComponent") || IsExactly(m, c, u"Engine.ParticleLightEnvironmentComponent"))
                 return Kind::Lights;
-            for (const char16_t* one : { u"Engine.PointLightComponent", u"Engine.SpotLightComponent", u"Engine.DirectionalLightComponent", u"Engine.SkyLightComponent", u"Engine.SphericalHarmonicLightComponent" })
+            for (const char16_t* one : { u"Engine.PointLightComponent", u"Engine.SpotLightComponent", u"Engine.DominantSpotLightComponent", u"Engine.DominantPointLightComponent", u"Engine.DirectionalLightComponent", u"Engine.DominantDirectionalLightComponent", u"Engine.SkyLightComponent", u"Engine.SphericalHarmonicLightComponent" })
                 if (IsExactly(m, c, one))
                     return Kind::Light;
             if (IsExactly(m, c, u"SHGame.SocketDataInstanceComponent") || IsExactly(m, c, u"SHGame.WetLensCameraComponent"))
@@ -107,6 +118,18 @@ namespace Native
                 return Kind::Grades;
             if (IsExactly(m, c, u"Engine.SceneCaptureDepthComponent"))
                 return Kind::View;
+            if (IsExactly(m, c, u"Engine.SceneCapture2DComponent"))
+                return Kind::Look;
+            if (IsExactly(m, c, u"Engine.RadialBlurComponent"))
+                return Kind::Smear;
+            if (IsExactly(m, c, u"Engine.DrawSphereComponent") || IsExactly(m, c, u"Engine.RB_RadialImpulseComponent"))
+                return Kind::Ball;
+            if (IsExactly(m, c, u"Engine.DrawFrustumComponent"))
+                return Kind::Pyramid;
+            if (IsExactly(m, c, u"Engine.SplineComponent"))
+                return Kind::Spline;
+            if (IsExactly(m, c, u"SHGame.SHUVLightComponent")) // 82C4C3B8
+                return Kind::Picture;
             for (const char16_t* one : { u"Engine.SceneCaptureReflectComponent", u"Engine.SceneCapturePortalComponent" }) // 826B2B08, 826B2CC0 and 826B2C50 tell only the renderer more
                 if (IsExactly(m, c, one))
                     return Kind::Plain;
@@ -384,6 +407,54 @@ namespace Native
             return r;
         }
 
+        // 82351358: between which values a curve goes from one of its points to the next
+        void MeasureCurve(float from, float leaves, float begin, float to, float arrives, float end, bool bends, float& low, float& high)
+        {
+            low = from - to >= 0.0f ? to : from, high = from - to >= 0.0f ? from : to;
+            if (!bends)
+                return;
+            const float least = low, most = high, time = end - begin;
+            const float first = time * leaves, last = time * arrives, six = from * 6.0f, other = to * 6.0f;
+            const float a = MulAdd(first + last, 3.0f, six) - other, b = other - (MulAdd(first, 4.0f, last * 2.0f) + six); // where it does not rise
+            const float square = MulSub(b, b, a * first * 4.0f);
+            if (square <= 0.0f)
+                return;
+            const float root = float(std::sqrt(double(square))), twice = a * 2.0f;
+            const auto at = [&](float part, float lowest, float highest) {
+                const float when = MulAdd(time, part, begin);
+                if (when <= begin || when >= end)
+                    return;
+                const float two = part * part, three = two * part, thrice = two * 3.0f;
+                const float value = MulAdd(three - two, last, MulAdd(MulAdd(three, -2.0f, thrice), to, MulAdd(LessMul(two, 2.0f, three) + part, first, (MulSub(three, 2.0f, thrice) + 1.0f) * from)));
+                low = lowest - value >= 0.0f ? value : lowest, high = highest - value >= 0.0f ? highest : value;
+            };
+            at((root - b) / twice, least, most);
+            at((-b - root) / twice, low, high);
+        }
+        // 82476920, 823515D8: the same for all of a way, if it has any points
+        void MeasureWay(ScriptMachine& m, ScriptObject& c, Vector& low, Vector& high)
+        {
+            enum Mode : uint8_t { kLinear, kAuto, kConstant, kUser, kBreak, kAutoClamped }; // Core.Object.EInterpCurveMode
+            const Members way = Inside(m, c, u"SplineInfo");
+            const ScriptArray& points = way.Get<ScriptArray>(u"Points");
+            const auto point = [&](int32_t i) { return way.InList(u"Points", i); };
+            if (points.count > 0)
+                low = high = point(0).Get<Vector>(u"OutVal");
+            for (int32_t i = 1; i < points.count; i++)
+            {
+                const Members one = point(i - 1), next = point(i);
+                const uint8_t mode = one.Get<uint8_t>(u"InterpMode");
+                const bool bends = mode == kAuto || mode == kUser || mode == kBreak || mode == kAutoClamped;
+                for (float Vector::*axis : { &Vector::x, &Vector::y, &Vector::z })
+                {
+                    float least = 0.0f, most = 0.0f;
+                    MeasureCurve(one.Get<Vector>(u"OutVal").*axis, one.Get<Vector>(u"LeaveTangent").*axis, one.Get<float>(u"InVal"), next.Get<Vector>(u"OutVal").*axis, next.Get<Vector>(u"ArriveTangent").*axis, next.Get<float>(u"InVal"), bends, least, most);
+                    low.*axis = low.*axis - least >= 0.0f ? least : low.*axis;
+                    high.*axis = high.*axis - most >= 0.0f ? high.*axis : most;
+                }
+            }
+        }
+
         // 8270F420; false if it stays as it is
         bool MeasureBones(ScriptMachine& m, const EngineState& state, ScriptObject& c, MeshBounds& now)
         {
@@ -485,12 +556,47 @@ namespace Native
             return now;
         }
 
-        MeshBounds AroundGround(ScriptMachine& m, ScriptObject& c) // 82912A08
+        // 829131D0: the lowest and highest place of each square of it, and how far its finer squares may be moved
+        void MeasurePatches(ScriptMachine& m, const EngineState& state, ScriptObject& c)
+        {
+            ScriptObject* const actor = m.Use(Field<ScriptObject*>(m, c, u"Outer"));
+            const auto it = state.grounds.find(actor);
+            if (it == state.grounds.end())
+                throw ScriptError("a part of the ground without the ground");
+            const Ground& ground = it->second;
+            const int32_t columns = Field<int32_t>(m, c, u"SectionSizeX"), rows = Field<int32_t>(m, c, u"SectionSizeY"), step = Field<int32_t>(m, *actor, u"MaxTesselationLevel");
+            const int32_t left = Field<int32_t>(m, c, u"SectionBaseX"), top = Field<int32_t>(m, c, u"SectionBaseY");
+            if (ground.width <= 0 || ground.height <= 0 || ground.heights.size() != size_t(ground.width) * size_t(ground.height))
+                throw ScriptError("ground without its heights");
+            const auto height = [&](int32_t x, int32_t y) { // 82911290, 82911478: outside of it that of its edge
+                x = std::clamp(x, 0, ground.width - 1), y = std::clamp(y, 0, ground.height - 1);
+                return (float(ground.heights[size_t(y) * size_t(ground.width) + size_t(x)]) - 32768.0f) * 0.0078125f;
+            };
+            ScriptArray& patches = Field<ScriptArray>(m, c, u"PatchBounds");
+            ResizeArray(ElementOf(m, c, u"PatchBounds"), patches, 0);
+            InsertInArray(ElementOf(m, c, u"PatchBounds"), patches, 0, rows * columns);
+            for (int32_t i = 0; i < patches.count; i++)
+            {
+                const int32_t x = i % columns * step + left, y = i / columns * step + top;
+                float low = 256.0f, high = -256.0f;
+                for (int32_t k = 0; k <= step; k++)
+                    for (int32_t j = 0; j <= step; j++)
+                    {
+                        const float z = height(x + j, y + k);
+                        low = low - z >= 0.0f ? z : low, high = high - z >= 0.0f ? high : z;
+                    }
+                const Members patch = InList(m, c, u"PatchBounds", patches, i);
+                patch.Get<float>(u"MinHeight") = low, patch.Get<float>(u"MaxHeight") = high;
+                patch.Get<float>(u"MaxDisplacement") = float(std::max(step - 1, 0)); // as far as the last of its corners is from the first, less one
+            }
+        }
+
+        MeshBounds AroundGround(ScriptMachine& m, const EngineState& state, ScriptObject& c) // 82912A08
         {
             const int32_t columns = Field<int32_t>(m, c, u"SectionSizeX"), rows = Field<int32_t>(m, c, u"SectionSizeY");
             const ScriptArray& patches = Field<ScriptArray>(m, c, u"PatchBounds");
-            if (patches.count != rows * columns) // 829131D0
-                throw NotWritten("a part of the ground that was never measured");
+            if (patches.count != rows * columns)
+                MeasurePatches(m, state, c);
             ScriptObject* const ground = m.Use(Field<ScriptObject*>(m, c, u"Outer"));
             const int32_t step = Field<int32_t>(m, ground ? *ground : throw ScriptError("a part of the ground without the ground"), u"MaxTesselationLevel");
             Extremes all;
@@ -537,10 +643,35 @@ namespace Native
                 now = MeasureEffect(m, state, c);
             else if (kind == Kind::Copies)
                 now = AroundCopies(m, state, c);
+            else if (kind == Kind::Ball) // 823DA670
+            {
+                const float r = Field<float>(m, c, Is(m, c, u"Engine.DrawSphereComponent") ? u"SphereRadius" : u"ImpulseRadius");
+                now = Moved({ { {}, { r, r, r } }, r }, Field<Matrix>(m, c, u"LocalToWorld"));
+            }
+            else if (kind == Kind::Spline) // 82474340
+            {
+                const Matrix& world = Field<Matrix>(m, c, u"LocalToWorld");
+                Vector low{ world.m[3][0], world.m[3][1], world.m[3][2] }, high = low;
+                MeasureWay(m, c, low, high);
+                for (float Vector::*axis : { &Vector::x, &Vector::y, &Vector::z }) // 823D4B88
+                {
+                    const float half = (high.*axis - low.*axis) * 0.5f;
+                    now.box.extent.*axis = half, now.box.centre.*axis = low.*axis + half;
+                }
+                const Vector& e = now.box.extent;
+                now.radius = std::sqrt(MulAdd(e.z, e.z, MulAdd(e.x, e.x, e.y * e.y)));
+            }
+            else if (kind == Kind::Pyramid) // 823DA238: whatever it looks at
+            {
+                const Matrix& world = Field<Matrix>(m, c, u"LocalToWorld");
+                const float far = Field<float>(m, c, u"FrustumEndDist");
+                const auto middle = [&](size_t i) { return MulAdd((world.m[2][i] + world.m[1][i]) + world.m[0][i], 0.0f, world.m[3][i]); };
+                now = { { { middle(0), middle(1), middle(2) }, { far, far, far } }, far };
+            }
             else if (kind == Kind::Water)
                 now = MeasureWater(m, c);
             else if (kind == Kind::Ground)
-                now = AroundGround(m, c);
+                now = AroundGround(m, state, c);
             else if (kind == Kind::Decal)
                 now = std::bit_cast<MeshBounds>(MeasureMark(m, c));
             else if (kind == Kind::Sprite) // 82483E20
@@ -569,6 +700,11 @@ namespace Native
                 const auto it = state.meshes.find(mesh);
                 if (it == state.meshes.end())
                     throw NotWritten("the shape of a mesh");
+                if (const std::optional<MeshBounds> around = it->second.pieces.empty() ? std::nullopt : AroundPieces(m, state, c))
+                {
+                    Field<MeshBounds>(m, c, u"Bounds") = *around;
+                    return;
+                }
                 now = Moved(it->second.bounds, Field<Matrix>(m, c, u"LocalToWorld"));
                 if (it->second.has_simple)
                     Include(now, BodiesOf(m, it->second, c));
@@ -623,6 +759,8 @@ namespace Native
         }
 
         // 826B8900, 826B2B08: numbers that a camera can work with
+        constexpr Matrix kLooks{ { std::array{ 0.0f, 0.0f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } }; // a picture's right, up and depth
+
         void BoundView(ScriptMachine& m, ScriptObject& c)
         {
             float &nearest = Field<float>(m, c, u"NearPlane"), &farthest = Field<float>(m, c, u"FarPlane"), &angle = Field<float>(m, c, u"FieldOfView");
@@ -655,7 +793,6 @@ namespace Native
                         by.m[row][column] = row == column ? sizes[row] : 0.0f;
             }
             const Matrix place = Transform({ 1.0f, 1.0f, 1.0f }, ToRotator(Field<Vector>(m, c, u"Rotation")), Field<Vector>(m, c, u"Translation")); // "Rotation" is where it looks
-            constexpr Matrix kLooks{ { std::array{ 0.0f, 0.0f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } }; // a picture's right, up and depth
             Field<Matrix>(m, c, u"ViewMatrix") = (place * by).Inverse() * kLooks;
         }
 
@@ -680,6 +817,26 @@ namespace Native
             seen.m[2][2] = 1.0f / deep;
             seen.m[3][2] = -(seen.m[2][2] / deep * nearest); // divided once too often
             seen.m[3][3] = 1.0f;
+            Field<Matrix>(m, c, u"ProjMatrix") = seen;
+        }
+
+        // How a camera whose picture is a texture sees, which the renderer wants to know. Function 340, 826B3480 and 826B3300
+        void ShowLook(ScriptMachine& m, EngineState& state, ScriptObject& c)
+        {
+            constexpr float kLess = 0.999f;
+            if (!Field<uint32_t>(m, c, u"Scene") || !Field<bool>(m, c, u"bEnabled") || !Field<bool>(m, c, u"bUpdateMatrices"))
+                return;
+            const std::array<float, 2> screen = FilmsOf(state).screen.value_or(std::array{ 1280.0f, 720.0f });
+            ScriptObject* const picture = m.Use(Field<ScriptObject*>(m, c, u"TextureTarget"));
+            const float wide = picture ? float(Field<int32_t>(m, *picture, u"SizeX")) : screen[0], high = picture ? float(Field<int32_t>(m, *picture, u"SizeY")) : screen[1];
+            const float nearest = Field<float>(m, c, u"NearPlane"), farthest = Field<float>(m, c, u"FarPlane");
+            const float slope = float(std::tan(double(Field<float>(m, c, u"FieldOfView") * 0.008726646192371845f))); // of half the angle
+            Matrix seen{};
+            seen.m[0][0] = 1.0f / slope;
+            seen.m[1][1] = 1.0f / high / slope * wide;
+            seen.m[2][2] = farthest > 0.0f ? farthest / (farthest - nearest) : kLess;      // 826BC060, 826A2E30: as far as anything goes
+            seen.m[3][2] = farthest > 0.0f ? -(seen.m[2][2] * nearest) : nearest * -kLess;
+            seen.m[2][3] = 1.0f;
             Field<Matrix>(m, c, u"ProjMatrix") = seen;
         }
 
@@ -755,7 +912,7 @@ namespace Native
         void Enter(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
             ScriptObject* owner = OwnerOf(m, c);
-            if (kind == Kind::View)
+            if (kind == Kind::View || kind == Kind::Look) // 826B3128
                 BoundView(m, c);
             if (owner && Is(m, c, u"Engine.FogVolumeSphericalDensityComponent")) // 823E43F0
             {
@@ -775,12 +932,17 @@ namespace Native
                     EnterLight(m, state, c);
                 if (kind == Kind::View)
                     ShowView(m, state, c);
+                if (kind == Kind::Look)
+                    ShowLook(m, state, c);
                 if (kind == Kind::Lights)
                     EnterSurroundings(m, state, c);
                 if (kind == Kind::Haze)
                     EnterHaze(m, state, c);
                 return;
             }
+            const bool shatters = kind == Kind::Mesh && Is(m, c, u"Engine.FracturedBaseComponent") && Field<ScriptObject*>(m, c, u"StaticMesh");
+            if (shatters)
+                PreparePieces(m, state, c);
             if (kind == Kind::Mesh)
             {
                 if (Field<ScriptArray>(m, c, u"LODData").count > 0 && !Field<bool>(m, c, u"bUsePrecomputedShadows"))
@@ -841,7 +1003,20 @@ namespace Native
                             parent = o;
                 }
             }
+            if (ScriptObject* const of = kind == Kind::Flare && IsDrawn(m, state, c) ? m.Use(Field<ScriptObject*>(m, c, u"Template")) : nullptr) // 828E70B0
+            {
+                Field<uint8_t>(m, c, u"DepthPriorityGroup") = Field<uint8_t>(m, *of, u"ReflectionsDPG");
+                for (const char16_t* name : { u"OuterCone", u"InnerCone", u"ConeFudgeFactor", u"Radius" })
+                    Field<float>(m, c, name) = Field<float>(m, *of, name);
+                if (Field<bool>(m, c, u"bAutoActivate"))
+                    Field<bool>(m, c, u"bIsActive") = true;
+            }
             SurfaceReturns(m, state, c);
+            if (kind == Kind::Ball && !Is(m, c, u"Engine.DrawSphereComponent")) // 8279A028
+                if (ScriptObject* const shown = m.Use(Field<ScriptObject*>(m, c, u"PreviewSphere")))
+                    Field<float>(m, *shown, u"SphereRadius") = Field<float>(m, c, u"ImpulseRadius");
+            if (shatters)
+                MeasureHeights(m, state, c);
             if (kind == Kind::Bones)
                 WakeMesh(m, state, c);
             if (kind == Kind::Decal)
@@ -863,6 +1038,8 @@ namespace Native
                 BeforeEffectLeaves(m, state, c);
             if (kind == Kind::Grades)
                 LeaveWithGrades(m, state, c);
+            if (kind == Kind::Mesh && Is(m, c, u"Engine.FracturedStaticMeshComponent") && Field<ScriptObject*>(m, c, u"StaticMesh") && Field<ScriptArray>(m, c, u"DecalList").count) // 825B9068
+                throw NotWritten("marks on a mesh that can shatter");
             if (kind == Kind::Mark && !returns) // 82ACDC48
                 LeaveMap(m, state, c);
             if (kind == Kind::Bones && !returns && Field<bool>(m, c, u"bNeedsToDeleteHitMask"))
@@ -926,6 +1103,8 @@ namespace Native
                 MoveLight(m, state, c);
             if (kind == Kind::View)
                 ShowView(m, state, c);
+            if (kind == Kind::Look) // 826B2CC0
+                ShowLook(m, state, c);
             if (kind == Kind::Lights)
                 MoveSurroundings(m, state, c);
             if (OnlyKnown(kind) || (kind == Kind::Effect && !Field<bool>(m, c, u"bIsActive"))) // 828A9580
@@ -945,6 +1124,8 @@ namespace Native
             LeadBody(m, state, c);
             if (kind == Kind::Effect)
                 DrawEffect(m, state, c);
+            if (kind == Kind::Mesh && Is(m, c, u"Engine.FracturedBaseComponent"))
+                MovePieces(m, state, c);
             if (kind == Kind::Decal)
                 AfterMarkMoved(m, state, c);
             if (kind != Kind::Bones)
@@ -964,6 +1145,17 @@ namespace Native
         {
             if (kind == Kind::View)
                 return SetViewParent(m, state, c, parent);
+            if (kind == Kind::Look) // 826B31A0
+            {
+                if (Field<bool>(m, c, u"bUpdateMatrices"))
+                    Field<Matrix>(m, c, u"ViewMatrix") = parent.Inverse() * kLooks;
+                return;
+            }
+            if (kind == Kind::Smear) // 824658F8
+            {
+                Field<Matrix>(m, c, u"LocalToWorld") = parent;
+                return;
+            }
             if (kind == Kind::Haze)
                 PlaceHaze(m, c, parent);
             else if (kind == Kind::Fog) // 823F2B78
@@ -978,6 +1170,12 @@ namespace Native
                 Field<Vector>(m, c, u"ComponentLocation") = { parent.m[3][0], parent.m[3][1], parent.m[3][2] };
             else if (!OnlyKnown(kind) && !(kind == Kind::Bones && FollowsParent(m, c))) // 82709DB0
                 Field<Matrix>(m, c, u"CachedParentToWorld") = parent;
+        }
+        void MoveWithParent(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind, const Matrix& parent)
+        {
+            SetParent(m, state, c, kind, parent);
+            if (kind == Kind::Picture && Is(m, c, u"SHGame.SHUVLightComponent") && Field<bool>(m, c, u"bEnabled"))
+                MoveUltraviolet(m, state, c);
         }
 
         // 823D3330, 823D3278: takes a component out while something about it changes.
@@ -1031,7 +1229,7 @@ namespace Native
             {
                 const Kind kind = KindOf(m, c);
                 Field<bool>(m, c, u"bNeedsUpdateTransform") = false;
-                SetParent(m, state, c, kind, parent);
+                MoveWithParent(m, state, c, kind, parent);
                 Move(m, state, c, kind);
             }
             if (!alone && Is(m, c, u"Engine.SkeletalMeshComponent")) // function 312
@@ -1192,7 +1390,7 @@ namespace Native
     void PlaceComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, const Matrix& parent)
     {
         Field<bool>(m, c, u"bNeedsUpdateTransform") = false;
-        SetParent(m, state, c, KindOf(m, c), parent);
+        MoveWithParent(m, state, c, KindOf(m, c), parent);
         MoveComponent(m, state, c);
     }
     void RenewComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* owner, const Matrix& parent) { Renew(m, state, c, owner, parent); }
@@ -1300,7 +1498,7 @@ namespace Native
         Field<uint32_t>(m, c, u"Scene") = state.scene;
         OwnerOf(m, c) = owner;
         Field<bool>(m, c, u"bNeedsReattach") = Field<bool>(m, c, u"bNeedsUpdateTransform") = false;
-        SetParent(m, state, c, kind, parent);
+        MoveWithParent(m, state, c, kind, parent);
         if (Valid(m, state, c, kind))
             Enter(m, state, c, kind);
     }
@@ -1453,8 +1651,19 @@ namespace Native
             for (int32_t i = 0; i < parts.count; i++)
                 if (ScriptObject* c = reinterpret_cast<ScriptObject**>(parts.data)[i])
                     Renew(m, state, *c, &actor, place);
-            if (Field<ScriptArray>(m, actor, u"DecoLayers").count > 0) // 8290E5B0
-                throw NotWritten("what stands on terrain");
+            RefuseThingsOnGround(m, actor); // 8290E5B0
+        }
+    }
+
+    void RefuseThingsOnGround(ScriptMachine& m, ScriptObject& ground)
+    {
+        const ScriptArray& layers = Field<ScriptArray>(m, ground, u"DecoLayers");
+        for (int32_t i = 0; i < layers.count; i++)
+        {
+            const Members layer = InList(m, ground, u"DecoLayers", layers, i);
+            for (int32_t k = 0; k < layer.Get<ScriptArray>(u"Decorations").count; k++)
+                if (layer.InList(u"Decorations", k).Get<ScriptArray>(u"Instances").count > 0)
+                    throw NotWritten("what stands on terrain");
         }
     }
 
@@ -1480,10 +1689,8 @@ namespace Native
         if ((to == mesh && !even_the_same) || (owner && Field<bool>(m, *owner, u"bStatic")))
             return false;
         const bool shatters = Is(m, c, u"Engine.FracturedBaseComponent"); // 825B8A68
-        if (shatters && (to == mesh || (to && !Is(m, *to, u"Engine.FracturedStaticMesh"))))
+        if (shatters && (to == mesh || (to && !CanShatter(state, *to))))
             return false;
-        if (shatters && to)
-            throw NotWritten("a mesh that can shatter");
         EndBody(m, state, c);
         OutOfWorld out(m, state, c);
         mesh = to;
@@ -1491,10 +1698,14 @@ namespace Native
         constexpr uint8_t kRigidBody = 10;
         if (Field<bool>(m, c, u"bAttached"))
             MakeBody(m, state, c, (owner = OwnerOf(m, c)) && Field<uint8_t>(m, *owner, u"Physics") != kRigidBody);
-        if (shatters)
+        if (shatters && to)
+            ShowFirstPieces(m, state, c);
+        else if (shatters)
             ResizeArray(ElementOf(m, c, u"VisibleFragments"), Field<ScriptArray>(m, c, u"VisibleFragments"), 0);
         return true;
     }
+
+    Box BoxMoved(const Box& box, const Matrix& at) { return Moved({ box, 0.0f }, at).box; }
 
     void MarkActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, Change change)
     {

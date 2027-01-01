@@ -13,6 +13,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <string>
 
 namespace Native
 {
@@ -97,6 +98,74 @@ namespace Native
                 const float x = real(places), y = real(places), z = real(places);
                 shape.points.push_back({ x, y, z });
             }
+        }
+
+        void SkipLevel(FileReader& in) // 827418C0
+        {
+            in.SkipBulk();
+            for (uint32_t left = in.Count(41); left-- > 0;)
+                in.Skip(32), in.Skip(4), in.SkipList(8), in.Skip(1);
+            in.Skip(8), in.SkipValues();                                   // places
+            in.Skip(4), in.Skip(8), in.Skip(4), in.SkipValues();           // corners
+            in.Skip(4);
+            if (in.U32() != 0) // colors
+                in.SkipValues();
+            in.Skip(4);
+            in.SkipValues(), in.SkipValues(); // the order of the corners, and the edges
+        }
+
+        // 825B7EE8: what follows a mesh that can shatter
+        void ReadPieces(FileReader& in, MeshShape& shape)
+        {
+            in.Skip(4);
+            for (std::u16string name = Folded(in.Word()); name != u"none"; name = Folded(in.Word()))
+            {
+                const std::u16string type = in.Word();
+                const uint32_t size = in.U32();
+                in.Skip(type == u"StructProperty" || type == u"ByteProperty" ? 12 : 4);
+                if (type == u"BoolProperty")
+                {
+                    const bool on = in.Take(1)[0] != 0;
+                    if (name == u"buniformfragmenthealth")
+                        shape.health.all_alike = on;
+                }
+                float* const number = type != u"FloatProperty" ? nullptr : name == u"fragmenthealthscale" ? &shape.health.by_size : name == u"fragmentminhealth" ? &shape.health.least : name == u"fragmentmaxhealth" ? &shape.health.most : nullptr;
+                if (number)
+                    *number = in.Real();
+                else
+                    in.Skip(size);
+            }
+            in.Skip(28 + 4);
+            in.SkipValues(), in.SkipValues();
+            in.Skip(4);
+            for (uint32_t left = in.Count(1); left-- > 0;)
+                SkipLevel(in);
+            in.Skip(4 + 12 + 4);
+            const int32_t letters = in.I32();
+            in.Skip(letters < 0 ? size_t(-int64_t(letters)) * 2 : size_t(letters));
+            in.Skip(4 + 16 + 4);
+            for (uint32_t left = in.Count(188 / 2); left-- > 0;) // 825B3C68
+            {
+                MeshPiece& piece = shape.pieces.emplace_back();
+                in.Skip(12);
+                for (const size_t size : { 12, 16, 4, 12, 12, 16 }) // the body made for it, 82784CF8
+                    in.SkipList(size);
+                in.Skip(25);
+                const Vector middle = in.Place(), half = in.Place();
+                piece.bounds = { { middle, half }, in.Real() };
+                piece.next = in.Bytes();
+                piece.can_go = in.U32() != 0, piece.holds = in.U32() != 0, piece.never_flies = in.U32() != 0;
+                piece.outward = in.Place();
+                for (uint32_t n = in.Count(4); n-- > 0;)
+                    piece.contact.push_back(in.Real());
+                for (const uint8_t one : piece.next)
+                    if (one != 255 && one >= left + shape.pieces.size())
+                        throw FormatError("a piece of a mesh beside one that the mesh lacks");
+            }
+            shape.core = in.I32();
+            for (const MeshTriangle& t : shape.triangles)
+                if (shape.pieces.empty())
+                    throw FormatError("a mesh that can shatter without pieces, but with triangle " + std::to_string(t.material));
         }
 
         void SkipSections(FileReader& in) { in.SkipList(11); } // 8272AD88
@@ -197,9 +266,17 @@ namespace Native
         void ReadModel(ScriptMachine& m, EngineState& state, FileReader& in, ScriptObject& model)
         {
             BrushTree tree;
-            in.Skip(28);                        // the box and the ball around it
-            in.SkipValues(), in.SkipValues();   // directions and points
+            for (float* const x : { &tree.middle.x, &tree.middle.y, &tree.middle.z, &tree.extent.x, &tree.extent.y, &tree.extent.z })
+                *x = std::bit_cast<float>(in.U32());
+            in.Skip(4);                         // how large the ball around it is
+            in.SkipValues();                    // directions
             uint32_t count = 0;
+            ByteReader points = in.Values(12, count);
+            std::vector<Vector> places(count);
+            for (Vector& place : places)
+                for (float* const x : { &place.x, &place.y, &place.z })
+                    *x = std::bit_cast<float>(points.U32());
+            std::vector<std::pair<uint32_t, uint32_t>> polygons_at; // their corners: from which, and how many
             ByteReader nodes = in.Values(64, count);
             for (uint32_t i = 0; i < count; i++)
             {
@@ -207,23 +284,47 @@ namespace Native
                 nodes.MoveTo(size_t(i) * 64);
                 for (float* const x : { &node.normal.x, &node.normal.y, &node.normal.z, &node.distance })
                     *x = std::bit_cast<float>(nodes.U32());
-                nodes.Skip(20);
-                node.back = nodes.I32(), node.front = nodes.I32();
-                nodes.Skip(10);
+                const uint32_t first = nodes.U32();
+                node.surface = nodes.I32();
+                nodes.Skip(12);
+                node.back = nodes.I32(), node.front = nodes.I32(), node.next = nodes.I32(), node.hull = nodes.I32();
+                nodes.Skip(2);
                 const auto flags = nodes.Take(2);
-                node.is_wall = flags[0] != 0 && (flags[1] & 1) == 0;
+                node.is_wall = flags[0] != 0 && (flags[1] & 0x21) == 0, node.lets_shots_through = (flags[1] & 4) != 0;
+                polygons_at.emplace_back(first, flags[0]);
             }
             in.Skip(4);
-            in.SkipList(60); // 82617630: surfaces
-            in.SkipValues();
+            for (uint32_t left = in.Count(60); left-- > 0;) // 82617630
+            {
+                BrushTree::Surface& surface = tree.surfaces.emplace_back();
+                surface.material = in.Object(), surface.not_solid = (in.U32() & 8) != 0;
+                in.Skip(24);
+                surface.normal = in.Place();
+                in.Skip(16);
+            }
+            ByteReader corners = in.Values(16, count);
+            uint32_t all = 0;
+            for (size_t node = 0; const auto& [first, many] : polygons_at)
+            {
+                tree.nodes[node].first = uint32_t(tree.corners.size()), tree.nodes[node++].count = many;
+                for (uint32_t i = 0; i < many; i++, all++)
+                {
+                    corners.MoveTo(size_t(first + i) * 16);
+                    tree.centre = tree.centre + tree.corners.emplace_back(places.at(corners.U32()));
+                }
+            }
+            if (const float each = all ? 1.0f / float(all) : 0.0f; all)
+                tree.centre = { tree.centre.x * each, tree.centre.y * each, tree.centre.z * each };
             in.Skip(4);
             for (uint32_t zones = in.U32(); zones-- > 0;)
                 in.Skip(24);
             ScriptObject* const polygons = in.Object();
-            in.SkipValues(), in.SkipValues();
+            ByteReader hulls = in.Values(4, count);
+            for (uint32_t i = 0; i < count; i++)
+                tree.hulls.push_back(hulls.U32());
+            in.SkipValues();
             tree.outside_is_free = in.U32() != 0;
-            if (!tree.nodes.empty())
-                state.walls.insert_or_assign(&model, std::move(tree));
+            state.walls.insert_or_assign(&model, std::move(tree));
             if (!polygons || !polygons->stored)
                 return;
             const Package& from = m.Program().PackageAt(polygons->stored.package);
@@ -311,7 +412,8 @@ namespace Native
         {
             ground.width = Field<int32_t>(m, actor, u"NumVerticesX"), ground.height = Field<int32_t>(m, actor, u"NumVerticesY");
             ground.detail = Field<int32_t>(m, actor, u"MaxTesselationLevel");
-            in.SkipList(2); // heights
+            for (uint32_t left = in.Count(2); left-- > 0;)
+                ground.heights.push_back(in.U16());
             ground.places = in.Bytes();
             for (uint32_t left = in.Count(4); left-- > 0;) // 829196E8
                 ground.alphas.push_back(in.Bytes());
@@ -422,10 +524,15 @@ namespace Native
             return FileReader(m, file.package, data, data.size() - object.engine_data);
         };
         FileReader whole(m, file.package, data, 0);
-        if (kind == u"StaticMesh")
+        if (kind == u"StaticMesh" || kind == u"FracturedStaticMesh")
         {
             MeshShape shape;
             ReadMesh(whole, shape);
+            if (kind == u"FracturedStaticMesh")
+            {
+                FileReader again(m, file.package, data, 0);
+                ReadPieces(again, shape);
+            }
             state.meshes.insert_or_assign(&object, std::move(shape));
         }
         else if (kind == u"Model")

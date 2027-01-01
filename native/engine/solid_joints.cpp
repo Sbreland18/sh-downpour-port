@@ -32,7 +32,7 @@ namespace Native
         SolidJoint FromSetup(ScriptMachine& m, ScriptObject& setup, float scale)
         {
             const auto flag = [&](const char16_t* name) { return Field<bool>(m, setup, name); };
-            for (const char16_t* name : { u"bLinearLimitSoft", u"bLinearBreakable", u"bSwingLimitSoft", u"bTwistLimitSoft", u"bAngularBreakable", u"bIsPulley" })
+            for (const char16_t* name : { u"bLinearLimitSoft", u"bLinearBreakable", u"bSwingLimitSoft", u"bAngularBreakable", u"bIsPulley" })
                 if (flag(name))
                     throw NotWritten("a joint that is soft, breaks or goes over pulleys");
             const auto end = [&](const char16_t* place, const char16_t* along, const char16_t* side) {
@@ -53,7 +53,7 @@ namespace Native
                 const float degrees = Field<float>(m, setup, name);
                 return degrees < kLeast ? 0.0f : float(degrees * kRadians);
             };
-            if (flag(u"bTwistLimited"))
+            if (flag(u"bTwistLimited")) // a soft end (a spring of TwistLimitStiffness behind the angle) is a hard one here: Jolt has soft ends for ways only, and a body that hangs just swings a little less far
                 r.twist = angle(u"TwistLimitAngle");
             if (flag(u"bSwingLimited")) // the first is around the third axis
                 r.swing_other = angle(u"Swing1LimitAngle"), r.swing_side = angle(u"Swing2LimitAngle");

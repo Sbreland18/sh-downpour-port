@@ -17,7 +17,7 @@ add_library(DownpourNative STATIC
     engine/menu_water.cpp
     engine/police_cars.cpp
     engine/begin_play.cpp
-    engine/level_streaming.cpp engine/level_files.cpp engine/object_files.cpp engine/map_address.cpp engine/data_stores.cpp engine/subsystems.cpp engine/world_loading.cpp engine/map_changes.cpp engine/engine_turn.cpp engine/clearing.cpp engine/game_begins.cpp engine/fragments.cpp
+    engine/level_streaming.cpp engine/level_files.cpp engine/object_files.cpp engine/map_address.cpp engine/data_stores.cpp engine/subsystems.cpp engine/world_loading.cpp engine/map_changes.cpp engine/engine_turn.cpp engine/clearing.cpp engine/game_begins.cpp engine/fragments.cpp engine/forces.cpp
     engine/films.cpp
     engine/input_rules.cpp
     engine/input_sets.cpp engine/key_settings.cpp
@@ -45,14 +45,14 @@ add_library(DownpourNative STATIC
     engine/scene_steps.cpp
     engine/map_marks.cpp engine/static_cameras.cpp engine/doors.cpp
     engine/camera_turns.cpp engine/character_acts.cpp engine/character_hands.cpp
-    engine/character_attack.cpp engine/character_contests.cpp engine/character_deaths.cpp engine/character_doors.cpp engine/character_fire.cpp engine/character_harm.cpp engine/character_items.cpp engine/character_paths.cpp engine/character_points.cpp engine/character_pushes.cpp engine/character_slides.cpp engine/character_rides.cpp engine/character_states.cpp engine/character_stays.cpp
+    engine/character_attack.cpp engine/character_contests.cpp engine/character_deaths.cpp engine/character_doors.cpp engine/character_fire.cpp engine/character_harm.cpp engine/character_items.cpp engine/character_paths.cpp engine/character_points.cpp engine/character_pushes.cpp engine/character_slides.cpp engine/character_rides.cpp engine/character_states.cpp engine/character_stays.cpp engine/character_walks.cpp engine/character_dodges.cpp engine/ultraviolet.cpp
     engine/camera_frame.cpp
     engine/camera_views.cpp
     engine/player_camera.cpp
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/world_frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/film_steps.cpp engine/screen_texts.cpp engine/screen_steps.cpp engine/sign_in.cpp engine/level_areas.cpp engine/volumes.cpp engine/interface_screens.cpp engine/interface_clients.cpp engine/book_clients.cpp engine/book_contents.cpp engine/books.cpp engine/puzzles.cpp engine/scenery.cpp engine/film_keys.cpp engine/film_values.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/achievements.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_services.cpp engine/path_following.cpp engine/mind_body.cpp engine/aiming.cpp engine/mind_actions.cpp engine/mind_deeds.cpp engine/mind_deeds_others.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/behaviours.cpp engine/contests.cpp engine/player_buttons.cpp engine/scripted_input.cpp engine/mind_troubles.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/chapters.cpp engine/front_end.cpp engine/main_menu.cpp engine/main_menu_lists.cpp engine/main_menu_games.cpp engine/dialogs.cpp engine/player_change.cpp engine/player_pictures.cpp
+    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/world_frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/crowds.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/film_steps.cpp engine/screen_texts.cpp engine/screen_steps.cpp engine/sign_in.cpp engine/level_areas.cpp engine/volumes.cpp engine/walls.cpp engine/interface_screens.cpp engine/interface_clients.cpp engine/book_clients.cpp engine/book_contents.cpp engine/books.cpp engine/puzzles.cpp engine/scenery.cpp engine/film_keys.cpp engine/film_values.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/radios.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/achievements.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_services.cpp engine/path_following.cpp engine/mind_body.cpp engine/aiming.cpp engine/mind_actions.cpp engine/mind_deeds.cpp engine/mind_deeds_others.cpp engine/mind_deeds_monsters.cpp engine/death_screen.cpp engine/monsters.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/behaviours.cpp engine/contests.cpp engine/player_buttons.cpp engine/scripted_input.cpp engine/mind_troubles.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/chapters.cpp engine/front_end.cpp engine/main_menu.cpp engine/main_menu_lists.cpp engine/main_menu_games.cpp engine/dialogs.cpp engine/player_change.cpp engine/player_pictures.cpp
     engine/engine_start.cpp engine/game_window.cpp engine/window_keys.cpp engine/platform.cpp engine/notices_film.cpp engine/actions.cpp engine/sight.cpp engine/controller_turn.cpp engine/player_figure.cpp
     engine/walkable.cpp engine/enemy_behaviours.cpp engine/ordered_commands.cpp engine/ways.cpp engine/things_used.cpp engine/foot_steps.cpp
     engine/solid_bodies.cpp engine/solid_joints.cpp engine/ragdolls.cpp engine/body_moves.cpp engine/pushed_things.cpp engine/slides.cpp engine/screen_pictures.cpp engine/root_motion.cpp engine/mesh_places.cpp engine/solid_steps.cpp
@@ -212,6 +212,25 @@ add_test(NAME native_pawn_moves COMMAND NativePawnMovesTest)
 add_executable(NativeSolidWorldTest engine/solid_world_test.cpp)
 target_link_libraries(NativeSolidWorldTest PRIVATE DownpourNative)
 add_test(NAME native_solid_world COMMAND NativeSolidWorldTest)
+add_executable(NativeCrowdsTest engine/crowds_test.cpp)
+target_link_libraries(NativeCrowdsTest PRIVATE DownpourNative)
+add_test(NAME native_crowds COMMAND NativeCrowdsTest)
+
+add_executable(NativeRadiosTest engine/radios_test.cpp)
+target_link_libraries(NativeRadiosTest PRIVATE DownpourNative)
+add_test(NAME native_radios COMMAND NativeRadiosTest)
+
+add_executable(NativeForcesTest engine/forces_test.cpp)
+target_link_libraries(NativeForcesTest PRIVATE DownpourNative)
+add_test(NAME native_forces COMMAND NativeForcesTest)
+
+add_executable(NativeWallsTest engine/walls_test.cpp)
+target_link_libraries(NativeWallsTest PRIVATE DownpourNative)
+add_test(NAME native_walls COMMAND NativeWallsTest)
+add_executable(NativeMonstersTest engine/monsters_test.cpp)
+target_link_libraries(NativeMonstersTest PRIVATE DownpourNative)
+add_test(NAME native_monsters COMMAND NativeMonstersTest)
+
 add_executable(NativeSolidBodiesTest engine/solid_bodies_test.cpp)
 target_link_libraries(NativeSolidBodiesTest PRIVATE DownpourNative)
 add_test(NAME native_solid_bodies COMMAND NativeSolidBodiesTest)

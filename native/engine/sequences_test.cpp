@@ -662,7 +662,8 @@ int main()
         tick();
         Expect(asks_for_it && not_joined && !yes(all_there, u"bActive"), "waiting until a part of the world is there");
         put(all_there, u"LevelNames", name(u"Moon"));
-        Expect(refused([&] { start(all_there), tick(); }), "a part that this world does not have");
+        start(all_there), tick();
+        Expect(yes(all_there, u"bActive"), "a part that this world does not have is waited for too");
         Field<ScriptArray>(machine, main, u"ActiveSequenceOps").count = 0;
 
         // A step that makes actors, as far as it is written

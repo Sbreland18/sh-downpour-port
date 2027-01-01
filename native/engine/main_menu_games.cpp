@@ -86,18 +86,8 @@ namespace Native
             const std::u16string file = state.menu_choice;
             if (file.empty())
                 m.Warn("no saved game was chosen");
-            EngineState::SavedGames& saved = state.saved;
-            ScriptObject* const manager = file.empty() ? nullptr : SaveManager(m, state);
-            ScriptObject* const details = manager ? OwnSaveNamed(m, state, file) : nullptr;
-            if (!details)
+            if (!LoadOwnSave(m, state, file))
                 return false;
-            saved.branch = Field<int32_t>(m, *details, u"branch_id"), state.chapter_was_chosen = false;
-            if (!LoadTheGame(m, state, *manager, Field<std::u16string>(m, *details, u"save_path_short")))
-            {
-                saved.branch = 0, saved.branch_base.clear();
-                m.Warn("a saved game that does not load");
-                return false;
-            }
             StopMenuKeys(m, state, client);
             StopRumble(m, state);
             if (IsInMainMenu(m, state))

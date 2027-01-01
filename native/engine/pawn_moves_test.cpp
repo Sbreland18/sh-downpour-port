@@ -73,12 +73,12 @@ namespace
                                      hears("PostTouch", "one: Other"), hears("FellOutOfWorld", "one: DamageType"), hears("OutsideWorldBounds", ""), hears("CollisionChanged", ""), hears("PhysicsChangedFor", "one: Other"), hears("PawnEnteredVolume", "one: Other"),
                                      hears("PawnLeavingVolume", "one: Other"), hears("Falling", ""), hears("Landed", "Vector: HitNormal one: FloorActor"), hears("StuckOnPawn", "one: Other"), hears("HeadVolumeChange", "one: NewVolume"),
                                      hears("EncroachingOn", "one: Other", kNo), hears("EncroachedBy", "one: Other"), hears("UpdatePawnRotation", "Rotator: To") });
-        cls("WorldInfo", actor, "byte: NetMode real: TimeSeconds WorldGravityZ GlobalGravityZ DefaultGravityZ KillZ SoftKill TerminalVelocity flag: bBegunPlay bSoftKillZ bWaterVolume one: KillZDamageType Vector: ZoneVelocity things: StreamingLevels");
+        cls("WorldInfo", actor, "byte: NetMode real: TimeSeconds WorldGravityZ GlobalGravityZ DefaultGravityZ KillZ SoftKill TerminalVelocity FluidFriction flag: bBegunPlay bSoftKillZ bWaterVolume one: KillZDamageType Vector: ZoneVelocity things: StreamingLevels");
         cls("PortalTeleporter", actor, "");
-        cls("Pawn", actor, "one: Controller Mesh CylinderComponent HeadVolume PhysicsPushBody real: BaseEyeHeight MaxStepHeight WalkableFloorZ LedgeCheckThreshold UncrouchTime CrouchHeight CrouchRadius AvgPhysicsTime GroundSpeed AccelRate JumpZ "
-                           "AirControl flag: bForceFloorCheck bCrawler bIsCrouched bWantsToCrouch bCanCrouch bTryToUncrouch bSimulateGravity bLimitFallAccel bForceRMVelocity bForceRegularVelocity bDirectHitWall byte: WalkingPhysics whole: Health "
-                           "FailedLandingCount Vector: RMVelocity");
-        const int32_t controller = With(m, build, words, "Controller", actor, "one: Pawn real: MinHitWall MoveTimer flag: bNotifyApex bNotifyFallingHitWall bNotifyPostLanded BasedPosition: DestinationPosition Rotator: OldBasedRotation",
+        cls("Pawn", actor, "one: Controller Mesh CylinderComponent HeadVolume PhysicsPushBody real: BaseEyeHeight MaxStepHeight WalkableFloorZ LedgeCheckThreshold UncrouchTime CrouchHeight CrouchRadius AvgPhysicsTime GroundSpeed AccelRate JumpZ WaterSpeed Buoyancy MovementSpeedModifier DesiredSpeed WalkingPct CrouchedPct "
+                           "AirControl flag: bForceFloorCheck bCrawler bIsCrouched bIsWalking bForceMaxAccel bWantsToCrouch bCanCrouch bTryToUncrouch bSimulateGravity bLimitFallAccel bForceRMVelocity bForceRegularVelocity bDirectHitWall byte: WalkingPhysics whole: Health "
+                           "FailedLandingCount Vector: RMVelocity Floor");
+        const int32_t controller = With(m, build, words, "Controller", actor, "one: Pawn real: MinHitWall MoveTimer flag: bPreciseDestination bNotifyApex bNotifyFallingHitWall bNotifyPostLanded BasedPosition: DestinationPosition Rotator: OldBasedRotation",
                                         { hears("NotifyHitWall", "Vector: HitNormal one: Wall", kAsTold), hears("NotifyFallingHitWall", "Vector: HitNormal one: Wall"), hears("NotifyLanded", "Vector: HitNormal one: FloorActor", kAsTold),
                                           hears("NotifyPostLanded", ""), hears("NotifyJumpApex", ""), hears("NotifyBump", "one: Other Vector: HitNormal", kNo), hears("NotifyPhysicsVolumeChange", "one: NewVolume"),
                                           hears("NotifyHeadVolumeChange", "one: NewVolume", kNo) });
@@ -248,8 +248,6 @@ int main()
                 yes(man, u"bCanCrouch") = yes(man, no) = true;
                 Expect(fails([&] { PerformPawnPhysics(machine, p->state, man, 0.1f); }, "that crouches"), "crouching is refused"), yes(man, no) = false;
             }
-            byte(man, u"Physics") = 3;
-            Expect(fails([&] { PerformPawnPhysics(machine, p->state, man, 0.1f); }, "that swims"), "and swimming");
             byte(man, u"Physics") = 5, PerformPawnPhysics(machine, p->state, man, 0.1f);
             const bool still = byte(man, u"Physics") == 0 && !yes(man, u"bSimulateGravity");
             const Vector before = at(man);
@@ -359,6 +357,16 @@ int main()
         const auto fall = [&](Place& p, float seconds) {
             PerformPawnPhysics(machine, p.state, *p.man, seconds);
         };
+        // In water, which here is everywhere or nowhere
+        {
+            auto p = falls({ 0, 0, 1200 }, { 100, 0, 0 });
+            ScriptObject &man = *p->man, &info = *p->info;
+            byte(man, u"Physics") = 3, real(man, u"WaterSpeed") = 200, real(man, u"MovementSpeedModifier") = real(man, u"DesiredSpeed") = 1, real(man, u"Buoyancy") = 1, real(info, u"FluidFriction") = 0.4f, yes(info, u"bWaterVolume") = true;
+            fall(*p, 0.1f);
+            Expect(Near(at(man).x, 9.604f) && at(man).z == 1200 && Near(vector(man, u"Velocity").x, 96.04f) && byte(man, u"Physics") == 3, "water carries somebody and slows them");
+            yes(info, u"bWaterVolume") = false, fall(*p, 0.1f);
+            Expect(Near(at(man).x, 18.8277f) && Near(vector(man, u"Velocity").x, 92.2368f) && byte(man, u"Physics") == 2, "out of the water they fall");
+        }
         {
             auto p = falls({ 0, 0, 1200 }, { 100, 50, 0 }); // the engine has always let people fall twice as fast as its gravity says
             ScriptObject& man = *p->man;
@@ -378,7 +386,8 @@ int main()
             fall(*q, 0.04f);
             Expect(Near(at(*q->man).x, before + 40), "a stream takes them along");
             yes(*q->info, u"bWaterVolume") = true;
-            Expect(fails([&] { fall(*q, 0.04f); }, "falling into water"), "water is refused");
+            fall(*q, 0.04f);
+            Expect(byte(*q->man, u"Physics") == 2 && vector(*q->man, u"Velocity").z < 0, "who falls in water goes on falling until they enter it");
         }
         {
             auto p = falls({ 0, 0, 60 }, { 0, 0, -500 });

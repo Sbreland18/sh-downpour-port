@@ -5,6 +5,7 @@
 #include "animation_notes.h"
 #include "blow_hits.h"
 #include "character_parts.h"
+#include "death_screen.h"
 #include "dialogs.h"
 #include "gadgets.h"
 #include "hands.h"
@@ -208,8 +209,21 @@ namespace Native
             m.Tell(person, u"CallDied", attacker ? Field<ScriptObject*>(m, *attacker, u"Controller") : nullptr, static_cast<ScriptObject*>(nullptr), harm.Get<Vector>(u"m_Location"));
             if (mind && type)
                 Rumble(m, *mind, m.Use(Field<ScriptObject*>(m, *type, u"KilledFFWaveform")));
-            if (player)
-                throw NotWritten("the screen after the player's death"); // 82C13268, SHGame.SHDeathScreen, and what it closes
+            if (!player || state.death_is_shown)
+                return;
+            ShowDeathScreen(m, state, attacker);
+            state.death_is_shown = state.healed = true;
+            constexpr int32_t kGoesOn = 2, kOver = 4;
+            for (const char16_t* const kind : { u"SHGame.PawnActionUIOpenDiary", u"SHGame.PawnActionUIOpenInventory" }) // 82C1F900, 82C1F9A0
+            {
+                const ScriptArray& doing = Field<ScriptArray>(m, person, u"m_ActiveActions");
+                for (int32_t i = 0; i < doing.count; i++)
+                    if (ScriptObject* const one = As(m, m.Use(At(doing, i)), kind); one && Field<int32_t>(m, *one, u"m_Status") == kGoesOn)
+                    {
+                        Field<int32_t>(m, *one, u"m_Status") = kOver;
+                        break;
+                    }
+            }
         }
 
         void Suffer(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& action) // 82C17278

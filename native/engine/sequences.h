@@ -88,7 +88,7 @@ namespace Native::Steps
     [[noreturn]] void Missing(ScriptMachine& m, ScriptObject& op);
 
     // Functions 452 and 456 of an event that waits for a touch: `other` begins to touch the event's actor, or no longer does.
-    void TouchBegins(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other);
+    bool TouchBegins(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other, bool test = false); // 826D9860; `test`: only whether it would
     void TouchEnds(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other);
 
     // Every event of a kind that waits at an actor, and may still happen, and `fits`, does, with this one exit. 82B34198 and its like

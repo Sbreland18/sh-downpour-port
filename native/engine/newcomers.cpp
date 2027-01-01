@@ -1,6 +1,7 @@
 #include "newcomers.h"
 
 #include "controller_turn.h"
+#include "crowds.h"
 #include "ai_orders.h"
 #include "animation_stages.h"
 #include "animation_trees.h"
@@ -427,6 +428,7 @@ namespace Native
         const Matrix axes = Matrix::FromRotationAndOrigin(Field<Rotator>(m, actor, u"Rotation"), {});
         for (const char16_t* one : { u"LookDirection", u"AimDirection", u"BodyDirection" })
             Field<Vector>(m, actor, one) = { axes.m[0][0], axes.m[0][1], axes.m[0][2] };
+        state.death_is_shown = false;
         GiveMaterials(m, state, actor);
         Field<bool>(m, actor, u"DefaultShadowCastSettings") = Field<bool>(m, Needed(m, actor, u"Mesh"), u"CastShadow");
         if (!Is(m, actor, u"SHGame.SHPlayerPawn"))
@@ -594,8 +596,12 @@ namespace Native
             return;
         std::u16string& name = Field<std::u16string>(m, op, u"m_PawnArchetypeName");
         like = As(m, m.World().Find(name), u"SHGame.SHPawn");
-        if (!like && LoaderOf(m, state))
-            throw NotWritten("somebody whose looks are not in memory yet");
+        ScriptObject* const loader = like ? nullptr : LoaderOf(m, state);
+        if (!loader)
+            return;
+        name = ModelOfKind(m, Field<uint8_t>(m, op, u"m_PawnType"));
+        const int32_t number = AskForObject(m, state, *loader, name, { &op, m.NameFrom(u"AsyncLoadComplete") }, nullptr);
+        Field<int32_t>(m, op, u"m_UniqueLoadingID") = number;
     }
 
     bool BringNewcomer(ScriptMachine& m, EngineState& state, ScriptObject& op)
@@ -633,6 +639,68 @@ namespace Native
             Field<ScriptObject*>(m, *next, u"AnchoredPawn") = &person;
     }
 
+    namespace
+    {
+        // 82B9EFC0: a package has come, or cannot
+        void RequestDone(ScriptMachine& m, EngineState& state, ScriptObject* package, int32_t number)
+        {
+            constexpr const char16_t* kHolders = u"m_CallbackHolders";
+            ScriptObject* const loader = LoaderOf(m, state);
+            if (!loader)
+                return;
+            ScriptArray& all = Field<ScriptArray>(m, *loader, kHolders);
+            int32_t which = 0;
+            while (which < all.count && InList(m, *loader, kHolders, all, which).Get<int32_t>(u"m_ID") != number)
+                which++;
+            if (which >= all.count)
+                return;
+            if (package)
+            {
+                const Members one = InList(m, *loader, kHolders, all, which);
+                const std::u16string& path = one.Get<std::u16string>(u"m_ResourceName");
+                ScriptObject* const come = path.empty() ? package : m.Use(FindObject(m, path, nullptr, false));
+                const ScriptDelegate tell = one.Get<ScriptDelegate>(u"m_Delegate");
+                ScriptObject* const about = one.Get<ScriptObject*>(u"m_CustomData");
+                if (tell.object && !m.Use(tell.object)->pending_kill)
+                {
+                    const ScriptFunction* const f = m.FindFunction(*tell.object, tell.function);
+                    if (!f || f->parameters.size() != 3)
+                        throw ScriptError("nobody hears that something has been loaded");
+                    alignas(16) std::byte block[64]{};
+                    if (f->type->size > sizeof(block))
+                        throw ScriptError("somebody who hears that something has been loaded with other parameters");
+                    *reinterpret_cast<ScriptObject**>(block + f->parameters[0]->offset) = come;
+                    *reinterpret_cast<ScriptObject**>(block + f->parameters[1]->offset) = about;
+                    *reinterpret_cast<int32_t*>(block + f->parameters[2]->offset) = number;
+                    m.Call(*tell.object, *f, block, nullptr);
+                }
+            }
+            if (which < all.count)
+                RemoveFromArray(ElementOf(m, *loader, kHolders), all, which, 1);
+        }
+    }
+
+    int32_t AskForObject(ScriptMachine& m, EngineState& state, ScriptObject& loader, const std::u16string& path, const ScriptDelegate& tell, ScriptObject* about)
+    {
+        int32_t& counter = Field<int32_t>(m, loader, u"m_IDCounter");
+        if (counter == INT32_MAX)
+            counter = 0;
+        const int32_t number = ++counter;
+        const size_t dot = path.find(u'.');
+        const std::u16string file = path.substr(0, dot) + u"_SF";
+        ScriptArray& all = Field<ScriptArray>(m, loader, u"m_CallbackHolders");
+        InsertInArray(ElementOf(m, loader, u"m_CallbackHolders"), all, all.count, 1);
+        const Members one = InList(m, loader, u"m_CallbackHolders", all, all.count - 1);
+        one.Get<int32_t>(u"m_ID") = number, one.Get<ScriptObject*>(u"m_CustomData") = about;
+        one.Get<std::u16string>(u"m_PackageName") = file + u".XXX";
+        one.Get<std::u16string>(u"m_ResourceName") = dot == std::u16string::npos ? std::u16string() : path;
+        one.Get<ScriptDelegate>(u"m_Delegate") = tell;
+        if (!state.load_package)
+            throw NotWritten("loading people without a game that can load");
+        state.load_package(file, [&m, &state, number](ScriptObject* package) { RequestDone(m, state, package, number); }); // 82B9F238
+        return number;
+    }
+
     void ForgetRequest(ScriptMachine& m, EngineState& state, int32_t number)
     {
         ScriptObject* const loader = LoaderOf(m, state);
@@ -649,6 +717,26 @@ namespace Native
 
     void RegisterNewcomers(ScriptMachine& machine, EngineState& state)
     {
+        RegisterCrowds(machine, state);
+        machine.Register(u"SHGame.LoadingSubsystem.RegisterLoadRequest", [&state](NativeCall& call) { // 82B5CA28
+            call.Return(AskForObject(call.machine, state, *call.self, call.Get<std::u16string>(0), call.Get<ScriptDelegate>(1), call.Get<ScriptObject*>(2)));
+        });
+        machine.Register(u"SHGame.LoadingSubsystem.PrerequisityAsyncLoadComplete", [](NativeCall& call) { // 82B9FC00
+            ScriptMachine& m = call.machine;
+            const ScriptArray& needs = Field<ScriptArray>(m, *call.self, u"m_Prerequisities");
+            for (int32_t i = 0; i < needs.count; i++)
+                if (const Members one = InList(m, *call.self, u"m_Prerequisities", needs, i); one.Get<int32_t>(u"m_ID") == call.Get<int32_t>(2))
+                {
+                    one.Get<ScriptObject*>(u"m_object") = call.Get<ScriptObject*>(0), one.Get<int32_t>(u"m_ID") = 0;
+                    break;
+                }
+        });
+        machine.Register(u"SHGame.SeqAct_AIPawnFactory.AsyncLoadComplete", [](NativeCall& call) { // 82C72A68: what is no person makes the step end without one
+            ScriptMachine& m = call.machine;
+            ScriptObject* const come = As(m, call.Get<ScriptObject*>(0), u"SHGame.SHPawn");
+            Field<int32_t>(m, *call.self, u"m_UniqueLoadingID") = 0;
+            Field<ScriptObject*>(m, *call.self, u"m_PawnArchetype") = come ? come : call.self;
+        });
         machine.Register(u"Engine.Controller.SetFocalPoint", [](NativeCall& call) { LookAt(call.machine, *call.self, call.Get<Vector>(0), call.Get<bool>(1)); });
         machine.Register(u"Engine.Pawn.SetAnchor", [&state](NativeCall& call) { SetAnchor(call.machine, state, *call.self, call.machine.Use(call.Get<ScriptObject*>(0))); }); // function 944
         machine.Register(u"SHGame.SHPawn.AttachSocketDataInstances", [&state](NativeCall& call) { // 82C13928

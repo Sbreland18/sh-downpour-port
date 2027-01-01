@@ -8,6 +8,7 @@
 namespace Native
 {
     // From an actor's space to the world's (823A61C0).
+    Box BoxMoved(const Box& box, const Matrix& at); // 823EF390: a box around one that a matrix moves
     Matrix ActorToWorld(ScriptMachine& m, ScriptObject& actor);
     float Determinant(const Matrix& a); // 823D4798
     Matrix TurnBack(const Rotator& turn); // 823A63B0: what undoes a turn
@@ -51,6 +52,7 @@ namespace Native
 
     // A component of an actor from now on. 826C8A30
     bool RemoveQuickly(ScriptMachine& m, ScriptObject& from, const char16_t* list, const ScriptObject& what); // 823FD870: all that are it, the last one takes its place
+    void RefuseThingsOnGround(ScriptMachine& m, ScriptObject& ground); // grass and stones placed on terrain by themselves: none of the game's levels has any
     void SetLightEnvironment(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* light); // function 592: 828DB5B8
     void Hide(ScriptMachine& m, EngineState& state, ScriptObject& component, bool hidden);                        // function 580: 8244B990
     void FillFlare(ScriptMachine& m, ScriptObject& flare, bool again); // 828E67E8: the materials of each part of a lens flare

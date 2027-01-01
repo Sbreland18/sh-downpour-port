@@ -187,7 +187,7 @@ namespace Native
             *mark = data.Object(m);
         level.across = data.Objects(m);
         level.stored_light = ReadLight(data);
-        level.has_walls = HasWalls(m, model);
+        level.has_walls = HasWalls(m, model), level.model = model;
 
         for (ScriptObject* const actor : level.actors) // 826018A0
             if (m.Use(actor) && !Field<bool>(m, *actor, u"bDeleteMe") && !Field<bool>(m, *actor, u"bStatic") && !Field<bool>(m, *actor, u"bTickIsDisabled"))

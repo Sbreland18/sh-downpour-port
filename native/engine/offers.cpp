@@ -39,6 +39,8 @@ namespace Native
             kReadHint,
             kUse,
             kUseItem,
+            kStartPushing = 19,
+            kStopPushing,
             kUnlockKnown = 26, // a door that was found locked before
         };
         // The hint for each of them, 82B11378
@@ -897,12 +899,49 @@ namespace Native
             }
         }
 
+        // 82B30898: whether somebody stands at one of the places where a heavy thing can be taken hold of, and looks the way one has to
+        bool CanTakeHold(ScriptMachine& m, EngineState& state, ScriptObject& who, const Vector& at, const Vector& way)
+        {
+            const Vector feet = FeetOf(m, who), ahead = AheadOf(m, who);
+            const float x = feet.x - at.x, y = feet.y - at.y;
+            return !(MulAdd(y, y, x * x) > 6400.0f) && !(std::fabs(feet.z - at.z) > 60.0f) && !(MulAdd(way.x, ahead.x, MulAdd(way.y, ahead.y, way.z * ahead.z)) < 0x1.6a09e6p-1f) && !IsOutOfReach(m, state, who, at, 0.75f);
+        }
+
+        // 82B30B48: something heavy that one pushes and pulls about
+        void OffersOf_Heavy(ScriptMachine& m, EngineState& state, ScriptObject& what, ScriptObject& who, std::vector<ScriptObject*>& found)
+        {
+            constexpr uint8_t kAtOnce = 1, kAnyTime = 4;
+            if (bool& wait = Field<bool>(m, what, u"m_OfferHack"); wait) // just let go
+            {
+                wait = false;
+                return;
+            }
+            ScriptObject* const body = Field<ScriptObject*>(m, what, u"m_CurrInteraction") ? nullptr : Person(m, &who);
+            if (!body)
+                return;
+            const bool enabled = Field<bool>(m, what, u"m_IsEnabled");
+            if (ScriptObject* const holds = Field<ScriptObject*>(m, what, u"m_Manipulator"); holds || !enabled)
+            {
+                if (holds == body)
+                    found.push_back(&Offer(m, state, kStopPushing, who, what, enabled ? kAnyTime : kAtOnce));
+                return;
+            }
+            const ScriptArray& points = Field<ScriptArray>(m, what, u"m_EntryPoints");
+            for (int32_t i = points.count; i-- > 0;)
+                if (const Members point = InList(m, what, u"m_EntryPoints", points, i); CanTakeHold(m, state, *body, point.Get<Vector>(u"m_Pos"), point.Get<Vector>(u"m_Dir")))
+                {
+                    ScriptObject& start = PlacesFor(m, state, { { point.Get<Vector>(u"m_Pos"), point.Get<Vector>(u"m_Dir") } }); // 82B30A20
+                    found.push_back(&Offer(m, state, kStartPushing, who, what, kByHand, Field<uint8_t>(m, what, u"m_InteractionType"), &start));
+                    return;
+                }
+        }
+
         // Kinds whose own code is not known yet: no level that was looked at has one
         void RefuseUnknown(ScriptMachine& m, ScriptObject& what)
         {
-            for (const char16_t* kind : { u"SHGame.Hidespot", u"SHGame.ActionPointMoveOnTrajectory", u"SHGame.ActionPoint2_HideSpot", u"SHGame.EdgeActor", u"SHGame.PushableObject", u"SHGame.SHFlamableActorBase" })
+            for (const char16_t* kind : { u"SHGame.Hidespot", u"SHGame.ActionPointMoveOnTrajectory", u"SHGame.ActionPoint2_HideSpot", u"SHGame.EdgeActor", u"SHGame.SHFlamableActorBase" })
                 if (Is(m, what, kind))
-                    throw NotWritten("what a hiding place, an edge, a thing to push or one that burns lets one do");
+                    throw NotWritten("what a hiding place, an edge or a thing that burns lets one do");
         }
     }
 
@@ -936,6 +975,8 @@ namespace Native
             OffersOf_OldPlace(m, state, what, who, found);
         else if (Is(m, what, u"SHGame.Door"))
             OffersOf_Door(m, state, what, who, found);
+        else if (Is(m, what, u"SHGame.PushableObject"))
+            OffersOf_Heavy(m, state, what, who, found);
         else if (Is(m, what, u"SHGame.EntityBaseInteractions"))
             SeeOnMap(m, state, what, who);
     }
@@ -995,7 +1036,7 @@ namespace Native
         RefuseUnknown(m, what);
         if (Is(m, what, u"SHGame.ActionPoint2")) // 82B0E7F0
             return Field<bool>(m, what, u"m_Valid");
-        return Is(m, what, u"SHGame.SHPickupFactory") || Is(m, what, u"SHGame.SHPickup") || Is(m, what, u"SHGame.SHPickupStack");
+        return Is(m, what, u"SHGame.SHPickupFactory") || Is(m, what, u"SHGame.SHPickup") || Is(m, what, u"SHGame.SHPickupStack") || Is(m, what, u"SHGame.PushableObject"); // 82A84CA8
     }
 
     bool CanBegin(ScriptMachine& m, EngineState& state, ScriptObject& place, ScriptObject* who)
@@ -1135,6 +1176,8 @@ namespace Native
             return IsFree(m, what);
         if (Is(m, what, u"SHGame.SmashableActor")) // 82B18548
             return Field<bool>(m, what, u"m_IsEnabled");
+        if (Is(m, what, u"SHGame.PushableObject")) // 82B30E50
+            return Field<bool>(m, what, u"m_IsEnabled") && !Field<ScriptObject*>(m, what, u"m_Manipulator") && !Field<bool>(m, what, u"m_OfferHack");
         return GlowsAsPickup(m, what);
     }
 }

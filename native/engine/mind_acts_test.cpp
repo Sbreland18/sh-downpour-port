@@ -186,7 +186,7 @@ namespace
             const bool plain = dies(*foe, nullptr);
             Expect(plain && Heard({ "CallDied" }), "somebody dies");
             Expect(dies(*foe, murphy) && Heard({ "SeePlayer", "CallDied" }), "who is dead already dies once more");
-            Expect(Refused([&] { dies(*murphy, foe); }, "after the player's death"), "the player's death has a screen of its own");
+            Expect(dies(*murphy, foe) && state.death_is_shown, "the player's death has a screen of its own");
             Expect(Yes(*player, u"bRestoreStateAfterRespawn"), "and is remembered");
             // Lying there for good is like death for the level
             ScriptObject &other = Enemy(u"SHGame.SHPawn"), &down = Blow(5, murphy);
@@ -498,6 +498,7 @@ namespace
 
 int main()
 {
+    more_tasks.push_back({ "SHModalDialog", "Clean", "", false, false }); // of the screen after the death, whose film there is not
     int failures = 0;
     for (void (Test::*const part)() : { &Test::Courses, &Test::Hurting, &Test::Dying, &Test::States, &Test::Points, &Test::Small, &Test::Next, &Test::Kinds, &Test::Hearing, &Test::Speaking, &Test::Pictures })
         try

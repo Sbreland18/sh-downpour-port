@@ -39,6 +39,7 @@ namespace Native
 
     // SHGameAI.ScriptControl_Base: 82CDA870, 82CDA9F0 (returns whether all requests are done), 82CDAB20
     void StartOrders(ScriptMachine& m, EngineState& state, ScriptObject& op);
+    void StartOrderForAll(ScriptMachine& m, EngineState& state, ScriptObject& op); // SHGameAI.ScriptControlManager: 82CDACB0
     bool FollowOrders(ScriptMachine& m, ScriptObject& op);
     void EndOrders(ScriptMachine& m, ScriptObject& op);
 }

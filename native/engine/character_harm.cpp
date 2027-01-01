@@ -568,6 +568,31 @@ namespace Native::Persons
         PassOrder(m, *decides, request);
     }
 
+    bool FlinchInPassing(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action)
+    {
+        ScriptObject* const harm = HarmOf(m, action);
+        if (!harm || Field<bool>(m, *harm, u"bHasBeenHandled"))
+            return false;
+        const Whose who = WhoseIs(m, state);
+        if (!who)
+            return false;
+        ScriptObject* tree = nullptr;
+        const ScriptArray& all = Field<ScriptArray>(m, state, u"PawnStateSubTrees");
+        for (int32_t i = 0; i < all.count && !tree; i++)
+            if (const Members one = InList(m, state, u"PawnStateSubTrees", all, i); HasPawnState(m, *who.person, one.Get<uint8_t>(u"PawnState")))
+                tree = BranchNamed(m, *who.stage, one.Get<ScriptName>(u"SubTreeName"));
+        if (!tree)
+        {
+            Finish(m, harm);
+            return false;
+        }
+        Field<bool>(m, *harm, u"bHasBeenHandled") = true;
+        if (const int32_t child = ByDirection(m, *who.person, *harm, *tree, -1); child != -1)
+            PlayOnBranch(m, engine, *tree, child, 0.2f, true, false, false);
+        Finish(m, harm);
+        return true;
+    }
+
     void DamageHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state)
     {
         if (!Field<bool>(m, state, u"bKnockdownSequence") || Field<bool>(m, state, u"bDoNotCheckKnockdown"))

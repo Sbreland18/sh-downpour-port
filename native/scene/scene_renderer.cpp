@@ -1322,7 +1322,7 @@ namespace Native::Scene
         std::deque<FallingLight> falling;
         std::vector<Piece> solid, clear;
         const auto look = [&](ScriptObject& c) {
-            if (Is(m, c, u"SHGame.SHSpecialEffects"))
+            if (Is(m, c, u"SHGame.SHSpecialEffectsManager"))
             {
                 const ScriptArray& all = Field<ScriptArray>(m, c, u"GlobalParameterValues");
                 for (int32_t i = 0; i < all.count && i < 3; i++)

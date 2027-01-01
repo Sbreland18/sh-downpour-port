@@ -290,6 +290,16 @@ namespace Native
 
     void RegisterSounds(ScriptMachine& machine, EngineState& state)
     {
+        machine.Register(u"OurGameFramework.EmitterSound.PlayTheSound", [&state](NativeCall& call) { // 82A609B8
+            if (ScriptObject* const sound = call.machine.Use(Field<ScriptObject*>(call.machine, *call.self, u"Sound")))
+                StartSound(call.machine, state, *sound), Field<bool>(call.machine, *call.self, u"bSoundPlaying") = true;
+        });
+        machine.Register(u"OurGameFramework.EmitterSound.StopTheSound", [&state](NativeCall& call) { // 82A60A00
+            if (ScriptObject* const sound = call.machine.Use(Field<ScriptObject*>(call.machine, *call.self, u"Sound")))
+                HaltSound(call.machine, state, *sound);
+            Field<bool>(call.machine, *call.self, u"bSoundPlaying") = false;
+        });
+        machine.Register(u"OurGameFramework.EmitterSound.SoundShouldBePlaying", [](NativeCall& call) { call.Return(Field<bool>(call.machine, *call.self, u"bSoundPlaying")); }); // 82A53B78
         machine.Register(u"Engine.AudioComponent.Play", [&state](NativeCall& call) { StartSound(call.machine, state, *call.self); }); // 8250D3D0
         machine.Register(u"Engine.AudioComponent.Stop", [&state](NativeCall& call) { HaltSound(call.machine, state, *call.self); });  // 8250D3E0
         machine.Register(u"Engine.AudioComponent.IsPlaying", [](NativeCall& call) { // 8250D3F0

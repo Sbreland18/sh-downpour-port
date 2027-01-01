@@ -302,6 +302,7 @@ namespace Native
                     RemoveSocketEffects(m, state, *m.Use(sockets));
                 static constexpr char16_t kData[] = u"SHGame.SHPawnSaveData";
                 LeaveSaves<kData>(m, state, person);
+                state.death_is_shown = false;
             }
         }
 
@@ -327,7 +328,8 @@ namespace Native
             void (*says)(ScriptMachine& m, EngineState& state, ScriptObject& one);
         };
         constexpr char16_t kDoor[] = u"SHGame.DoorSaveData", kAction[] = u"SHGame.ActionPoint2SaveData", kSmash[] = u"SHGame.SmashableActorSaveData", kEntity[] = u"SHGame.EntityBaseSaveData",
-                           kArea[] = u"SHGame.SHDamageVolumeSaveData", kFactory[] = u"SHGame.AIPawnFactorySaveData";
+                           kArea[] = u"SHGame.SHDamageVolumeSaveData", kFactory[] = u"SHGame.AIPawnFactorySaveData",
+                           kPlace[] = u"SHGame.ActionPointSaveData", kPushed[] = u"SHGame.PushableObjectSaveData", kGlass[] = u"SHGame.BreakableGlassSaveData", kRadio[] = u"SHGame.RadioSaveData";
         // In this order; what a class of the engine does comes after its kinds of the game.
         constexpr Farewell kFarewells[] = {
             { u"SHGame.SHGameInfo", GameGoes },
@@ -366,6 +368,10 @@ namespace Native
             { u"SHGame.SmashableActor", LeaveSaves<kSmash> }, // 82B18178, 82B18558
             { u"SHGame.SmashableActor", LeaveInteractions },
             { u"SHGame.WalkieTalkieTarget", LeaveSaves<kEntity> }, // 82B390E8
+            { u"SHGame.ActionPoint", LeaveSaves<kPlace> },         // 82B19808
+            { u"SHGame.PushableObject", LeaveSaves<kPushed> },     // 82B30018
+            { u"SHGame.BreakableGlass", LeaveSaves<kGlass> },      // 82B2F5E8
+            { u"SHGame.Radio", LeaveSaves<kRadio> },               // 82B2F1F8
             { u"SHGame.SHObjective",                               // 82ACBCC0
               [](ScriptMachine& m, EngineState& state, ScriptObject& one) {
                   ScriptObject* const page = Field<ScriptObject*>(m, one, u"m_MapComponent") && !IsInTemplate(m, one) ? DiaryPart(m, state, u"Objectives", u"SHGame.Objectives") : nullptr;

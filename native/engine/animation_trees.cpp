@@ -689,7 +689,8 @@ namespace Native
             { u"Engine.AnimNodeBlendByProperty", nullptr },
             { u"Engine.AnimNodeRandom", StartRandom },
             { u"OurGameAnim.AnimNodeBlendRandom", StartBlendRandom },
-            { u"OurGameAnim.AnimNodeBlendSequence", nullptr },
+            { u"OurGameAnim.AnimNodeBlendSequence", // 82A8D810: one child after the other
+              [](ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node) { StartList(m, state, mesh, node), ChooseChild(m, state, node, 0, Field<float>(m, node, u"BlendTime")); } },
             { u"Engine.AnimNodeBlendList", StartList },
             { u"Engine.AnimNodeBlendMultiBone", nullptr },
             { u"Engine.AnimNodeSlot", nullptr },

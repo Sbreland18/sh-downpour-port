@@ -79,7 +79,10 @@ namespace
                                                                             { "bEnabled", "CastShadows", "CastStaticShadows", "bForceDynamicLight", "bUseVolumes", "bCastCompositeShadow", "bAffectCompositeShadowDirection", "bOnlyAffectSameAndSpecifiedLevels",
                                                                               "bRenderBeforeModShadows" }));
         const int32_t point = t.Class("PointLightComponent", lights, { Real("Radius"), Real("FalloffExponent"), Real("MinShadowFalloffRadius"), Of("CachedParentToWorld", matrix), Of("Translation", vector) });
-        t.Class("SpotLightComponent", point, { Real("InnerConeAngle"), Real("OuterConeAngle"), Of("Rotation", rotator) }), t.Class("DirectionalLightComponent", lights, { Real("TraceDistance") });
+        const int32_t spot = t.Class("SpotLightComponent", point, { Real("InnerConeAngle"), Real("OuterConeAngle"), Of("Rotation", rotator) }), sun = t.Class("DirectionalLightComponent", lights, { Real("TraceDistance") });
+        const int32_t box = t.Structure("Box", { Of("Min", vector), Of("Max", vector), Byte("IsValid") });
+        const int32_t stored = t.Structure("DominantShadowInfo", { Of("WorldToLight", matrix), Of("LightToWorld", matrix), Of("LightSpaceImportanceBounds", box), Whole("ShadowMapSizeX"), Whole("ShadowMapSizeY") });
+        t.Class("DominantPointLightComponent", point, {}), t.Class("DominantSpotLightComponent", spot, { Of("DominantLightShadowInfo", stored) }), t.Class("DominantDirectionalLightComponent", sun, { Of("DominantLightShadowInfo", stored) });
         t.Class("SkyLightComponent", lights, { Real("LowerBrightness"), Of("LowerColor", colour) }), t.Class("SphericalHarmonicLightComponent", lights, { Of("WorldSpaceIncidentLighting", waves) });
         std::vector<Member> own{ Of("AmbientShadowColor", light), Of("AmbientShadowSourceDirection", vector), Of("AmbientGlow", light), Of("MaxModulatedShadowColor", light), Byte("LightShadowMode"), Byte("ShadowFilterQuality"), Byte("BoundsMethod"),
                                  Of("OverriddenBounds", bounds), Of("OverriddenLightingChannels", channels), t.Things("OverriddenLightComponents"), t.Things("AffectedComponents"), One("AffectingDominantLight", root), Whole("NumVolumeVisibilitySamples"),
@@ -268,6 +271,76 @@ namespace
         Expect(s.lights.size() == 3 && of(u"Engine.SkyLightComponent") == sky, "again the same: nothing new");
         real(first, u"Brightness") = 4.0f, MoveComponent(machine, state, around);
         Expect(s.lights.size() == 3 && of(u"Engine.DirectionalLightComponent") == sun && real(*sun, u"Brightness") > 1.0f, "a stronger lamp: the same lights are used again");
+
+        // The strongest lights of a level
+        {
+            const auto strongest = [&] {
+                RenewSurroundings(machine, state, around, state.surroundings.at(&around));
+                return in(around, u"AffectingDominantLight");
+            };
+            const auto stops = [&] {
+                try
+                {
+                    strongest();
+                }
+                catch (const ScriptError&)
+                {
+                    return true;
+                }
+                return false;
+            };
+            const auto entered = [&](const char16_t* cls, float radius) -> ScriptObject& {
+                ScriptObject& l = light(cls, 1.0f);
+                if (radius > 0.0f)
+                    at(l, u"Translation") = { 0, 0, 300 }, real(l, u"Radius") = radius, real(l, u"FalloffExponent") = 1.0f;
+                enter(l);
+                return l;
+            };
+            const auto shadow_of = [&](ScriptObject& l, const Vector& least, const Vector& most, std::vector<uint16_t> depths) { // in two steps across and up
+                const Members stored = Inside(machine, l, u"DominantLightShadowInfo"), within = stored.Inside(u"LightSpaceImportanceBounds");
+                stored.Get<Matrix>(u"WorldToLight") = matrix(l, u"WorldToLight");
+                within.Get<Vector>(u"Min") = least, within.Get<Vector>(u"Max") = most;
+                stored.Get<int32_t>(u"ShadowMapSizeX") = stored.Get<int32_t>(u"ShadowMapSizeY") = 2;
+                state.shadow_maps[&l] = std::move(depths);
+            };
+            const size_t still = state.still_lights.All().size() - state.still_lights.Free().size();
+            ScriptObject& lantern = entered(u"Engine.DominantPointLightComponent", 1000);
+            Expect(place(lantern) == 1 && state.strongest_points.All()[0] == &lantern && state.still_lights.All().size() - state.still_lights.Free().size() == still, "a strongest lamp has a list of its own");
+            Expect(strongest() == &lantern && real(around, u"DominantShadowTransitionStartDistance") == 100.0f && s.factor == 0.0f, "and is known to who stands in its light");
+            leave(lantern);
+            Expect(place(lantern) == 0 && !state.strongest_points.All()[0] && !strongest(), "until it leaves");
+
+            ScriptObject& beam = entered(u"Engine.DominantSpotLightComponent", 1000); // along x, from above
+            real(beam, u"InnerConeAngle") = 10, real(beam, u"OuterConeAngle") = 30;
+            Expect(place(beam) == 1 && state.strongest_spots.All()[0] == &beam && !strongest(), "somebody beside a strongest spot light");
+            at(beam, u"Translation") = { -500, 0, 0 }, MoveComponent(machine, state, beam);
+            Expect(strongest() == &beam && s.factor == 0.0f, "in it");
+            shadow_of(beam, { -600, -600, 1 }, { 600, 600, 1000 }, { 65535, 65535, 65535, 65535 });
+            const bool open = !strongest();
+            shadow_of(beam, { -30, -30, 1 }, { 30, 30, 1000 }, { 0, 0, 0, 0 });
+            Expect(open && !strongest() && (shadow_of(beam, { -30, -30, 1 }, { 30, 30, 1000 }, { 29500, 29500, 29500, 29500 }), strongest() == &beam), "how far its shadow is says whether it counts");
+            leave(beam);
+
+            ScriptObject& daylight = entered(u"Engine.DominantDirectionalLightComponent", 0);
+            Expect(state.strongest_sun == &daylight && place(daylight) == 0 && stops(), "a sun that belongs to nothing and has no shadow stops");
+            shadow_of(daylight, { -100, -100, -1000 }, { 100, 100, 1000 }, { 32767, 32767, 32767, 32767 });
+            const bool near_shadow = strongest() == &daylight;
+            shadow_of(daylight, { 1000, -100, -1000 }, { 1200, 100, 1000 }, { 32767, 32767, 32767, 32767 });
+            Expect(near_shadow && !strongest(), "a shadow of the sun near by, and one far away");
+            state.shadow_maps[&daylight] = { 1 }, Inside(machine, daylight, u"DominantLightShadowInfo").Inside(u"LightSpaceImportanceBounds").Get<Vector>(u"Min").x = -100;
+            Expect(stops(), "a shadow that is not all there");
+            yes(around, u"bForceCompositeAllLights") = true;
+            const float before = s.still_new.g.of[0];
+            const bool none = !strongest() && s.still_new.g.of[0] > 0.0f;
+            leave(daylight);
+            Expect(none && !strongest() && s.still_new.g.of[0] < before + 1.0f && !state.strongest_sun, "whoever takes all lights together takes the sun as one of them");
+            yes(around, u"bForceCompositeAllLights") = false, yes(around, u"bUseBooleanEnvironmentShadowing") = true;
+            strongest();
+            const float without = s.strongest_new.reach;
+            enter(lantern), strongest();
+            Expect(without == 0.0f && s.strongest_new.reach == 1.0f, "in its light or not at all");
+            leave(lantern), yes(around, u"bUseBooleanEnvironmentShadowing") = false, strongest();
+        }
 
         // What the renderer takes from it
         Scene::FallingLights falling(machine, state);

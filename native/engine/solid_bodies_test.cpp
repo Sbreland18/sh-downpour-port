@@ -60,7 +60,8 @@ namespace
 
         const int32_t actor = t.Class("Actor", root, with({ Of("DrawScale3D", place), Of("Velocity", place), Of("Location", place), Of("Rotation", t.Structure("Rotator", { Whole("Pitch"), Whole("Yaw"), Whole("Roll") })), t.Things("Components"), Byte("Physics") }, { "bStatic", "bMovable", "bDeleteMe" }, { "DrawScale" }, { "Owner", "CollisionComponent" }));
         t.Class("Pawn", actor, with({}, { "bPushesRigidBodies" }, { "MaxStepHeight", "RBPushRadius" }, { "Mesh", "PhysicsPushBody" }));
-        t.Class("PhysicsVolume", actor, { Flag("bWaterVolume") }), t.Class("Terrain", actor, { t.Things("TerrainComponents"), t.Things("DecoLayers") });
+        const int32_t hangs_there = t.Structure("DecorationInstance", { One("Component", root) });
+        t.Class("PhysicsVolume", actor, { Flag("bWaterVolume") }), t.Class("Terrain", actor, { t.Things("TerrainComponents"), t.List("DecoLayers", "StructProperty", t.Structure("DecoLayer", { t.List("Decorations", "StructProperty", t.Structure("Decoration", { t.List("Instances", "StructProperty", hangs_there) })) })) });
 
         const int32_t primitive = t.Class("PrimitiveComponent", t.Class("ActorComponent", root, { One("Owner", root), Flag("bAttached") }),
                                           with({ Of("LocalToWorld", matrix), Of("Scale3D", place), Of("RBCollideWithChannels", channels), Byte("RBChannel") }, { "AbsoluteScale", "BlockRigidBody", "bDisableAllRigidBody" }, { "Scale" }, { "PhysMaterialOverride", "BodyInstance" }));
@@ -397,7 +398,13 @@ int main()
             Expect(solid().IsStill(id(piece)) && is_at(id(piece), { 1000, 0, 0 }) && stays(1040) && !stays(1150), "ground holds, but not where it has a hole");
             EndBodies(machine, state, land);
             Expect(!in(piece, u"BodyInstance"), "and goes");
-            put(land, u"DecoLayers", { &engine });
+            ScriptArray& layers = list(land, u"DecoLayers");
+            ResizeArray(ElementOf(machine, land, u"DecoLayers"), layers, 1);
+            const Members layer = InList(machine, land, u"DecoLayers", layers, 0);
+            MakeBodies(machine, state, land);
+            Expect(in(piece, u"BodyInstance"), "a layer on which nothing grows");
+            EndBodies(machine, state, land);
+            static_cast<void>(more(more(layer, u"Decorations"), u"Instances"));
             Expect(refused([&] { MakeBodies(machine, state, land); }), "what grows on it is not written");
             EndBodies(machine, state, land);
         }
@@ -547,7 +554,7 @@ int main()
             Inside(machine, joint, u"LinearZSetup").Get<float>(u"LimitSize") = 20, begin(), solid().SetVelocity(part(0), {}, {}), pass(3);
             Expect(std::hypot(solid().PlaceOf(part(0)).m[3][0], solid().PlaceOf(part(0)).m[3][2] - 100) > 60, "or one that gives way");
             end(), Inside(machine, joint, u"LinearZSetup").Get<float>(u"LimitSize") = 0;
-            for (const char16_t* soft : { u"bLinearLimitSoft", u"bLinearBreakable", u"bSwingLimitSoft", u"bTwistLimitSoft", u"bAngularBreakable", u"bIsPulley" })
+            for (const char16_t* soft : { u"bLinearLimitSoft", u"bLinearBreakable", u"bSwingLimitSoft", u"bAngularBreakable", u"bIsPulley" })
             {
                 yes(joint, soft) = true;
                 Expect(refused([&] { MakeBodies(machine, state, person); }), "soft joints are not written");

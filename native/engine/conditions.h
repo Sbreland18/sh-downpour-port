@@ -18,6 +18,8 @@ namespace Native
     bool IsOfKind(ScriptMachine& m, EngineState& state, ScriptObject& kind, ScriptObject* who); // whether an actor is of a kind (SHGameAI.AIActorTypeBase). 82CAEAD0
     Vector PlaceOf(ScriptMachine& m, ScriptObject& agent);                                        // where an agent is. Its function 316
 
+    bool CoversPlace(ScriptMachine& m, EngineState& state, ScriptObject& shape, const Vector& middle, const Vector& place); // function 308 of what a sphere of influence covers
+
     Vector WhereLooks(ScriptMachine& m, ScriptObject& agent);                                     // its function 328
     Vector HowMoves(ScriptMachine& m, ScriptObject& agent);                                       // its function 332: how fast, and where to
 

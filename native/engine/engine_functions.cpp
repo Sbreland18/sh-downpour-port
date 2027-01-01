@@ -4,6 +4,7 @@
 #include "achievements.h"
 #include "films.h"
 #include "player_figure.h"
+#include "radios.h"
 #include "scenery.h"
 #include "gadgets.h"
 #include "input_sets.h"
@@ -56,6 +57,7 @@
 #include "vector_math.h"
 #include "wounds.h"
 #include "volumes.h"
+#include "forces.h"
 #include "fragments.h"
 #include "game_begins.h"
 #include "game_window.h"
@@ -833,6 +835,7 @@ namespace Native
         RegisterInputSets(machine, state);
         RegisterPlayerCommands(machine, state);
         RegisterSounds(machine, state);
+        RegisterRadios(machine, state);
         RegisterSoundModes(machine, state);
         RegisterMaterials(machine);
         RegisterEntities(machine, state);
@@ -855,7 +858,7 @@ namespace Native
         RegisterScreenClouds(machine, state);
         RegisterDataStores(machine);
         RegisterWindow(machine, state), RegisterPlatform(machine), RegisterSurfaces(machine);
-        RegisterWorldLoading(machine, state), RegisterGameBegins(machine, state), RegisterFragments(machine, state), RegisterMapChanges(machine, state), RegisterEngineTurn(machine, state), RegisterAchievements(machine, state);
+        RegisterWorldLoading(machine, state), RegisterGameBegins(machine, state), RegisterFragments(machine, state), RegisterForces(machine, state), RegisterMapChanges(machine, state), RegisterEngineTurn(machine, state), RegisterAchievements(machine, state);
         RegisterCrosshair(machine, state);
         RegisterInterfaceFilms(machine, state);
         RegisterInterfaceScreens(machine, state);

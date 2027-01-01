@@ -6,6 +6,7 @@
 #include "gadgets.h"
 #include "level_steps.h"
 #include "sequences.h"
+#include "ultraviolet.h"
 
 namespace
 {
@@ -181,6 +182,45 @@ namespace
             Expect(plain == "1010" && ultraviolet == "2020" && both == "1201", "one button goes through all that it can");
         }
 
+        // What UV light brings out: marks in its cone, and materials in volumes
+        void Ultraviolet(Player& h, ScriptObject& lamp)
+        {
+            Person& p = h.p();
+            ScriptObject &light = *in(lamp, u"UVLight"), &info = make(u"SHGame.SHGameInfo"), &effects = make(u"SHGame.SHSpecialEffectsManager");
+            const auto marks = [&](float x, float y) -> ScriptObject& {
+                ScriptObject &one = make(u"SHGame.SHUVLightActor"), &decal = *(in(one, u"Decal") = &make(u"Engine.DecalComponent"));
+                vector(one, u"Location") = { x, y, 0 }, real(one, u"DrawScale") = 1, vector(one, u"DrawScale3D") = { 1, 1, 1 };
+                in(decal, u"DecalMaterial") = &make(u"Engine.MaterialInstanceConstant");
+                const Members box = Inside(machine, decal, u"Bounds");
+                box.Get<Vector>(u"Origin") = { x, y, 0 }, box.Get<Vector>(u"BoxExtent") = { 3, 4, 0 };
+                return one;
+            };
+            const auto seen = [&](ScriptObject& one) { return real(one, u"UVLightVisibility"); };
+            const auto told = [&](ScriptObject& one) { return list(*in(*in(one, u"Decal"), u"DecalMaterial"), u"VectorParameterValues").count; };
+            ScriptObject &near_it = marks(40, 0), &aside = marks(0, 40), &behind = marks(-40, 0), &away = marks(500, 0);
+            for (ScriptObject* one : { &near_it, static_cast<ScriptObject*>(nullptr), &aside, &behind, &away })
+                put(light, u"UVLightActors", one);
+            Field<Matrix>(machine, light, u"LocalToWorld") = ToMatrix({ 0, 0, 0, 1 }, {});
+            real(light, u"MaxLightDistance") = 0, real(light, u"ConeAngle") = 40, SwitchUltraviolet(machine, p.state, light, true);
+            Expect(yes(light, u"bEnabled") && seen(near_it) == 0 && told(near_it) == 0, "UV light that reaches nothing");
+            real(light, u"MaxLightDistance") = 100, SwitchUltraviolet(machine, p.state, light, true);
+            std::printf("      marks: %g ahead, %g aside, %g behind, %g far away\n", double(seen(near_it)), double(seen(aside)), double(seen(behind)), double(seen(away)));
+            Expect(seen(near_it) > 0 && seen(near_it) <= 1 && seen(aside) == 0 && seen(behind) == 0 && told(near_it) == 2 && told(behind) == 2 && told(away) == 0 && list(light, u"UVLightActors").count == 4, "marks in its cone can be seen");
+            Expect(real(near_it, u"UVLightIntensity") == 1 && real(away, u"UVLightIntensity") == 0, "if they are not too far away");
+            SwitchUltraviolet(machine, p.state, light, false);
+            Expect(!yes(light, u"bEnabled") && real(near_it, u"UVLightIntensity") == 0, "and go with it");
+            in(near_it, u"Decal") = nullptr;
+            Expect(fails([&] { SwitchUltraviolet(machine, p.state, light, true); }, "without a picture") && fails([&] { ShowMarks(machine, near_it, 1); }, "without a picture"), "marks without a picture are wrong");
+
+            in(*p.info, u"Game") = nullptr, MoveUltraviolet(machine, p.state, light);
+            Expect(list(light, u"UVLightActors").count == 4, "without a game it learns nothing new");
+            in(*p.info, u"Game") = &info, in(info, u"SHSpecialEffects") = &effects, real(light, u"MaxLightDistance") = 0;
+            put(effects, u"UVLightActors", &aside);
+            MoveUltraviolet(machine, p.state, light);
+            Expect(list(light, u"UVLightActors").count == 1, "what the level has for it");
+            in(*p.info, u"Game") = nullptr;
+        }
+
         void Switching()
         {
             Player h = player();
@@ -196,10 +236,7 @@ namespace
             const bool of_hand = SwitchLampOf(machine, p.state, *p.person, 2) && byte(other, u"LightState") == kPlain && !IsGadgetOn(machine, one);
             SwitchLampOf(machine, p.state, *p.person, 2);
             Expect(of_hand && byte(other, u"LightState") == kUltraviolet && yes(*in(other, u"SmConeComponent"), u"HiddenGame") && lit(other) && yes(*in(other, u"UVLight"), u"bEnabled"), "one in the hand comes first; UV light has no cone");
-            put(*in(other, u"UVLight"), u"UVLightActors", &post(p, 100, 0)), real(*in(other, u"UVLight"), u"MaxLightDistance") = 10;
-            Expect(fails([&] { SwitchLamp(machine, p.state, other, true, false); }, "UV light brings out"), "what UV light brings out is not written yet");
-            real(*in(other, u"UVLight"), u"MaxLightDistance") = 0, SwitchLamp(machine, p.state, other, true, false);
-            Expect(lit(other), "unless it reaches nothing");
+            Ultraviolet(h, other);
 
             hand(h, 0).Get<ScriptObject*>(u"m_Item") = nullptr, ResizeArray(ElementOf(machine, *h.bag, u"m_Slots"), list(*h.bag, u"m_Slots"), 0);
             ScriptObject& gun = make(u"SHGame.SHInventory_WeaponFlashlight");

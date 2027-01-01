@@ -4,6 +4,7 @@
 #include "components.h"
 #include "gadgets.h"
 #include "light_environments.h"
+#include "monsters.h"
 #include "particles.h"
 #include "scalar_math.h"
 #include "sequences.h"
@@ -188,32 +189,32 @@ namespace Native
         }
 
         // Function 1508 of the person, which some of the monsters have
-        void TellPerson(ScriptMachine& m, ScriptObject& holder, const Effect& e, bool started)
+        void TellPerson(ScriptMachine& m, EngineState& state, ScriptObject& holder, size_t index, bool started)
         {
             ScriptObject* const person = m.Use(Field<ScriptObject*>(m, holder, u"Owner"));
             if (!person)
                 return;
-            const ScriptName name = Field<ScriptName>(m, *e.what, u"DataName");
+            const ScriptName name = Field<ScriptName>(m, *state.socket_effects.at(&holder).at(index).what, u"DataName");
             const auto called = [&](const char16_t* text) { return name == m.NameFrom(text); };
             if (Is(m, *person, u"SHGame.SHPawnShadeMassBase")) // 82C28480
             {
                 if (called(u"NormalEffect"))
                     Field<bool>(m, *person, u"FadeOut") = !started;
             }
-            else if (Is(m, *person, u"SHGame.SHPawnBogeymanBase") && called(u"AttackSlam")) // 82C25E90
-                throw NotWritten("the wave of a hammer");
+            else if (Is(m, *person, u"SHGame.SHPawnBogeymanBase"))
+                TellBogeyman(m, state, *person, holder, index);
             else if (Is(m, *person, u"SHGame.SHPawnBoss_WheelmanBigBase") && called(u"TAParticles") && started) // 82C29D00
                 throw NotWritten("things that fly around a wheelman");
         }
 
-        template <typename Does> void Each(ScriptMachine& m, EngineState& state, ScriptObject& holder, ScriptName which, const Does& does)
+        template <typename Does> void Each(ScriptMachine& m, EngineState& state, ScriptObject& holder, ScriptName which, const Does& does) // `does` gets the number of each
         {
             const auto all = state.socket_effects.find(&holder);
             if (all == state.socket_effects.end())
                 return;
             for (size_t i = 0; i < all->second.size(); i++)
                 if (Effect& e = all->second[i]; which == ScriptName{} || Field<ScriptName>(m, The(m, e.what), u"DataName") == which)
-                    does(e);
+                    does(e, i);
         }
     }
 
@@ -233,18 +234,18 @@ namespace Native
             if (lamp)
                 MakeLamp(m, state, all.back());
             if (Field<bool>(m, *what, u"AutoStartInstance"))
-                Start(m, state, all.back()), TellPerson(m, holder, all.back(), true);
+                Start(m, state, all.back()), TellPerson(m, state, holder, all.size() - 1, true);
         }
     }
 
     void StartSocketEffects(ScriptMachine& m, EngineState& state, ScriptObject& holder, ScriptName which)
     {
-        Each(m, state, holder, which, [&](Effect& e) { Start(m, state, e), TellPerson(m, holder, e, true); });
+        Each(m, state, holder, which, [&](Effect& e, size_t i) { Start(m, state, e), TellPerson(m, state, holder, i, true); });
     }
 
     void StopSocketEffects(ScriptMachine& m, EngineState& state, ScriptObject& holder, ScriptName which, bool only_sounds)
     {
-        Each(m, state, holder, which, [&](Effect& e) { Stop(m, state, e, only_sounds), TellPerson(m, holder, e, false); });
+        Each(m, state, holder, which, [&](Effect& e, size_t i) { Stop(m, state, e, only_sounds), TellPerson(m, state, holder, i, false); });
     }
 
     void RemoveSocketEffects(ScriptMachine& m, EngineState& state, ScriptObject& holder)
@@ -255,9 +256,36 @@ namespace Native
 
     void TickSocketEffects(ScriptMachine& m, EngineState& state, ScriptObject& holder, float seconds)
     {
-        Each(m, state, holder, {}, [&](Effect& e) {
+        Each(m, state, holder, {}, [&](Effect& e, size_t) {
             if (e.ticks)
                 Tick(m, state, e, seconds);
         });
     }
+
+    Vector PlaceOfEffect(ScriptMachine& m, const EngineState& state, const Effect& effect)
+    {
+        Matrix at;
+        return SocketOnMesh(m, state, The(m, effect.mesh), m.World().Names().Text(effect.socket).c_str(), at) ? Vector{ at.m[3][0], at.m[3][1], at.m[3][2] } : Vector{};
+    }
+
+    void MoveEffect(ScriptMachine& m, Effect& effect, const Vector& to)
+    {
+        if (effect.sparks)
+            Field<Vector>(m, *m.Use(effect.sparks), u"Translation") = to;
+        if (effect.sound)
+            Field<Vector>(m, *m.Use(effect.sound), u"Location") = to, Field<Vector>(m, *effect.sound, u"ComponentLocation") = to;
+    }
+
+    void LeadEffect(ScriptMachine& m, EngineState& state, Effect& effect)
+    {
+        effect.ticks = false;
+        if (effect.sparks)
+            for (const char16_t* const flag : { u"AbsoluteRotation", u"AbsoluteTranslation" })
+                Field<bool>(m, *m.Use(effect.sparks), flag) = true;
+        if (effect.sound)
+            Field<bool>(m, *m.Use(effect.sound), u"bUseOwnerLocation") = false;
+        MoveEffect(m, effect, PlaceOfEffect(m, state, effect));
+    }
+
+    void StopEffect(ScriptMachine& m, EngineState& state, Effect& effect) { Stop(m, state, effect, false); }
 }

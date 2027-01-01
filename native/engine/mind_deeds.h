@@ -1,5 +1,5 @@
 #pragma once
-// What the two files about commands of a mind (mind_deeds.cpp, mind_deeds_others.cpp) share: actions of a person (OurGameFramework.PawnAction) and how they are made.
+// What the three files about commands of a mind (mind_deeds.cpp, mind_deeds_others.cpp, mind_deeds_monsters.cpp) share: actions of a person (OurGameFramework.PawnAction) and how they are made.
 
 #include "mind_parts.h"
 #include "offers.h"
@@ -32,4 +32,6 @@ namespace Native::Deeds
     ScriptObject* Offered(ScriptMachine& m, EngineState& state, const Minds::Mind& mind, ScriptObject& command, ScriptObject& offer);
 
     ScriptObject* DeedForAnybody(ScriptMachine& m, EngineState& state, ScriptObject& service, ScriptObject& command); // 82CE2950
+    // Whether the service is that of a monster with attacks of its own; then `action` is what it does, which may be nothing.
+    bool MonstersOwn(ScriptMachine& m, EngineState& state, ScriptObject& service, ScriptObject& command, ScriptObject*& action);
 }

@@ -2332,6 +2332,9 @@ functions = [
     "823D44C8", # bounds around two others
     "823DD0C0", # from lights that don't change
     "823DE310", # from those that may
+    "823E2098", # the strongest light of a level around it, and how far its shadow is
+    "823BA300", # how far something is from the shadow of a strongest sun
+    "82482B08", # and of a strongest spot light
     "823DEC30", # as time passes
     "823DE610", # from the old to the new
     "823DF2D8", # the lights made from it
@@ -5090,7 +5093,7 @@ functions = [
     "82673130", "826D5958", "82763F70", "82763CD0", "82BA0470", "82C1FE50", "82C13430", "82C1F3B0", "82B268D0", "82B260A8",
     "82B264C8", "82B1AD30", "82B250B0", "82B25DF8", "82B25990", "82B1C918", "82B198D8", "82B22768", "82B1BED0", "82B1BAE8",
     "82B1C0C8", "82B1B0F0", "82B2A588", "82C36338", "82C3BD08", "82C3C798", "82C3CE28", "82C47660", "82C47700", "82C474F8",
-    "82C476E0", "82C26908", "82C27EA8", "82C26098", "82C2A3F8", "82C66EA0", "82B904C0", "82B904E0", "82B902E0", "82B826A0",
+    "82C476E0", "82C26908", "82C27EA8", "82C26098", "82C66EA0", "82B904C0", "82B904E0", "82B902E0", "82B826A0",
     "82B12E10", "82C287F0", "82C27820", "82B5C3D0", "82AE5A58", "824E08C8", "824E21F0", "824E0A60", "824E21D0", "826DE3A0",
     "826DE8F8", "826DDE98", "826E93C8", "82C02A28", "82C025E8", "82C07770", "82C02D68", "826D5458", "8255B570", "8277E3C0",
     "828EDE20", "825696C8", "825BB330", "82344560", "8234C640",
@@ -5173,4 +5176,135 @@ files = ["scene/drawn_particles.cpp"]
 test = "native_particles"
 functions = [
     "828C62E8", "828C7308", "828C5C40", "828DC400", "828DA628", "828C8C90", "828DC830",
+]
+
+[[subsystem]]
+name = "Lines and boxes through a level's built walls"
+state = "verified"
+# Compared with the original on the planes of brushes (object-files in native/parity). Three levels have such walls.
+files = ["engine/walls.cpp"]
+test = "native_walls"
+functions = [
+    "8261B528", "8261A130", "82618FF0", "826190F8", "8262A258", "8261A7D0", "8261A698", "82619480", "82619340", "8261B320",
+]
+
+[[subsystem]]
+name = "A level's built walls in the world, and their solid body"
+state = "written"
+# No saved state of the game has such a level, so that only the parts above are compared.
+files = ["engine/walls.cpp", "engine/solid_bodies.cpp"]
+test = "native_walls"
+functions = [
+    "825FBAF8", "827A4B88", "827A5020",
+]
+
+[[subsystem]]
+name = "Radios"
+state = "written"
+# Their natives and loading are compared; the turn of one that plays is not yet.
+files = ["engine/radios.cpp"]
+test = "native_radios"
+functions = [
+    "82B2E418", "82B2E610", "82B2EB78", "82B2E1F8", "82B2DEF8", "82B2EF60", "82B2F0B8", "82B2E7B0", "82B2E058", "82B2ED48",
+    "82B2E910", "82B2EE48", "82B2EDC8", "82B2EDF0", "82B819F0", "82B81A10", "82B2E250", "82B2E3C8", "82B2EA68",
+]
+
+[[subsystem]]
+name = "How enemies stand, turn, walk and get out of the way"
+state = "written"
+# The states of an enemy's body. Not compared with the original yet.
+files = ["engine/character_walks.cpp", "engine/character_dodges.cpp", "engine/character_parts.cpp"]
+test = "native_mind_walking"
+functions = [
+    "82BD6E98", "82BD7168", "82BD6F50", "82BD7438", "82BD76C8", "82BD7780", "82BD7C00", "82BD7840", "82BD1AD8", "82BEA7F0",
+    "82BD1EF0", "82BD1F98", "82BCB6B0",
+]
+
+[[subsystem]]
+name = "Crowds: areas of the town where monsters appear"
+state = "written"
+# Not compared with the original yet.
+files = ["engine/crowds.cpp"]
+test = "native_crowds"
+functions = [
+    "82308CE0", "82308D78", "82CF72C0", "82D00400", "82CF6BB8", "82CB8350", "82CB7DE8", "82CB8008", "8267CB50", "82CB7818",
+    "82CF7C80", "82D00268", "82D01150", "82CF7C18", "82CF6890", "82CF6CB8",
+]
+
+[[subsystem]]
+name = "Forces around a place, and things that shatter"
+state = "written"
+# Not compared with the original yet, except what happens when one is loaded or begins. Cloth and a piece that breaks off are not written.
+files = ["engine/forces.cpp", "engine/fragments.cpp"]
+test = "native_forces"
+functions = [
+    "82775900", "82776200", "827757C0", "8278F6E0", "8278F050", "8278D430", "82799FA8", "82799FD0", "8278F250", "8255AA40",
+    "82775EE8", "82776920", "8279A068", "8278F178", "82795958", "824619C0", "825B8788", "823D2888", "823D4C38", "825BA128",
+    "825B8930", "825B94A0", "825B8840", "825B5EF8", "82628E78", "825B8F40", "825BB718", "825BB3B8", "825BA3F0", "825B8DC0",
+    "825B92F8", "825B6D68", "825B89A0",
+]
+
+[[subsystem]]
+name = "Offers: heavy things that one can push"
+state = "written"
+# Not compared with the original yet.
+files = ["engine/offers.cpp", "engine/things_used.cpp", "engine/pushed_things.cpp"]
+test = "native_mind_uses"
+functions = [
+    "82B30898", "82B30B48", "82B30A20", "82B30E50", "82B30CB0", "82C12B48", "82B30D98", "82B30378",
+]
+
+[[subsystem]]
+name = "More of the world, its things and its people"
+state = "written"
+# Found while every level file ran on its own. Compared only where a script, the loading of a game or the begin of a level calls them.
+files = ["engine/actor_moves.cpp", "engine/actor_physics.cpp", "engine/actor_tick.cpp", "engine/ai_orders.cpp", "engine/animation_notes.cpp", "engine/animation_stages.cpp", "engine/animation_trees.cpp", "engine/animation_turns.cpp", "engine/animations.cpp", "engine/begin_play.cpp", "engine/bone_meshes.cpp", "engine/clearing.cpp", "engine/components.cpp", "engine/conditions.cpp", "engine/engine.cpp", "engine/entities.cpp", "engine/films.cpp", "engine/level_steps.cpp", "engine/mesh_checks.cpp", "engine/minds.cpp", "engine/newcomers.cpp", "engine/object_files.cpp", "engine/pawn_moves.cpp", "engine/pickup_places.cpp", "engine/player_turn.cpp", "engine/sequence_steps.cpp", "engine/sequences.cpp", "engine/solid_bodies.cpp", "engine/sound_functions.cpp", "engine/things_loaded.cpp", "engine/ultraviolet.cpp", "engine/weather.cpp", "engine/world_checks.cpp"]
+test = "native_components"
+functions = [
+    "82B2C260", "826C8F18", "824A9A68", "824A9B70", "825AB9F0", "826BECE8", "825AB978", "826BF170", "8268F268", "826B7DE0",
+    "82693E68", "826941E0", "82CDDB78", "82CDF350", "82CDACB0", "82C1B3F0", "82C32E10", "82BAB880", "82A8D858", "82A8D810",
+    "82A8D878", "825511A8", "825512B0", "82552890", "825529C8", "825A9ED0", "82C328E8", "82B195E8", "82B1C088", "82B1B0B0",
+    "82B1BEC0", "82B1D168", "82B2FDA8", "82B301F8", "82C31A08", "82C31938", "82B1A1B8", "82B2F570", "82B2F198", "82C3C520",
+    "82C21AB0", "82C3E4E0", "82B2FA28", "82B2FC38", "8244CA88", "82710348", "82B401A8", "8259BA80", "82745118", "827450C8",
+    "82713D48", "82713E20", "82713B18", "82713BE8", "82710038", "82712978", "82B19808", "82B30018", "82B2F5E8", "82B2F1F8",
+    "825B9068", "82C4C3B8", "82351358", "82476920", "823515D8", "82911290", "82911478", "82912A08", "823DA670", "82474340",
+    "823DA238", "826B3128", "828E70B0", "8279A028", "826B31A0", "824658F8", "82AB56F8", "82AB5678", "82AB5980", "82AB5840",
+    "82AB5658", "82AB5820", "825B74C8", "82618D70", "82B2CE80", "82B2D720", "82B2C478", "8256CE40", "82B8ECF0", "82B8EBD8",
+    "82B8EC58", "82B8EFA8", "825EAA68", "82C07CC8", "82C2C330", "825C9CD0", "825C9F10", "825CA398", "82CD0240", "82B9EFC0",
+    "82B9F238", "82B5CA28", "82B9FC00", "82C72A68", "82B9ED80", "825B7EE8", "825B3C68", "82784CF8", "82617630", "82C15AA0",
+    "8268E610", "82A988F8", "8268D948", "82692EA0", "82604988", "82692D00", "82693110", "826933D8", "82692378", "82C3A7A0",
+    "829ACB80", "82C3A6F8", "82C3A740", "82C1A068", "82B8A4C8", "823773C8", "82BFECC8", "82BFEDE8", "82BFEEB8", "826D94E0",
+    "826D9860", "82BFEF70", "826D93E0", "8278D6A0", "82A53B78", "8290D270", "82C4C680", "82C3E5D8", "82C3E530", "82C470C8",
+    "825B9660", "825B9BE0",
+]
+
+[[subsystem]]
+name = "The screen after the player's death"
+state = "written"
+# Not compared with the original yet. A level that begins again without any saved game is not written.
+files = ["engine/death_screen.cpp", "engine/interface_films.cpp", "engine/player_settings.cpp", "engine/actions.cpp"]
+test = "native_interface_films"
+functions = [
+    "82C13268", "82AEBB20", "82AECB60", "82AED050", "82AECF60", "82AED110", "82AECE50", "82974D90", "82AE54A8", "828FD2B0",
+    "82C1F900", "82C1F9A0",
+]
+
+[[subsystem]]
+name = "Waves and screams of monsters"
+state = "written"
+# No saved state of the game has such a monster, so that only small tests and the level files that have them run it.
+files = ["engine/monsters.cpp", "engine/socket_effects.cpp"]
+test = "native_monsters"
+functions = [
+    "82C25E90", "82C37198", "82C03460", "82BAB620", "82BAB6E8", "82712090",
+]
+
+[[subsystem]]
+name = "A camera that draws into a picture"
+state = "verified"
+# Compared where components enter, move and leave.
+files = ["engine/components.cpp"]
+test = "native_components"
+functions = [
+    "826B3480", "826B3300", "826BC060", "826A2E30",
 ]

@@ -269,7 +269,19 @@ namespace
             yes(noise, u"bFinished") = true, real(noise, u"FadeOutStopTime") = -1, HushPushing(machine, p.state, object);
             Expect(fades && real(noise, u"FadeOutStopTime") == -1, "what is over does not fade");
             p.state.playing = false, yes(object, u"m_InitEntryPoints") = true;
-            Expect(fails([&] { passes(0.1f); }, "in the editor"), "the editor is another matter");
+            passes(0.1f);
+            Expect(!yes(object, u"m_InitEntryPoints") && list(object, u"m_EntryPoints").count == 0, "without a mesh nobody can take hold of it");
+            ScriptObject &mesh = *(in(object, u"m_SkelMesh") = &make(u"SHGame.PushableObjectSkelComp")), &shape = *(in(mesh, u"SkeletalMesh") = &make(u"Engine.SkeletalMesh"));
+            FindHolds(machine, p.state, object);
+            Expect(list(object, u"m_EntryPoints").count == 0, "nor without places for hands");
+            ScriptObject &left = make(u"SHGame.SHSkeletalMeshSocket_Interaction"), &right = make(u"SHGame.SHSkeletalMeshSocket_Interaction"), &ends = make(u"SHGame.SHSkeletalMeshSocket_Interaction");
+            byte(ends, u"m_Type") = 1, named(left, u"SocketName") = name(u"Left"), named(right, u"SocketName") = name(u"Right");
+            for (ScriptObject* one : { &left, &ends, &right, static_cast<ScriptObject*>(nullptr), &make(u"Engine.SkeletalMeshSocket") })
+                put(shape, u"Sockets", one);
+            p.state.skeletons[&shape].bones = { name(u"Root") };
+            FindHolds(machine, p.state, object);
+            const ScriptArray& holds = list(object, u"m_EntryPoints");
+            Expect(holds.count == 2 && InList(machine, object, u"m_EntryPoints", holds, 0).Get<ScriptName>(u"m_Name") == name(u"Right") && InList(machine, object, u"m_EntryPoints", holds, 1).Get<ScriptName>(u"m_Name") == name(u"Left"), "it has two places for hands");
         }
 
         // ---- A thing with solid bodies ----

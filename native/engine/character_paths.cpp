@@ -327,32 +327,6 @@ namespace Native::Persons
             set(2, leans ? right : middle);
         }
 
-        // Function 532, 82A9F480: like FirstBelow, but only where the pose comes from.
-        ScriptObject* ShownSequence(ScriptMachine& m, ScriptObject& tree, int32_t child)
-        {
-            const Children all(m, tree);
-            ScriptObject* node = child >= 0 && child < all.Count() ? all.Node(child) : nullptr;
-            while (node && !Is(m, *node, u"Engine.AnimNodeSequence"))
-            {
-                if (!Is(m, *node, u"Engine.AnimNodeBlendBase"))
-                    return nullptr;
-                const Children below(m, *node);
-                int32_t next = -1;
-                if (Is(m, *node, u"Engine.AnimNodeAdditiveBlending"))
-                    next = 0;
-                else if (Is(m, *node, u"Engine.AnimNodeBlendList"))
-                    next = Field<int32_t>(m, *node, u"ActiveChildIndex");
-                else if (Is(m, *node, u"OurGameAnim.AnimNodeBlendBy"))
-                    throw NotWritten("which way a pose comes from that depends on the person");
-                else
-                    for (int32_t i = 0; i < below.Count(); i++)
-                        if (next == -1 || below.Weight(next) < below.Weight(i))
-                            next = i;
-                node = next == -1 ? nullptr : below.Node(next);
-            }
-            return node;
-        }
-
         // ---- The parts of it ----
 
         void SetCamera(ScriptMachine& m, EngineState& engine, ScriptObject& mesh, ScriptObject* owner, float seconds)
@@ -593,6 +567,31 @@ namespace Native::Persons
             else if (ScriptObject* above = StageOn(m, *branch))
                 FadeStage(m, *above, kPlainStep);
         }
+    }
+
+    ScriptObject* ShownSequence(ScriptMachine& m, ScriptObject& tree, int32_t child)
+    {
+        const Children all(m, tree);
+        ScriptObject* node = child >= 0 && child < all.Count() ? all.Node(child) : nullptr;
+        while (node && !Is(m, *node, u"Engine.AnimNodeSequence"))
+        {
+            if (!Is(m, *node, u"Engine.AnimNodeBlendBase"))
+                return nullptr;
+            const Children below(m, *node);
+            int32_t next = -1;
+            if (Is(m, *node, u"Engine.AnimNodeAdditiveBlending"))
+                next = 0;
+            else if (Is(m, *node, u"Engine.AnimNodeBlendList"))
+                next = Field<int32_t>(m, *node, u"ActiveChildIndex");
+            else if (Is(m, *node, u"OurGameAnim.AnimNodeBlendBy"))
+                throw NotWritten("which way a pose comes from that depends on the person");
+            else
+                for (int32_t i = 0; i < below.Count(); i++)
+                    if (next == -1 || below.Weight(next) < below.Weight(i))
+                        next = i;
+            node = next == -1 ? nullptr : below.Node(next);
+        }
+        return node;
     }
 
     // ---- The state ----

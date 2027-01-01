@@ -122,8 +122,6 @@ namespace Native
     {
         if (!question.kind || !m.Program().IsClass(question.kind->stored) || !m.Program().IsA(question.kind->stored, m.Program().Find(kDialog)))
             throw ScriptError("a window for a question that is none");
-        if (m.Program().IsA(question.kind->stored, m.Program().Find(u"SHGame.SHDeathScreen"))) // it begins in its own way, 82AECB60
-            throw NotWritten("the screen after the player's death");
         const std::u16string about = m.World().Names().Text(question.title == ScriptName{} ? question.text : question.title);
         ScriptObject* const dialog = m.MakeObject(question.kind->stored, m.World().Find(u"Transient"), InOneWord(about) + u"_" + Number(state.dialogs_made++), nullptr, 0, nullptr, true);
         if (!dialog)

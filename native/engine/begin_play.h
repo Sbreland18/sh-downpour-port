@@ -13,6 +13,9 @@ namespace Native
     void BeginPlay(ScriptMachine& m, EngineState& state, ScriptObject& actor);  // function 488
     void InitEntity(ScriptMachine& m, EngineState& state, ScriptObject& entity); // function 900 of an SHGame.EntityBase: what it needs before it can be used
 
+    void ShowGlass(ScriptMachine& m, EngineState& state, ScriptObject& glass);                  // 82B2FA28: an SHGame.BreakableGlass whole or broken, as it is now
+    void StrikeGlass(ScriptMachine& m, EngineState& state, ScriptObject& glass, int32_t damage); // 82B2FC38
+
     // The part of functions 484 and 488 that all actors share: 825FC958, 825FC840
     void BeforeAnyPlay(ScriptMachine& m, EngineState& state, ScriptObject& actor);
     void BeginAnyPlay(ScriptMachine& m, EngineState& state, ScriptObject& actor);

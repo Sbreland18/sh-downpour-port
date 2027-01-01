@@ -4,6 +4,7 @@
 #include "mind_ends.h"
 
 #include "ai_orders.h"
+#include "behaviour_parts.h"
 #include "gadgets.h"
 #include "hands.h"
 #include "minds.h"
@@ -135,6 +136,8 @@ namespace Native
             return false;
         }
     }
+
+    bool CoversPlace(ScriptMachine& m, EngineState& state, ScriptObject& shape, const Vector& middle, const Vector& place) { return Covers(m, state, shape, middle, place); }
 
     bool IsOfKind(ScriptMachine& m, EngineState& state, ScriptObject& kind, ScriptObject* who)
     {
@@ -927,7 +930,7 @@ namespace Native
             { u"SHGameAI.SHAIStateStrafing", u"m_StrafingDesired", u"m_Strafing" },                  // 82CF42F0
         };
 
-        enum class Kind { kNone, kAll, kAny, kClause, kLasting, kDamage, kFlag, kRequest, kSimple };
+        enum class Kind { kNone, kAll, kAny, kClause, kLasting, kLimited, kLimitedInTime, kDamage, kFlag, kRequest, kSimple };
         struct Entry
         {
             Kind kind = Kind::kNone;
@@ -935,7 +938,7 @@ namespace Native
             const Request* request = nullptr;
             bool (*holds)(ScriptMachine&, EngineState&, ScriptObject&, const Services&) = nullptr;
 
-            bool IsMany() const { return kind == Kind::kAll || kind == Kind::kAny || kind == Kind::kClause || kind == Kind::kLasting; }
+            bool IsMany() const { return kind == Kind::kAll || kind == Kind::kAny || kind == Kind::kClause || kind == Kind::kLasting || kind == Kind::kLimited || kind == Kind::kLimitedInTime; }
         };
         struct Simple
         {
@@ -1156,6 +1159,10 @@ namespace Native
                 return { Kind::kClause };
             if (just(u"OurGameAICommon.AIStateIsInStateForTimePeriod"))
                 return { Kind::kLasting };
+            if (just(u"OurGameAICommon.AIStateLimitedValidity"))
+                return { Kind::kLimited };
+            if (just(u"OurGameAICommon.AIStateLimitedValidityInTime"))
+                return { Kind::kLimitedInTime };
             if (just(u"SHGameAI.SHAIStateReceivedDamage"))
                 return { Kind::kDamage };
             for (const Flag& one : kFlags)
@@ -1195,6 +1202,44 @@ namespace Native
             }
         }
 
+        // Conditions that hold only so many times, at all (82AB56F8, 82AB5678) or within some time (82AB5980, 82AB5840). They count how often what they ask for begins.
+        void DrawLimits(ScriptMachine& m, ScriptObject& condition, bool in_time)
+        {
+            Field<int32_t>(m, condition, u"m_ChosenLimit") = Behaviours::DrawnNumber(m, Inside(m, condition, u"m_Limit"));
+            if (in_time)
+                Field<float>(m, condition, u"m_ChosenTimeLimit") = Draw(m, Inside(m, condition, u"m_TimeLimit"));
+        }
+        void CountTimes(ScriptMachine& m, EngineState& state, ScriptObject& condition, bool in_time)
+        {
+            bool& last = Field<bool>(m, condition, u"m_ValidLastTick");
+            if (!in_time)
+            {
+                const bool now = AllHold(m, state, condition);
+                if (now && !last)
+                    Field<int32_t>(m, condition, u"m_Counter")++;
+                last = now;
+                return;
+            }
+            ScriptArray& times = Field<ScriptArray>(m, condition, u"m_Activations");
+            const int32_t& limit = Field<int32_t>(m, condition, u"m_ChosenLimit");
+            const bool free = limit >= times.count;
+            const float now = Field<float>(m, Services{ m, condition }.State(), u"m_Time");
+            for (int32_t i = 0; i < times.count;)
+                if (reinterpret_cast<const float*>(times.data)[i] + Field<float>(m, condition, u"m_ChosenTimeLimit") < now)
+                    RemoveFromArray(ElementOf(m, condition, u"m_Activations"), times, i, 1);
+                else
+                    i++;
+            const bool holds = AllHold(m, state, condition);
+            if (holds && !last)
+            {
+                ResizeArray(ElementOf(m, condition, u"m_Activations"), times, times.count + 1);
+                reinterpret_cast<float*>(times.data)[times.count - 1] = now;
+            }
+            last = holds;
+            if (!free && limit >= times.count)
+                DrawLimits(m, condition, true);
+        }
+
         bool Holds(ScriptMachine& m, EngineState& state, ScriptObject& condition) // function 336
         {
             const Entry entry = KindOf(m, condition);
@@ -1212,6 +1257,8 @@ namespace Native
             }
             case Kind::kLasting: // 82AB5378
                 return Field<bool>(m, condition, u"m_StateValidInLastTick") && Field<float>(m, condition, u"m_LastDesiredPeriod") + Field<float>(m, condition, u"m_ValidSince") < Field<float>(m, ask.State(), u"m_Time");
+            case Kind::kLimited: return Field<int32_t>(m, condition, u"m_Counter") < Field<int32_t>(m, condition, u"m_ChosenLimit"); // 82AB5658
+            case Kind::kLimitedInTime: return Field<ScriptArray>(m, condition, u"m_Activations").count < Field<int32_t>(m, condition, u"m_ChosenLimit"); // 82AB5820
             case Kind::kClause: // 82CEE990
             {
                 enum How : uint8_t { kAll, kAny };
@@ -1363,6 +1410,13 @@ namespace Native
             EachCondition(m, thought, begin);
         if (entry.kind == Kind::kLasting)
             LookSince(m, state, thought, true);
+        if (entry.kind == Kind::kLimited || entry.kind == Kind::kLimitedInTime)
+        {
+            if (entry.kind == Kind::kLimited)
+                Field<int32_t>(m, thought, u"m_Counter") = 0;
+            DrawLimits(m, thought, entry.kind == Kind::kLimitedInTime);
+            Field<bool>(m, thought, u"m_ValidLastTick") = false;
+        }
         if (entry.kind == Kind::kDamage) // 82CF3E10
         {
             Field<float>(m, thought, u"m_LastHealthState") = Field<float>(m, Services{ m, thought }.State(), u"m_HealthPercentage");
@@ -1421,6 +1475,8 @@ namespace Native
             EachCondition(m, thought, go_on);
         if (entry.kind == Kind::kLasting)
             LookSince(m, state, thought, false);
+        if (entry.kind == Kind::kLimited || entry.kind == Kind::kLimitedInTime)
+            CountTimes(m, state, thought, entry.kind == Kind::kLimitedInTime);
         if (entry.kind == Kind::kDamage) // 82CF3E60
         {
             float& last = Field<float>(m, thought, u"m_LastHealthState");

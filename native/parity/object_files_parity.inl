@@ -85,17 +85,72 @@
                 const auto x = m_engine.brushes.find(&object), y = read.brushes.find(&object);
                 same(to, "corners", (x != m_engine.brushes.end()) == (y != read.brushes.end()) && (y == read.brushes.end() || std::ranges::equal(x->second, y->second, reals)));
                 const auto p = m_engine.walls.find(&object), q = read.walls.find(&object);
-                same(to, "whether it has walls", (p != m_engine.walls.end()) == (q != read.walls.end()));
+                same(to, "whether it has walls", (p != m_engine.walls.end() && !p->second.nodes.empty()) == (q != read.walls.end() && !q->second.nodes.empty()));
                 if (p != m_engine.walls.end() && q != read.walls.end())
                     same(to, "walls", p->second.outside_is_free == q->second.outside_is_free && std::ranges::equal(p->second.nodes, q->second.nodes, [&](const Native::BrushTree::Node& a, const Native::BrushTree::Node& b) {
                              return reals(a.normal, b.normal) && bits(a.distance) == bits(b.distance) && a.front == b.front && a.back == b.back && a.is_wall == b.is_wall;
                          }));
             });
+            // A brush has the same kind of planes as a level's built walls, of which these levels have none.
+            std::map<std::string, uint32_t> met;
+            group("lines and boxes through the planes of brushes", of_kind(u"Engine.Model"), [&](ScriptObject& object, Differences& to) {
+                const auto walls = read.walls.find(&object);
+                if (walls == read.walls.end() || walls->second.nodes.empty())
+                    return;
+                const Native::BrushTree& tree = walls->second;
+                constexpr uint32_t kLine = 0x8261B528, kBox = 0x82619EC0;
+                constexpr uint32_t kHit = 76, kActor = 4, kPlace = 8, kNormal = 20, kTime = 32, kItem = 36, kMaterial = 40;
+                std::mt19937 numbers(uint32_t(m_to_guest.at(&object)) + g_from);
+                const auto between = [&](float low, float high) { return low + (high - low) * float(numbers() % 65536) / 65536.0f; };
+                const auto somewhere = [&](float wider) {
+                    const Native::Vector &c = tree.middle, &e = tree.extent;
+                    return Native::Vector{ c.x + between(-wider, wider) * e.x, c.y + between(-wider, wider) * e.y, c.z + between(-wider, wider) * e.z };
+                };
+                const auto words = [&](const Native::Vector& v) { return std::pair{ uint64_t(bits(v.x)) << 32 | bits(v.y), uint64_t(bits(v.z)) << 32 }; };
+                for (uint32_t round = 0; round < 60 && to.empty(); round++)
+                {
+                    const bool line = round % 3 != 0, thin = numbers() % 2 == 0;
+                    const Native::Vector from = somewhere(1.5f), end = round % 7 == 0 ? Native::Vector{ from.x, from.y, from.z - tree.extent.z } : somewhere(1.5f);
+                    const Native::Vector extent = thin ? Native::Vector{} : Native::Vector{ between(1, 60), between(1, 60), between(1, 90) };
+                    const uint32_t flags = (numbers() % 2 ? 0x800u : 0u) | (numbers() % 2 ? 0x1000u : 0u) | (numbers() % 4 ? 0u : 0x80000u);
+                    g_arena = kArena, g_watching = true;
+                    const uint32_t hit = Allocate(kHit);
+                    Write32(hit + kTime, bits(1.0f)), Write32(hit + kItem, 0xFFFFFFFF);
+                    PPCContext& ctx = NewContext();
+                    ctx.r3.u64 = m_to_guest.at(&object), ctx.r4.u64 = hit;
+                    if (line)
+                        std::tie(ctx.r5.u64, ctx.r6.u64) = words(end), std::tie(ctx.r7.u64, ctx.r8.u64) = words(from), std::tie(ctx.r9.u64, ctx.r10.u64) = words(extent), Write32(ctx.r1.u32 + 84, flags);
+                    else
+                        ctx.r5.u64 = 0, std::tie(ctx.r6.u64, ctx.r7.u64) = words(from), std::tie(ctx.r8.u64, ctx.r9.u64) = words(extent);
+                    const uint32_t code = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), line ? kLine : kBox));
+                    const std::optional<Native::LineHit> ours = line ? Native::LineThroughWalls(tree, from, end, extent, flags) : Native::BoxInWalls(tree, from, extent);
+                    const std::string what = std::string(line ? "line" : "place") + (thin ? "" : " of a box") + (code || ctx.r3.u32 ? ", free" : ", met");
+                    met[what]++;
+                    if (code)
+                        to.push_back("the original ends with " + std::to_string(code));
+                    else if ((ctx.r3.u32 == 0) != ours.has_value())
+                        to.push_back(what + " in the original only");
+                    else if (ours)
+                    {
+                        const auto vector = [&](uint32_t at) { return std::array{ Read32(hit + at), Read32(hit + at + 4), Read32(hit + at + 8) }; };
+                        const auto own = [&](const Native::Vector& v) { return std::array{ bits(v.x), bits(v.y), bits(v.z) }; };
+                        same(to, (what + ": where").c_str(), vector(kPlace) == own(ours->location));
+                        same(to, (what + ": its side").c_str(), vector(kNormal) == own(ours->normal));
+                        same(to, (what + ": when").c_str(), Read32(hit + kTime) == bits(ours->time));
+                        same(to, (what + ": which").c_str(), Read32(hit + kItem) == uint32_t(ours->item));
+                        same(to, (what + ": of what").c_str(), Read32(hit + kMaterial) == (ours->material && m_to_guest.contains(ours->material) ? m_to_guest.at(ours->material) : 0) && Read32(hit + kActor) == 0);
+                    }
+                    g_watching = false;
+                    PutBack();
+                }
+            });
+            for (const auto& [what, count] : met)
+                std::printf("  %s: %u\n", what.c_str(), count);
             group("what the file of a piece of ground says", of_kind(u"Engine.Terrain"), [&](ScriptObject& object, Differences& to) {
                 Native::ReadObjectFile(m_machine, read, object);
                 const Native::Ground &a = m_engine.grounds.at(&object), &b = read.grounds.at(&object);
                 same(to, "size", a.width == b.width && a.height == b.height && a.detail == b.detail);
-                same(to, "places", a.places == b.places), same(to, "how much of its layers there is", a.alphas == b.alphas);
+                same(to, "heights", a.heights == b.heights), same(to, "places", a.places == b.places), same(to, "how much of its layers there is", a.alphas == b.alphas);
                 same(to, "what covers it", std::ranges::equal(a.layers, b.layers, [](const Native::Ground::Layer& x, const Native::Ground::Layer& y) { return x.material == y.material && x.width == y.width && x.weights == y.weights; }));
             });
             group("what the file of a part of the ground says", of_kind(u"Engine.TerrainComponent"), [&](ScriptObject& object, Differences& to) {

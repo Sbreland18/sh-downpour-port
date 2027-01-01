@@ -25,7 +25,7 @@ namespace Native
         {
             for (int32_t i = 0; state.playing && i < Field<ScriptArray>(m, actor, u"GeneratedEvents").count; i++)
                 if (ScriptObject* e = Steps::As(m, Steps::At(Field<ScriptArray>(m, actor, u"GeneratedEvents"), i), u"Engine.SeqEvent_Touch"))
-                    begins ? Steps::TouchBegins(m, state, *e, actor, other) : Steps::TouchEnds(m, state, *e, actor, other);
+                    begins ? void(Steps::TouchBegins(m, state, *e, actor, other)) : Steps::TouchEnds(m, state, *e, actor, other);
         }
 
         bool ListHas(const ScriptArray& list, const ScriptObject* o)

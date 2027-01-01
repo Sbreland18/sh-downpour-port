@@ -344,8 +344,7 @@ namespace Native
         if (!state.bodies)
             state.bodies = true, state.solid_scene = state.solid_scenes++;
         Level& level = state.levels.at(0);
-        if (level.has_walls) // 827A5020
-            throw NotWritten("solid bodies of a level's walls");
+        MakeWalls(m, state, level);
         EnterAll(m, state, level, true);
         if (!Field<bool>(m, info, u"bBegunPlay"))
         {

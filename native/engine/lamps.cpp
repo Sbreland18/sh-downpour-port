@@ -11,6 +11,7 @@
 #include "sequences.h"
 #include "sounds.h"
 #include "statistics.h"
+#include "ultraviolet.h"
 #include "weapon_breaks.h"
 #include "world_checks.h"
 
@@ -90,15 +91,6 @@ namespace Native
             FillFlare(m, flare, true);
             MarkComponent(m, state, flare, Change::Everything);
         }
-        // 82C4C550, 82C4C560: what it brings out in the level
-        void SetUltraviolet(ScriptMachine& m, ScriptObject& light, bool on)
-        {
-            Field<bool>(m, light, u"bEnabled") = on;
-            for (const char16_t* list : { u"UVLightActors", u"UVLightMaterialVolumes" })
-                if (Field<ScriptArray>(m, light, list).count > 0 && !(on && Field<float>(m, light, u"MaxLightDistance") == 0.0f))
-                    throw NotWritten("what UV light brings out");
-        }
-
         void PartsOff(ScriptMachine& m, EngineState& state, ScriptObject& lamp, uint32_t which) // 82B024D8
         {
             if (which & kSpot)
@@ -255,11 +247,7 @@ namespace Native
             const float high = box.centre.z + box.extent.z, low = box.centre.z - box.extent.z;
             const float depth = (MulAdd(high - low, 0.5f, (high + low) * 0.5f) - at.z) * 0.02f, some = depth - 1.0f >= 0.0f ? 1.0f : depth;
             set(u"codeCaustics", some >= 0.0f ? some : 0.0f);
-            // 82B03388: where the cone points to
-            const Matrix front = FrontOfLamp(m, state, lamp);
-            const Vector cone = Ahead(Field<Rotator>(m, Part(m, lamp, kCone), u"Rotation"));
-            const auto along = [&](size_t i) { return MulAdd(front.m[3][i], 0.0f, MulAdd(cone.x, front.m[0][i], MulAdd(cone.z, front.m[2][i], cone.y * front.m[1][i]))); };
-            const Rotator way = ToRotator(Vector{ along(0), along(1), along(2) });
+            const Rotator way = ToRotator(AheadOfLamp(m, state, lamp));
             const auto share = [](int32_t a) { return (a < 0 ? float(a + 32768) + 32768.0f : float(a)) * 0x1p-16f; };
             set(u"codeCausticsRotX", share(way.yaw)), set(u"codeCausticsRotY", share(way.pitch));
         }
@@ -490,6 +478,14 @@ namespace Native
 
     // ---- The lamps ----
 
+    Vector AheadOfLamp(ScriptMachine& m, EngineState& state, ScriptObject& lamp)
+    {
+        const Matrix front = FrontOfLamp(m, state, lamp);
+        const Vector cone = Ahead(Field<Rotator>(m, Part(m, lamp, kCone), u"Rotation"));
+        const auto along = [&](size_t i) { return MulAdd(front.m[3][i], 0.0f, MulAdd(cone.x, front.m[0][i], MulAdd(cone.z, front.m[2][i], cone.y * front.m[1][i]))); };
+        return { along(0), along(1), along(2) };
+    }
+
     Matrix FrontOfLamp(ScriptMachine& m, EngineState& state, ScriptObject& lamp)
     {
         Matrix at;
@@ -510,13 +506,7 @@ namespace Native
         if (!SocketOnMesh(m, state, Part(m, *lamp, u"m_Mesh"), u"ConeAndLight", socket))
             throw ScriptError("a lamp without a place where its light begins");
         const Vector from{ socket.m[3][0], socket.m[3][1], socket.m[3][2] };
-        Vector ahead; // function 428, 82B03388
-        {
-            const Matrix front = FrontOfLamp(m, state, *lamp);
-            const Vector cone = Ahead(Field<Rotator>(m, Part(m, *lamp, kCone), u"Rotation"));
-            const auto along = [&](size_t i) { return MulAdd(front.m[3][i], 0.0f, MulAdd(cone.x, front.m[0][i], MulAdd(cone.z, front.m[2][i], cone.y * front.m[1][i]))); };
-            ahead = { along(0), along(1), along(2) };
-        }
+        Vector ahead = AheadOfLamp(m, state, *lamp);
         ahead.Normalize();
         const float shrinks = Field<float>(m, *lamp, u"VisualConeReductionCoefficient"); // function 432, 82B021D0
         float angle = 0, radius = 0;
@@ -592,9 +582,9 @@ namespace Native
         if (type > kUltraviolet || (kind != kBoth && kind != (plain ? kOnlyPlain : kOnlyUltraviolet)))
             return false;
         if (plain)
-            SetUltraviolet(m, Part(m, lamp, u"UVLight"), false);
+            SwitchUltraviolet(m, state, Part(m, lamp, u"UVLight"), false);
         else if (Field<bool>(m, lamp, kOn))
-            SetUltraviolet(m, Part(m, lamp, u"UVLight"), true);
+            SwitchUltraviolet(m, state, Part(m, lamp, u"UVLight"), true);
         ScriptObject& light = Part(m, lamp, kLight);
         Field<uint32_t>(m, light, u"LightColor") = Field<uint32_t>(m, lamp, plain ? u"LightColor" : u"UV_LightColor");
         constexpr std::pair<const char16_t*, const char16_t*> kSame[] = { { u"Brightness", u"UV_Brightness" },         { u"FalloffExponent", u"UV_FalloffExponent" }, { u"InnerConeAngle", u"UV_InnerConeAngle" },
@@ -636,7 +626,7 @@ namespace Native
         Hide(m, state, Part(m, lamp, u"LightMeshComponent"), !on);
         if (sound)
             PlayOwn(m, state, lamp, on ? u"SoundOn" : u"SoundOff");
-        SetUltraviolet(m, Part(m, lamp, u"UVLight"), on && shines == kUltraviolet);
+        SwitchUltraviolet(m, state, Part(m, lamp, u"UVLight"), on && shines == kUltraviolet);
     }
 
     void ToggleLamp(ScriptMachine& m, EngineState& state, ScriptObject& lamp, bool sound)

@@ -248,8 +248,8 @@ namespace Native
 
     void TickPushed(ScriptMachine& m, EngineState& state, ScriptObject& object, float seconds)
     {
-        if (!state.playing && Field<bool>(m, object, u"m_InitEntryPoints"))
-            throw NotWritten("where a thing can be pushed, in the editor"); // 82B30378; levels come with it
+        if (bool& wanted = Field<bool>(m, object, u"m_InitEntryPoints"); wanted && !state.playing)
+            FindHolds(m, state, object), wanted = false;
         if (Field<bool>(m, object, u"bPhysMoveEnabled"))
             Drive(m, state, object, seconds);
         if (bool& off = Field<bool>(m, object, u"m_WasDisabled"); off)
@@ -282,6 +282,44 @@ namespace Native
         Field<float>(m, sound, u"m_SrcPitchValue") = Field<float>(m, sound, u"PitchMultiplier"), Field<float>(m, sound, u"m_SrcPitchTime") = now;
         Field<float>(m, sound, u"m_DstPitchValue") = high, Field<float>(m, sound, u"m_DstPitchTime") = now;
         Field<float>(m, sound, u"AdjustVolumeTargetVolume") = loud, Field<float>(m, sound, u"AdjustVolumeStartTime") = Field<float>(m, sound, u"AdjustVolumeStopTime") = now;
+    }
+
+    void PlaceHolds(ScriptMachine& m, EngineState& state, ScriptObject& object)
+    {
+        const ScriptArray& places = Field<ScriptArray>(m, object, u"m_EntryPoints");
+        for (int32_t i = 0; i < places.count; i++)
+        {
+            const Members place = InList(m, object, u"m_EntryPoints", places, i);
+            Matrix at = Matrix::FromRotationAndOrigin({}, {});
+            SocketOnMesh(m, state, Needed(m.Use(Field<ScriptObject*>(m, object, u"m_SkelMesh"))), m.World().Names().Text(place.Get<ScriptName>(u"m_Name")).c_str(), at);
+            place.Get<Vector>(u"m_Pos") = { at.m[3][0], at.m[3][1], at.m[3][2] };
+            const Matrix turned = Matrix::FromRotationAndOrigin(at.ToRotator(), {});
+            place.Get<Vector>(u"m_Dir") = { turned.m[0][0], turned.m[0][1], turned.m[0][2] };
+        }
+    }
+
+    void FindHolds(ScriptMachine& m, EngineState& state, ScriptObject& object)
+    {
+        ScriptArray& places = Field<ScriptArray>(m, object, u"m_EntryPoints");
+        const ObjectVariable& all = ElementOf(m, object, u"m_EntryPoints");
+        ResizeArray(all, places, 0);
+        ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, object, u"m_SkelMesh"));
+        if (!mesh)
+            return;
+        if (ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, *mesh, u"SkeletalMesh"))) // 82B362C8
+        {
+            constexpr uint8_t kToEnter = 0;
+            const ScriptArray& points = Field<ScriptArray>(m, *shape, u"Sockets");
+            for (int32_t i = points.count; i-- > 0;)
+                if (ScriptObject* const one = m.Use(At(points, i)); one && Is(m, *one, u"SHGame.SHSkeletalMeshSocket_Interaction") && Field<uint8_t>(m, *one, u"m_Type") == kToEnter)
+                {
+                    InsertInArray(all, places, places.count, 1);
+                    InList(m, object, u"m_EntryPoints", places, places.count - 1).Get<ScriptName>(u"m_Name") = Field<ScriptName>(m, *one, u"SocketName");
+                }
+        }
+        if (places.count == 0)
+            return m.Warn("a heavy thing that nobody can take hold of");
+        PlaceHolds(m, state, object);
     }
 
     void FollowPushedBody(ScriptMachine& m, EngineState& state, ScriptObject& mesh)

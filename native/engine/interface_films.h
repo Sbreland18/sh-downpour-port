@@ -82,6 +82,7 @@ namespace Native
     void PauseFilm(EngineState& state, ScriptObject& player, bool paused);                    // function 292
     void SetFilmPriority(ScriptMachine& m, EngineState& state, ScriptObject& player, uint8_t priority);  // function 316
     void ShowFilm(ScriptMachine& m, EngineState& state, ScriptObject& player, bool shown);    // 829A6760
+    double RealTime(EngineState& state);                                                      // seconds on the wall, for films
     void AdvanceFilm(ScriptMachine& m, EngineState& state, ScriptObject& player, float seconds); // 82992620
     // 82ABD000: a part of a stage of this size as one of the screen, from the upper left to the lower right corner; nothing without a screen
     std::array<std::array<float, 2>, 2> OnScreen(ScriptMachine& m, EngineState& state, const std::array<float, 4>& edges, float width, float height);

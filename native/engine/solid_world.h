@@ -148,6 +148,7 @@ namespace Native
         // A sudden push, in mass times speed; at a place in the world or on the centre of mass.
         void Push(Id id, const Vector& impulse, const std::optional<Vector>& place = {});
         void PushOn(Id id, const Vector& newtons, const Vector& place); // all through the next step
+        void TurnOn(Id id, const Vector& newton_metres);              // the same around its centre
         std::pair<Vector, Vector> ForcesOn(Id id) const; // in newtons, and how they turn it around its centre of mass, in newton metres
         Vector SpeedAt(Id id, const Vector& place) const;               // how fast the part of it moves that is there
 

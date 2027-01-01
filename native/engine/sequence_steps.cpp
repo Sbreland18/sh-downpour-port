@@ -12,6 +12,7 @@
 #include "player_settings.h"
 #include "interface_films.h"
 #include "interface_screens.h"
+#include "saved_games.h"
 #include "screen_clouds.h"
 #include "puzzles.h"
 #include "sign_in.h"
@@ -295,8 +296,9 @@ namespace Native::Steps
                 for (int32_t k = 0; k < parts.count && !level; k++)
                     if (ScriptObject* p = At(parts, k); p && Field<ScriptName>(m, *p, u"PackageName") == name)
                         known = true, level = Field<ScriptObject*>(m, *p, u"LoadedLevel");
-                if (!known)
-                    throw NotWritten("a part of the world that is no part of this one");
+                for (const Level& one : state.levels) // 823773C8 finds the package by its name, whoever it belongs to
+                    if (!known && CompareText(PackageOf(m, one.object), m.World().Names().Text(name)) == 0)
+                        level = one.object;
                 if (level)
                 {
                     const auto it = std::find_if(state.levels.begin(), state.levels.end(), [&](const Level& l) { return l.object == level; });
@@ -499,6 +501,7 @@ namespace Native::Steps
         case 0x82A46A30: return ActivateCommandSetStep(m, state, op);
         case 0x82C0D638: return StartSpeech(m, state, op);
         case 0x82CDA870: return StartOrders(m, state, op);
+        case 0x82CDACB0: return StartOrderForAll(m, state, op);
         default:
             if (!ActivatePuzzleStep(m, state, op, function) && !ActivateTextStep(m, state, op, function) && !ActivateScreenStep(m, state, op, function) && !ActivateSignInStep(m, state, op, function) && !ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function) && !ActivateGameStep(m, state, op, function) && !ActivateSceneStep(m, state, op, function) && !ActivateStatisticStep(m, state, op, function) && !ActivateDiaryStep(m, state, op, function) && !ActivateCollectibleStep(m, state, op, function) && !ActivateSettingStep(m, state, op, function) && !ActivateSmallStep(m, state, op, function))
                 Missing(m, op);

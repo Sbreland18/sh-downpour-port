@@ -1538,6 +1538,15 @@
             int32_t which = 0;
         } m_own;
         bool m_anybody = false; // whether the code for minds other than the player's is asked
+        // Or the code of a kind of monster. Their services have nothing that the player's has not, so that his stands for them.
+        struct MonsterKind
+        {
+            const char16_t* service;
+            uint32_t does;
+        };
+        static constexpr MonsterKind kMonsters[] = { { u"SHGameAI.SHAIServiceResourcesBogeyman", 0x82CE6DF0 }, { u"SHGameAI.SHAIServiceResourcesFlirt", 0x82CE7138 }, { u"SHGameAI.SHAIServiceResourcesMiner", 0x82CE7378 },
+            { u"SHGameAI.SHAIServiceResourcesNapier", 0x82CE7BD0 }, { u"SHGameAI.SHAIServiceResourcesPrisoner", 0x82CED578 }, { u"SHGameAI.SHAIServiceResourcesScreamer", 0x82CED800 }, { u"SHGameAI.SHAIServiceResourcesShadowDoll", 0x82CEDEE8 } };
+        const MonsterKind* m_monster = nullptr;
         ScriptObject* VaryDeed(const std::u16string& which, const auto& set, const auto& put, ScriptObject& service, ScriptObject& layer, ScriptObject& body, const std::vector<ScriptObject*>& agents, std::vector<std::pair<const char16_t*, ScriptObject*>>& known, ScriptObject*& offer)
         {
             const auto kind = [&](const char16_t* cls) { return m_program.Find(cls); };
@@ -1756,7 +1765,31 @@
                     if (const ScriptArray& links = Native::Field<ScriptArray>(m_machine, *step, u"OutputLinks"); which != u"Progress" && links.count && Pick(4))
                         As<Native::ScriptName>(set(command, u"m_ActionName")) = m_machine.NameFrom(Native::InList(m_machine, *step, u"OutputLinks", links, int32_t(Pick(uint32_t(links.count)))).template Get<std::u16string>(u"LinkDesc"));
                 }
-            if (which == u"BodyAnim" && Pick(12) == 0) // what is seldom drawn by chance
+            m_monster = (which == u"Attack" || which == u"BodyAnim" || which == u"Gesture") && Pick(3) == 0 ? &kMonsters[Pick(uint32_t(std::size(kMonsters)))] : nullptr;
+            if (m_monster)
+            {
+                const auto known_to = [&](const char16_t* name, std::initializer_list<const char16_t*> bogeyman, std::initializer_list<const char16_t*> flirt, std::initializer_list<const char16_t*> miner, std::initializer_list<const char16_t*> screamer,
+                                          std::initializer_list<const char16_t*> others_know) {
+                    const ptrdiff_t at = m_monster - kMonsters;
+                    choose(name, at == 0 ? bogeyman : at == 1 ? flirt : at == 2 ? miner : at == 5 ? screamer : others_know);
+                };
+                if (which == u"Attack")
+                    known_to(u"m_Weapon", { u"BogeymanAttackNormal", u"BogeymanAttackSwing", u"BogeymanAttackShockWave", u"BogeymanAttackHeal", u"SomethingElse" },
+                        { u"GeneralCloseAttack", u"GeneralMediumAttack", u"FlirtFarAttackRunAndKick", u"FlirtFarAttackFlipAndKick", u"FlirtFarAttackRunAndJumpOver", u"FlirtFarAttackFlipAndJumpOver", u"SomethingElse" },
+                        { u"MinerCloseAttackFast", u"MinerCloseAttackSlow", u"GeneralFarAttack", u"MinerAttackFromTheRoof", u"SomethingElse" },
+                        { u"ScreamerScream", u"ScreamerMediumAttackWithBite", u"ScreamerMediumAttack", u"ScreamerBite", u"ScreamerJump", u"SomethingElse" }, { u"GeneralCloseAttack", u"SomethingElse" });
+                else if (which == u"Gesture")
+                {
+                    choose(u"m_AnimName", { u"GenericScaredAnimation", u"GenericLookAtEnemyAnimation", u"PrisonerGestureAfterAttack", u"SomethingElse" });
+                    As<ScriptObject*>(set(command, u"m_Target")) = Pick(5) ? agent() : nullptr;
+                }
+                else
+                    known_to(u"m_AnimID", { u"Stand" }, { u"Stand" }, { u"Stand", u"StandLow", u"Crouch", u"JumpUp", u"JumpDown", u"GetOffThePawnIAmStandingOn", u"SomethingElse" }, { u"GenericIdleAnimation", u"GenericLookAroundAnimation", u"SomethingElse" },
+                        { u"CombatPose", u"NormalPose", u"ChargePose", u"Crouch", u"PrisonerGestureAfterAttack", u"ChangePose", u"SomethingElse" });
+                if (Pick(2) && !people.empty())
+                    As<ScriptObject*>(set(body, u"Base")) = people[Pick(uint32_t(people.size()))];
+            }
+            else if (which == u"BodyAnim" && Pick(12) == 0) // what is seldom drawn by chance
             {
                 if (Pick(2))
                 {
@@ -1916,6 +1949,7 @@
                     mind = o;
             if (!mind)
                 return;
+            GiveNames({ u"BogeymanAttackNormal", u"BogeymanAttackSwing", u"BogeymanAttackShockWave", u"BogeymanAttackHeal", u"GeneralCloseAttack", u"GeneralMediumAttack", u"GeneralFarAttack", u"FlirtFarAttackRunAndKick", u"FlirtFarAttackFlipAndKick", u"FlirtFarAttackRunAndJumpOver", u"FlirtFarAttackFlipAndJumpOver", u"MinerCloseAttackFast", u"MinerCloseAttackSlow", u"MinerAttackFromTheRoof", u"ScreamerScream", u"ScreamerMediumAttackWithBite", u"ScreamerMediumAttack", u"ScreamerBite", u"ScreamerJump", u"GenericScaredAnimation", u"GenericLookAtEnemyAnimation", u"PrisonerGestureAfterAttack", u"GenericIdleAnimation", u"GenericLookAroundAnimation", u"Stand", u"StandLow", u"Crouch", u"JumpUp", u"JumpDown", u"GetOffThePawnIAmStandingOn", u"CombatPose", u"NormalPose", u"ChargePose", u"ChangePose" });
             GiveNames({ u"LimitMaximalRelativeSpeed", u"Locked", u"AttackThrow", u"Combat", u"RightHand", u"ShadeClose", u"ShadeCloseToMe", u"SomethingElse", u"AI_ActualAttacker", u"ActualWeapon",
                 u"input_MoveForward", u"input_MoveBackward", u"input_MoveLeft", u"input_MoveRight", u"input_LookUp", u"input_LookDown", u"input_LookLeft", u"input_LookRight" }); // which it makes the first time it asks
             {
@@ -2480,7 +2514,7 @@
                     if (cls == "SHAIServiceResourcesPlayer" || whole_mind)
                         VaryBody(set, put, whole_mind ? *Native::ServiceOf(m_machine, layer, u"Resources") : service, layer, *bridge, *body, agents, known);
                     ScriptObject *offer = nullptr, *const orders = deed.empty() ? nullptr : VaryDeed(deed, set, put, service, layer, *body, agents, known, offer);
-                    m_anybody = orders && !offer && Pick(3) == 0;
+                    m_anybody = orders && !offer && !m_monster && Pick(3) == 0;
                     std::string why;
                     const auto native = [&] {
                         PutNatively(puts);
@@ -2489,7 +2523,19 @@
                         if (orders)
                         {
                             const Native::Minds::Mind mind{ m_machine, service };
-                            ScriptObject* const action = offer ? Native::Deeds::Offered(m_machine, m_engine, mind, *orders, *offer) : m_anybody ? Native::Deeds::DeedForAnybody(m_machine, m_engine, service, *orders) : Native::DeedFor(m_machine, m_engine, service, orders);
+                            struct Disguise
+                            {
+                                ScriptObject& service;
+                                const Native::ObjectType* was;
+                                ~Disguise() { service.type = was; }
+                            };
+                            ScriptObject* action = nullptr;
+                            {
+                                const Disguise disguise{ service, service.type };
+                                if (m_monster)
+                                    service.type = &m_world.Type(m_program.Find(m_monster->service));
+                                action = offer ? Native::Deeds::Offered(m_machine, m_engine, mind, *orders, *offer) : m_anybody ? Native::Deeds::DeedForAnybody(m_machine, m_engine, service, *orders) : Native::DeedFor(m_machine, m_engine, service, orders);
+                            }
                             Native::Field<ScriptObject*>(m_machine, service, u"m_LastAttackAction") = action; // where it can be seen
                             return;
                         }
@@ -2536,7 +2582,7 @@
                                 Write32(pointer,
                                     Read32(m_to_guest.at(m_own.part) + Guest(Native::VariableOf(m_machine, *m_own.part->type, u"m_AllowedUsers")).offset) + uint32_t(m_own.which) * Guest(*Native::VariableOf(m_machine, *m_own.part->type, u"m_AllowedUsers").element).element_size);
                             ctx.r4.u64 = m_to_guest.at(orders), ctx.r5.u64 = offer ? m_to_guest.at(offer) : 0, ctx.r6.u64 = kArena + 0x100000; // the thing's interface, which is not there
-                            const uint32_t crash = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), m_anybody ? 0x82CE2950 : Read32(Read32(self) + (offer ? 356 : 352))));
+                            const uint32_t crash = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), m_monster ? m_monster->does : m_anybody ? 0x82CE2950 : Read32(Read32(self) + (offer ? 356 : 352))));
                             if (pointer) // the C++ code has a number instead
                                 Write32(pointer, uint32_t(Native::NumberOfUser(1, m_own.which)));
                             Write32(self + Guest(Native::VariableOf(m_machine, *service.type, u"m_LastAttackAction")).offset, crash ? 0 : ctx.r3.u32);
@@ -2583,7 +2629,7 @@
                             return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x82A75CC0));
                         return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(ctx.r3.u32) + (late && !brain ? 332 : 328))));
                     };
-                    const int outcome = Both(title, std::format("round {}", round), service, round, why, native, original, nullptr);
+                    const int outcome = Both(title, std::format("round {}{}", round, deed.empty() || !m_monster ? "" : " of " + Plain(m_monster->service)), service, round, why, native, original, nullptr);
                     good += outcome == 1, bad += outcome == 0, left += outcome < 0;
                     if (outcome < 0)
                         reasons[why]++;

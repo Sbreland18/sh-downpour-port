@@ -4,6 +4,7 @@
 #include "components.h"
 #include "game_begins.h"
 #include "graded_sounds.h"
+#include "level_steps.h"
 #include "map_marks.h"
 #include "marks.h"
 #include "menu_water.h"
@@ -629,7 +630,7 @@ namespace Native
         constexpr uint8_t kAuthority = 3;
         if (Field<uint8_t>(m, actor, u"Role") != kAuthority && !Field<bool>(m, actor, u"bNetTemporary"))
             return false;
-        Refuse(m, actor, { u"SHGame.EntityBase", u"Engine.NavigationPoint", u"SHGame.SHPickupFactory", u"IpDrv.WebConnection", u"IpDrv.WebServer",
+        Refuse(m, actor, { u"Engine.NavigationPoint", u"SHGame.SHPickupFactory", u"IpDrv.WebConnection", u"IpDrv.WebServer",
                            u"IpDrv.TcpLink", u"Engine.SplineActor", u"GameFramework.GameCrowdAgent", u"SHGame.SHPickupStack", u"Engine.ProcBuilding", u"SHGame.SHTrigger", u"SHGame.SHTriggerVolume",
                            u"Engine.RB_ConstraintActor", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.PhysXDestructiblePart", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.Terrain", u"Engine.ReverbVolume", u"Engine.PortalVolume",
                            u"Engine.PostProcessVolume", u"Engine.EnvironmentVolume" },
@@ -656,6 +657,8 @@ namespace Native
         m.Event(actor, u"Destroyed");
         if (Is(m, actor, u"SHGame.SHPickup")) // function 416
             ForgetPickup(m, state, actor);
+        if (Is(m, actor, u"SHGame.EntityBase")) // 82B2C260
+            LeaveEntity(m, state, actor);
         if (Is(m, actor, u"Engine.PlayerController")) // 82547788
             for (const char16_t* const own : { u"PlayerInput", u"CheatManager", u"NavigationHandle" })
                 Field<ScriptObject*>(m, actor, own) = nullptr;
@@ -719,8 +722,7 @@ namespace Native
             LeaveQueue(m, state, actor, u"HighestPriorityPostProcessVolume");
         else if (Is(m, actor, u"Engine.Terrain")) // 8290E308
         {
-            if (Field<ScriptArray>(m, actor, u"DecoLayers").count > 0)
-                throw NotWritten("what stands on terrain");
+            RefuseThingsOnGround(m, actor);
             ForList(m, actor, u"TerrainComponents", [&](ScriptObject& c) { DetachComponent(m, state, c); });
         }
     }

@@ -13,6 +13,7 @@
 #include "player_turn.h"
 #include "poses.h"
 #include "scalar_math.h"
+#include "walks.h"
 
 #include <algorithm>
 #include <cmath>
@@ -239,6 +240,8 @@ namespace Native
                 { u"SHGame.AnimStatePush", EnterPush, TickPush, LeavePush, PushHearsOfEnd, PushTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 1; } }, // 82A84CA8
                 { u"SHGame.AnimStateSlide", EnterSlide, TickSlide, LeaveSlide, SlideHearsOfEnd, SlideTakes, SlideForbids },
                 { u"SHGame.AnimStateRide", EnterRide, TickRide, LeaveRide, RideHearsOfEnd, RideTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 4096; }, nullptr }, // 82BE22A8
+                { u"SHGame.AnimStateDodge", EnterDodge, nullptr, LeaveDodge, DodgeHearsOfEnd, DodgeTakes, nothing, u"bTransitionFinished" },
+                { u"SHGame.AnimStateLocomotion", EnterLocomotion, TickLocomotion, LeaveLocomotion, LocomotionHearsOfEnd, nullptr, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 1; }, nullptr }, // 82A84CA8
                 { u"SHGame.AnimStateFire", EnterFire, TickFire, LeaveFire, FireHearsOfEnd, FireTakes, FireForbids, u"bAttackFinished" },
             };
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
@@ -779,7 +782,7 @@ namespace Native
         Kind KindOf(ScriptMachine& m, ScriptObject& state)
         {
             const std::u16string& cls = ClassOf(m, state);
-            if (cls == u"OurGameAnim.AnimStateVolatile")
+            if (cls == u"OurGameAnim.AnimStateVolatile" || cls == u"SHGame.AnimStateBackgroundAdditiveDamage")
                 return Kind::Volatile;
             if (cls == u"OurGameAnim.AnimStatePlay")
                 return Kind::Play;
@@ -861,12 +864,20 @@ namespace Native
             return found;
         }
 
-        // Function 408 of a state: false if it has no use for an action. `next`: where that leads to, if anywhere.
-        bool Accept(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action, ScriptObject*& next, ScriptObject*& on_the_way)
+        // Function 408 of a state: false if it has no use for an action. `next`: where that leads to, if anywhere. `later`: it has to wait.
+        bool Accept(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action, ScriptObject*& next, ScriptObject*& on_the_way, bool& later)
         {
             const Kind kind = KindOf(m, state);
+            if (Is(m, state, u"SHGame.AnimStateBackgroundAdditiveDamage"))
+                return FlinchInPassing(m, engine, state, action);
             if (kind == Kind::Block && BlockKeeps(m, state, action))
                 return false; // the original says so, though the turn will be made
+            if (Is(m, state, u"SHGame.AnimStateLocomotion"))
+            {
+                const WalkerSays says = LocomotionAnswers(m, engine, state, action);
+                later = says == WalkerSays::Later;
+                return says == WalkerSays::Ask && FindNext(m, state, action, next, on_the_way);
+            }
             if (kind == Kind::Act && ActOf(m, state)->takes(m, engine, state, action)) // on a ride
                 return true;
             if (action && (kind == Kind::Stand || kind == Kind::Move) && Is(m, *action, u"SHGame.PawnActionSetLocomotionStyle"))
@@ -1056,7 +1067,10 @@ namespace Native
             if (!active)
                 break;
             ScriptObject *next = nullptr, *on_the_way = nullptr;
-            const bool taken = Accept(m, state, *active, action, next, on_the_way);
+            bool later = false;
+            const bool taken = Accept(m, state, *active, action, next, on_the_way, later);
+            if (later)
+                break;
             Told(m, *mesh, action, taken);
             next_one();
             if (!next)

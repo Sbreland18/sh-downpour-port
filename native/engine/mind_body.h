@@ -3,9 +3,16 @@
 // something that the person does (OurGameFramework.PawnAction), a place to look at and a way to go.
 
 #include "fields.h"
+#include "world_checks.h"
 
 #include <optional>
 #include <vector>
+
+namespace Native::Minds
+{
+    // 82CB75E8: whether nothing is in the way. `others`: agents of people who count even where the level's boxes do not find them.
+    bool IsFree(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& from, const Vector& to, const Vector& extent, uint32_t flags, LineHit& hit, const ScriptArray* others = nullptr);
+}
 
 namespace Native
 {

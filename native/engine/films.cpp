@@ -1265,14 +1265,84 @@ namespace Native::Steps
                 Field<ScriptObject*>(m, shape, u"DecalMaterial") = &material, MarkComponent(m, state, shape, Change::Everything);
         }
 
+        // Function 512 of a component: how many parts of it have a material of their own
+        int32_t PartsOf(ScriptMachine& m, const EngineState& state, ScriptObject& shape)
+        {
+            if (Is(m, shape, u"Engine.SkeletalMeshComponent"))
+                return MaterialCount(m, shape);
+            if (Is(m, shape, u"Engine.DecalComponent")) // 82A84CA8
+                return 1;
+            if (Is(m, shape, u"Engine.LensFlareComponent"))
+                throw NotWritten("a film that looks for a material on a lens flare"); // 828E69C0
+            if (!Is(m, shape, u"Engine.StaticMeshComponent"))
+                return 0;
+            const auto mesh = state.meshes.find(Field<ScriptObject*>(m, shape, u"StaticMesh")); // 82745830
+            return mesh == state.meshes.end() ? 0 : int32_t(mesh->second.parts.size());
+        }
+
+        // 82602110: which parts of a level's things have a material, or a copy of it that the running game has made
+        void FindUsers(ScriptMachine& m, EngineState& state, const Level& level, const Members& of)
+        {
+            const ScriptObject* const wanted = of.Get<ScriptObject*>(u"TargetMaterial");
+            ScriptArray& users = of.Get<ScriptArray>(u"AffectedMaterialRefs");
+            for (ScriptObject* const actor : level.actors)
+            {
+                if (!actor || Flag(m, *actor, u"bDeleteMe"))
+                    continue;
+                for (ScriptObject* const shape : All(m, *actor, u"AllComponents"))
+                {
+                    if (!shape || !Is(m, *shape, u"Engine.PrimitiveComponent"))
+                        continue;
+                    const int32_t parts = PartsOf(m, state, *shape);
+                    for (int32_t i = 0; i < parts; i++)
+                    {
+                        ScriptObject* const now = PaintOfPart(m, state, *shape, i);
+                        const bool copy = now && now != wanted && !now->stored && Is(m, *now, u"Engine.MaterialInstanceConstant") && Field<ScriptObject*>(m, *now, u"Parent") == wanted;
+                        if (now != wanted && !copy)
+                            continue;
+                        InsertInArray(of.ElementOf(u"AffectedMaterialRefs"), users, users.count, 1);
+                        const Members one = of.InList(u"AffectedMaterialRefs", users.count - 1);
+                        one.Get<ScriptObject*>(u"Primitive") = shape, one.Get<int32_t>(u"MaterialIndex") = i;
+                    }
+                }
+            }
+        }
+
+        // 825E1FE0: the materials of a track, and who has them. `actor`: one that stands for another material, if the group has such a one
+        void FindMaterials(ScriptMachine& m, EngineState& state, ScriptObject& track, ScriptObject* actor)
+        {
+            const Level* level = nullptr; // 825EAA68
+            for (const Level& one : state.levels)
+                if (one.object && track.path.starts_with(one.object->path + u'.'))
+                    level = &one;
+            const ScriptArray& all = Field<ScriptArray>(m, track, u"Materials");
+            ScriptObject* const more = actor && Is(m, *actor, u"Engine.MaterialInstanceActor") ? Field<ScriptObject*>(m, *actor, u"MatInst") : nullptr;
+            bool known = !more;
+            for (int32_t i = 0; i < all.count && !known; i++)
+                known = InList(m, track, u"Materials", all, i).Get<ScriptObject*>(u"TargetMaterial") == more;
+            if (!known)
+            {
+                InsertInArray(ElementOf(m, track, u"Materials"), Field<ScriptArray>(m, track, u"Materials"), all.count, 1);
+                const Members added = InList(m, track, u"Materials", all, all.count - 1);
+                added.Get<ScriptObject*>(u"TargetMaterial") = more;
+                if (level)
+                    FindUsers(m, state, *level, added);
+            }
+            bool& renew = Field<bool>(m, track, u"bNeedsMaterialRefsUpdate");
+            for (int32_t i = 0; renew && i < all.count; i++)
+            {
+                const Members of = InList(m, track, u"Materials", all, i);
+                ResizeArray(of.ElementOf(u"AffectedMaterialRefs"), of.Get<ScriptArray>(u"AffectedMaterialRefs"), 0);
+                if (level)
+                    FindUsers(m, state, *level, of);
+            }
+            renew = false;
+        }
+
         // 825E23E0: what uses the track's materials gets copies of them that can change
         void StartMaterial(ScriptMachine& m, EngineState& state, ScriptObject& track, ScriptObject& instance)
         {
-            // 825E1FE0, 82602110: these are looked for in the whole level
-            if (ScriptObject* const actor = ActorOf(m, GroupOf(m, instance)); actor && Is(m, *actor, u"Engine.MaterialInstanceActor") && Field<ScriptObject*>(m, *actor, u"MatInst"))
-                throw NotWritten("a film for an actor that stands for a material");
-            if (Field<bool>(m, track, u"bNeedsMaterialRefsUpdate") || Field<ScriptObject*>(m, track, u"Material"))
-                throw NotWritten("a film that looks for what uses a material");
+            FindMaterials(m, state, track, ActorOf(m, GroupOf(m, instance)));
             const ScriptArray &wanted = Field<ScriptArray>(m, track, u"Materials"), &all = Field<ScriptArray>(m, instance, u"MICInfos");
             Empty(m, instance, u"MICInfos");
             ResizeArray(ElementOf(m, instance, u"MICInfos"), Field<ScriptArray>(m, instance, u"MICInfos"), wanted.count);
@@ -1444,15 +1514,15 @@ namespace Native::Steps
         }
 
         // The tracks of a group's instance, each with its own instance
-        template <typename Use> void EachTrack(ScriptMachine& m, ScriptObject& group, const Use& use)
+        template <typename Use> void EachTrack(ScriptMachine& m, ScriptObject& group, const Use& use, bool ends = false)
         {
             ScriptObject* definition = Field<ScriptObject*>(m, group, u"Group");
             if (!definition)
                 throw ScriptError("an instance of no group");
             const std::vector<ScriptObject*> tracks = All(m, *definition, u"InterpTracks"), instances = All(m, group, u"TrackInst");
-            for (size_t i = 0; i < tracks.size(); i++)
+            for (size_t i = 0; i < (ends ? instances : tracks).size(); i++)
             {
-                if (!tracks[i] || i >= instances.size() || !instances[i])
+                if (i >= tracks.size() || !tracks[i] || i >= instances.size() || !instances[i])
                     throw ScriptError("a film's track without its instance");
                 use(*tracks[i], *instances[i]);
             }
@@ -1544,7 +1614,7 @@ namespace Native::Steps
                     break;
                 default: break;
                 }
-            });
+            }, true); // one that has ended already has no instances, and may end again
             Empty(m, group, u"TrackInst");
             TellAnimation(m, group, u"FinishAnimControl");
         }

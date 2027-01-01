@@ -6,6 +6,7 @@
 #include "scalar_math.h"
 #include "solid_joints.h"
 #include "world_checks.h"
+#include "walls.h"
 
 #include <algorithm>
 #include <array>
@@ -809,6 +810,34 @@ namespace Native
                 EndBody(m, state, *part);
     }
 
+    void MakeWalls(ScriptMachine& m, EngineState& state, const Level& level)
+    {
+        if (!level.has_walls || !state.bodies || BodiesIn(state).walls.contains(level.model))
+            return;
+        const auto walls = state.walls.find(level.model);
+        if (walls == state.walls.end())
+            throw NotWritten("walls whose file was not read");
+        SolidBody body;
+        body.place = Matrix::FromRotationAndOrigin({}, {});
+        body.shape.triangles.corners = WallTriangles(walls->second, body.shape.triangles.points);
+        if (body.shape.Empty())
+            return;
+        body.is = KindOf(0);
+        SetMatter(m, body, UsualMatter(m, state));
+        if (const auto id = BodiesIn(state).world.Add(body))
+            BodiesIn(state).walls[level.model] = *id;
+    }
+    void EndWalls(EngineState& state, const Level& level)
+    {
+        if (!state.solid || !level.has_walls)
+            return;
+        if (const auto at = state.solid->walls.find(level.model); at != state.solid->walls.end())
+        {
+            state.solid->world.Remove(at->second);
+            state.solid->walls.erase(at);
+        }
+    }
+
     void MakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& actor)
     {
         if (Is(m, actor, u"Engine.Terrain")) // 827732E0
@@ -817,8 +846,8 @@ namespace Native
             for (int32_t i = 0; state.bodies && i < parts.count; i++)
                 if (ScriptObject* c = ObjectAt(parts, i); c && Field<bool>(m, *c, u"bAttached"))
                     MakeBody(m, state, *c, true);
-            if (state.bodies && Field<ScriptArray>(m, actor, u"DecoLayers").count)
-                throw NotWritten("the solid bodies of what grows on the ground");
+            if (state.bodies)
+                RefuseThingsOnGround(m, actor);
             return;
         }
         const bool person = Is(m, actor, u"SHGame.SHPawn");
@@ -937,6 +966,21 @@ namespace Native
         now = has;
     }
 
+    void HoldBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh)
+    {
+        if (ScriptObject* const instance = m.Use(Field<ScriptObject*>(m, mesh, u"PhysicsAssetInstance")))
+        {
+            const ScriptArray& bodies = Field<ScriptArray>(m, *instance, u"Bodies");
+            for (int32_t i = 0; i < bodies.count; i++)
+                {
+                ScriptObject* const one = m.Use(ObjectAt(bodies, i));
+                if (!one)
+                    throw ScriptError("a mesh without one of its bodies");
+                Hold(m, state, *one, true);
+            }
+        }
+    }
+
     void HurryBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool fast)
     {
         EachBody(m, mesh, [&](ScriptObject& one, ScriptObject&) {
@@ -986,6 +1030,54 @@ namespace Native
             throw NotWritten("a push on cloth"); // only at a place
     }
     void PushBody(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& push) { PushBodyAt(m, state, c, push, {}, {}, false); }
+
+    namespace
+    {
+        template <typename F> void EachFreeBody(ScriptMachine& m, EngineState& state, ScriptObject& c, const F& use)
+        {
+            const auto one = [&](ScriptObject* instance) {
+                if (const SolidWorld::Id id = instance ? BodyOf(m, state, instance) : 0; id && BodiesIn(state).world.IsFree(id))
+                    use(id);
+            };
+            if (SingleBody(m, c))
+                one(Field<ScriptObject*>(m, c, u"BodyInstance"));
+            else
+                EachBody(m, c, [&](ScriptObject& instance, ScriptObject&) { one(&instance); });
+        }
+    }
+
+    void PushBodies(ScriptMachine& m, EngineState& state, ScriptObject& c, const std::function<std::optional<BodyForce>(const Vector& place, const Vector& speed)>& force)
+    {
+        EachFreeBody(m, state, c, [&](SolidWorld::Id id) { // 8278D6A0
+            SolidWorld& world = BodiesIn(state).world;
+            const Vector at = world.CentreOf(id), speed = world.VelocityOf(id);
+            if (const std::optional<BodyForce> r = force(at, { speed.x * 0.02f, speed.y * 0.02f, speed.z * 0.02f }))
+                world.PushOn(id, r->push, at), world.TurnOn(id, r->turn);
+        });
+    }
+
+    bool HasFreeBody(ScriptMachine& m, EngineState& state, ScriptObject& c)
+    {
+        ScriptObject* const instance = Field<ScriptObject*>(m, c, u"BodyInstance");
+        const SolidWorld::Id id = instance ? BodyOf(m, state, instance) : 0;
+        return id && BodiesIn(state).world.IsFree(id);
+    }
+
+    void PushBodiesFrom(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& from, float radius, float strength, bool weaker, bool speed)
+    {
+        EachFreeBody(m, state, c, [&](SolidWorld::Id id) {
+            SolidWorld& world = BodiesIn(state).world;
+            const Vector at = world.CentreOf(id);
+            Vector to{ at.x - from.x, at.y - from.y, at.z - from.z };
+            const float far = std::sqrt(MulAdd(to.x, to.x, MulAdd(to.z, to.z, to.y * to.y)));
+            if (far > radius)
+                return;
+            to.Normalize(0x1.5798eep-27f); // 1e-8
+            const float by = (weaker ? (1.0f - far / radius) * strength : strength) * (speed ? world.MassOf(id) : 1.0f);
+            world.Push(id, { to.x * by, to.y * by, to.z * by });
+            world.Wake(id);
+        });
+    }
 
     void WakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& c, bool awake)
     {

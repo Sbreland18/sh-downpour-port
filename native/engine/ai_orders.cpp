@@ -157,6 +157,7 @@ namespace Native
             { u"m_DropProhibited", u"AI_DropDisabled" }, { u"m_JournalProhibited", u"AI_JournalDisabled" }, { u"m_InventoryProhibited", u"AI_InventoryDisabled" } };
         constexpr Ability kMiner[] = { { u"m_CeilingProhibited", u"AI_CeilingProhibited" }, { u"m_FloorProhibited", u"AI_FloorProhibited" },
             { u"m_BatsSpawningProhibited", u"AI_BatsSpawningProhibited" }, { u"m_FrequentJumperProhibited", u"FrequentJumperProhibited" } };
+        constexpr Ability kScreamer[] = { { u"m_ScreamingProhibited", u"AI_ScreamingProhibited" }, { u"m_GrabAndBiteProhibited", u"AI_GrabAndBiteProhibited" } };
         constexpr Ability kGeneral[] = { { u"m_TemporaryFallProhibited", u"TemporaryFallDisabled" } };
 
         // 82D0AB20: one command that remembers all of them at once
@@ -261,6 +262,8 @@ namespace Native
                 return Abilities(m, state, op, person, kHuman);
             if (is(u"SHGameAI.ScriptControl_SetMinerAbilities")) // 82CDD460
                 return Abilities(m, state, op, person, kMiner);
+            if (is(u"SHGameAI.ScriptControl_SetScreamerAbilities")) // 82CDDB78
+                return Abilities(m, state, op, person, kScreamer);
             if (is(u"SHGameAI.ScriptControl_SetGeneralAbilities")) // 82D0AF08
                 return Abilities(m, state, op, person, kGeneral);
             if (is(u"SHGameAI.ScriptControlCommand"))
@@ -420,6 +423,23 @@ namespace Native
                 Field<uint8_t>(m, *request, u"m_Status") = kFailed;
         }
         Field<uint8_t>(m, op, u"m_Status") = Field<ScriptArray>(m, op, u"m_Requests").count ? 1 : 2;
+    }
+
+    void StartOrderForAll(ScriptMachine& m, EngineState& state, ScriptObject& op)
+    {
+        if (!HasImpulse(m, op, 0))
+            return;
+        if (!Is(m, op, u"SHGameAI.ScriptControlManager_AllMonstersBehaviour")) // function 440
+            Missing(m, op);
+        ScriptObject* const manager = Manager(m, state);
+        if (!manager)
+            throw ScriptError("an order to all characters without what they share");
+        ScriptObject& number = MakeThought(m, state, u"SHGameAI.SHAIHolderFloat"); // 82CDF350
+        Field<float>(m, number, u"m_Value") = float(Field<uint8_t>(m, op, u"m_BehaviourType"));
+        ScriptObject& request = Remembered(m, state, m.NameFrom(u"GlobalBehaviour"), &number);
+        Append(m, op, u"m_Requests", &request);
+        PassOn(m, *manager, request);
+        Field<uint8_t>(m, op, u"m_Status") = 1;
     }
 
     bool FollowOrders(ScriptMachine& m, ScriptObject& op)

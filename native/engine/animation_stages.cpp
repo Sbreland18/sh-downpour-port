@@ -119,6 +119,8 @@ namespace Native
             }
             if (Is(m, node, u"OurGameAnim.AnimNodeBlendRandom")) // 82A8D368
                 return ChooseRandom(m, state, node, Field<int32_t>(m, node, u"ActiveChildIndex"), Field<bool>(m, node, u"bAutomaticSequenceNodesPlay"));
+            if (Is(m, node, u"OurGameAnim.AnimNodeBlendSequence")) // 82A8D858
+                return ChooseChild(m, state, node, 0, Field<float>(m, node, u"BlendTime"));
             if (Is(m, node, u"SHGame.AnimNodeStrafeByDirection")) // 82A0BD40
                 return;
             throw NotWritten("an unusual node that is told when its branch plays");
@@ -189,43 +191,14 @@ namespace Native
             if (const uint8_t mode = Field<uint8_t>(m, state, u"RootMotionRotationMode"); mode == 1 || mode == 2)
                 Field<uint8_t>(m, *mesh, u"RootMotionRotationMode") = mode - 1;
         }
-        void EnterLocomotion(ScriptMachine& m, ScriptObject& state) // 82BD6FE8
-        {
-            ScriptObject* const mesh = MeshOf(m, state, u"SHGame.SHPawn");
-            if (!mesh || !Is(m, *mesh, u"SHGame.SHAnimSkelMeshComponent"))
-                return;
-            ScriptObject& person = *Field<ScriptObject*>(m, *mesh, u"Owner");
-            struct Bits
-            {
-                uint32_t high, low;
-            };
-            Bits& states = Field<Bits>(m, person, u"m_PawnState");
-            const ObjectVariable& data = *person.type->by_name.at({ m.World().Names().Index(u"m_PawnStateData"), 0 });
-            const auto set = [&](uint32_t which, bool on) { // 82C1A808, 82C1A738
-                uint32_t& half = which < 32 ? states.low : states.high;
-                half = on ? half | 1u << (which & 31) : half & ~(1u << (which & 31));
-                *reinterpret_cast<ScriptObject**>(person.data + data.offset + which * data.element_size) = nullptr;
-            };
-            for (uint32_t which : { 19u, 20u, 21u, 22u })
-                set(which, false);
-            const uint8_t now = Field<uint8_t>(m, state, u"PawnState");
-            if (now == 11 || now >= 64)
-                throw NotWritten("a person who begins in a special state");
-            set(now, true);
-            Field<ScriptObject*>(m, state, u"LocomotionTreeNode") = BranchNamed(m, *Field<ScriptObject*>(m, state, u"m_AnimStageNode"), Field<ScriptName>(m, state, u"m_Name"));
-            Field<uint8_t>(m, *mesh, u"RootMotionMode") = 3, Field<uint8_t>(m, *mesh, u"RootMotionRotationMode") = 1; // the person goes where the root bone does
-            LetLook(m, *mesh, false);
-            Field<uint8_t>(m, state, u"LocomotionState") = 0, Field<ScriptObject*>(m, state, u"AttackAction") = nullptr;
-            Field<bool>(m, state, u"CanChangeState") = Field<bool>(m, state, u"ShouldClearPawnState") = true;
-        }
     }
 
     uint32_t Forbids(ScriptMachine& m, ScriptObject& state)
     {
         const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
         constexpr const char16_t *kThree[] = { u"SHGame.AnimStateStand", u"SHGame.AnimStateLocomotionStyle", u"SHGame.AnimStateMove", u"SHGame.AnimStateTurn" }, // 823D2EE8
-                                 *kOne[] = { u"SHGame.AnimStateLocomotion", u"SHGame.AnimStateBlock", u"SHGame.AnimStateStep" }, // 82A84CA8
-                                 *kNothing[] = { u"OurGameAnim.AnimStateVolatile", u"OurGameAnim.AnimStatePlay" }; // 82882AD0
+                                 *kOne[] = { u"SHGame.AnimStateBlock", u"SHGame.AnimStateStep" }, // 82A84CA8
+                                 *kNothing[] = { u"OurGameAnim.AnimStateVolatile", u"OurGameAnim.AnimStatePlay", u"SHGame.AnimStateBackgroundAdditiveDamage" }; // 82882AD0
         if (const Persons::Act* act = Persons::ActOf(m, state))
             return act->forbids(m, state);
         const auto among = [&](const auto& all) { return std::any_of(std::begin(all), std::end(all), [&](const char16_t* one) { return cls == one; }); };
@@ -241,7 +214,7 @@ namespace Native
     void EnterState(ScriptMachine& m, EngineState& engine, ScriptObject& state)
     {
         const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
-        if (cls == u"OurGameAnim.AnimStateVolatile" || cls == u"OurGameAnim.AnimStateTransition") // 82A0BD40
+        if (cls == u"OurGameAnim.AnimStateVolatile" || cls == u"OurGameAnim.AnimStateTransition" || cls == u"SHGame.AnimStateBackgroundAdditiveDamage") // 82A0BD40
             return;
         if (cls == u"OurGameAnim.AnimStatePlay")
             return EnterPlay(m, engine, state);
@@ -253,8 +226,6 @@ namespace Native
             return Persons::EnterBlock(m, engine, state);
         if (const Persons::Act* act = Persons::ActOf(m, state))
             return act->enter(m, engine, state);
-        if (cls == u"SHGame.AnimStateLocomotion")
-            return EnterLocomotion(m, state);
         throw NotWritten("the beginning of an " + std::string(cls.begin() + ptrdiff_t(cls.find(u'.') + 1), cls.end()));
     }
 

@@ -5,6 +5,7 @@
 #include "loading.h"
 #include "loading_game.h"
 #include "player_settings.h"
+#include "radios.h"
 #include "reach.h"
 #include "saved_games.h"
 #include "saving.h"
@@ -136,7 +137,7 @@ namespace
         const int32_t entity = loads("EntityBase", actor, "flag: m_IsEnabled one: m_MapComponent"), of_entity = cls("EntityBaseSaveData", data, "flag: m_IsEnabled m_IsVisibleOnMap");
         cls("SHMapComponent", 0, "flag: bIsExplored"), loads("BreakableGlass", entity, "whole: m_Durability"), cls("BreakableGlassSaveData", of_entity, "whole: m_Durability");
         loads("ActionPoint2", entity, "whole: m_ActiveCompIndex things: m_CompList"), cls("ActionPoint2SaveData", of_entity, "whole: m_ActiveCompIndex");
-        words.Structure("Track", "things: AudioComponents"), loads("Radio", entity, "Track: CurrentTrack LastTrack flag: bSubtitlesVisible bIsTurnedOn byte: InternalState whole: CurrentTrackIndex CurrentTrackListIndex real: FadeTime", { { "BeforeLoad", "", "" } });
+        words.Structure("Which", "whole: Dummy"), words.Structure("Track", "things: AudioComponents Which: Track real: Duration"), words.Structure("Tune", "byte: Type text: SpeechID one: Wave1 Wave2 real: BlendTime"), loads("Radio", entity, "list-Tune: TrackList TrackList2 one: IdleLoopWave Track: CurrentTrack LastTrack flag: bLoopTrackList bSubtitlesVisible bIsTurnedOn byte: InternalState whole: CurrentTrackIndex CurrentTrackListIndex real: FadeTime", { { "BeforeLoad", "", "" } });
         cls("RadioSaveData", of_entity, "byte: InternalState whole: CurrentTrackIndex CurrentTrackListIndex");
         // The diary
         words.Structure("Tip", "name: BriefTextID FullTextID"), words.Structure("Task", "name: TitleId TextID byte: LifeSpan whole: Count MaxCount flag: bEasy bNormal bHard byte: State"), words.Structure("Page", "whole: PageIdx");
@@ -153,7 +154,7 @@ namespace
         // Who keeps all that
         words.Structure("Entry", "one: Registrator Container"), words.Structure("Needs", "one: Obj things: Targets"), words.Structure("SaveRecord", "text: InstancePath one: Container");
         cls("SHGameSaveRegistrator", 0, "list-Entry: RegistredEntries list-Needs: RegistredDependenciesData list-SaveRecord: Records texts: DependencyTable"), cls("SeqEvent_SavedVariable", m.Import("Engine", "SequenceEvent"), "");
-        words.Structure("Waiting", "text: m_Level one: m_Save whole: m_SpawningTries"), words.Structure("Prerequisity", "text: m_Name one: m_object");
+        words.Structure("Waiting", "text: m_Level one: m_Save whole: m_SpawningTries"), words.Structure("Prerequisity", "text: m_Name one: m_object whole: m_ID");
         cls("LoadingSubsystem", 0, "list-Waiting: m_SaveDataForLoad list-Prerequisity: m_Prerequisities things: m_ThisFrameSpawnedPawns whole: m_FrameSpawnedPawnsLimit m_MaximalSpawningTries");
         words.Structure("TimeStamp", "whole: Year Month Day Hour Minute Second");
         cls("SHGameSaveDetails", cls("SHGameSaveDetailsBase", 0, "whole: Version byte: save_type TimeStamp: save_timestamp text: save_guid"),
@@ -235,7 +236,7 @@ namespace
 
         explicit Test(ScriptProgram& p) : program(p)
         {
-            RegisterSavedGames(machine, state), RegisterPlayerSettings(machine, state), RegisterLoading(machine, state);
+            RegisterSavedGames(machine, state), RegisterPlayerSettings(machine, state), RegisterLoading(machine, state), RegisterRadios(machine, state);
             machine.Register(u"SHGame.Thing.Load", [this](NativeCall& c) {
                 ScriptObject* const data = c.Get<ScriptObject*>(0);
                 told.push_back({ c.self, data }), whole(*c.self, u"Number") = whole(*data, u"Number"), world_then = in(*c.self, u"WorldInfo");
@@ -600,9 +601,7 @@ namespace
             machine.Tell(radio, u"BeforeLoad");
             Expect(!yes(radio, u"bIsTurnedOn") && byte(radio, u"InternalState") == 0 && whole(radio, u"CurrentTrackIndex") == -1 && whole(tell(radio, heard_last), u"CurrentTrackListIndex") == 3, "a radio that is silent");
             byte(heard_last, u"InternalState") = 1;
-            const bool plays = fails<NotWritten>([&] { tell(radio, heard_last); });
-            put(Inside(machine, radio, u"LastTrack"), u"AudioComponents", &mark);
-            Expect(plays && fails<NotWritten>([&] { machine.Tell(radio, u"BeforeLoad"); }), "one that plays is not written, and says so");
+            Expect(!yes(tell(radio, heard_last), u"bIsTurnedOn"), "one that played, but has no tracks any more"); // radios_test.cpp has others
 
             ScriptObject &puzzles = make(u"PuzzleManager"), &solved = make(u"PuzzleSaveData"), &mind = make(u"PsychoProfile"), &kept = make(u"PsychoProfileSaveData"), &says = make(u"RichPresenceManager"), &said = make(u"RichPresenceManagerSaveData");
             fill<std::u16string>(solved, u"Identifiers", { u"a", u"b" }), fill<std::u16string>(solved, u"Data", { u"1", u"2" }), more(of(puzzles), u"Store").Get<std::u16string>(u"Data") = u"old";

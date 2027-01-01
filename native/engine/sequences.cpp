@@ -1132,10 +1132,20 @@ namespace Native
             return false;
         }
 
-        void RefuseSides(ScriptMachine& m, ScriptObject& event)
+        bool HasSides(ScriptMachine& m, ScriptObject& event)
         {
-            if (const DefinitionId sides = m.Program().Find(u"SHGame.SeqEvent_Touch2Sided"); sides && m.Program().IsA(m.Use(&event)->type->id, sides))
-                throw NotWritten("from which side something is touched"); // 82BFEDE8, 82BFEEB8
+            const DefinitionId sides = m.Program().Find(u"SHGame.SeqEvent_Touch2Sided");
+            return sides && m.Program().IsA(m.Use(&event)->type->id, sides);
+        }
+        bool IsInFront(ScriptMachine& m, ScriptObject& area, ScriptObject& other) // 82BFECC8
+        {
+            if (!Is(m, area, u"SHGame.SHTriggerVolume"))
+                throw ScriptError("the sides of something that has none");
+            const Vector &from = Field<Vector>(m, area, u"Location"), &to = Field<Vector>(m, other, u"Location");
+            const float x = to.x - from.x, y = to.y - from.y, z = to.z - from.z, square = MulAdd(y, y, MulAdd(x, x, z * z));
+            const float times = square == 1.0f ? 1.0f : square < 1.0e-8f ? 0.0f : float(1.0 / std::sqrt(double(square)));
+            const auto ahead = Matrix::FromRotationAndOrigin(Field<Rotator>(m, area, u"m_Rot"), {}).m[0];
+            return MulAdd(ahead[1], times * y, MulAdd(ahead[2], times * z, ahead[0] * (times * x))) > 0.0f;
         }
 
         // 826D5A80: all steps that are due, and those that follow from them
@@ -1379,22 +1389,31 @@ namespace Native
                 ask(At(events, i));
     }
 
-    void Steps::TouchBegins(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other)
+    bool Steps::TouchBegins(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other, bool test)
     {
         if (!IsAwaited(m, event, other))
-            return;
+            return false;
         ScriptObject* who = WhoTouches(m, event, other);
         if (!Field<bool>(m, event, u"bAllowDeadPawns") && Is(m, *who, u"Engine.Pawn") && Field<int32_t>(m, *who, u"Health") <= 0)
             if (ScriptObject* controller = Field<ScriptObject*>(m, *who, u"Controller"); !controller || Field<bool>(m, *controller, u"bDeleteMe"))
-                return;
-        if (!CheckActivate(m, state, event, &actor, who, false, nullptr, false))
-            return;
+                return false;
+        if (!CheckActivate(m, state, event, &actor, who, test, nullptr, false))
+            return false;
         if (LineHit hit; Field<bool>(m, event, u"bForceOverlapping") && !ActorsOverlap(m, state, *who, actor, hit, nullptr, nullptr, {}))
-            return;
-        RefuseSides(m, event);
+            return false;
+        if (test)
+            return true;
+        if (HasSides(m, event)) // 82BFEDE8
+        {
+            Append(m, event, u"TouchedList", who);
+            const std::vector<int32_t> side{ IsInFront(m, actor, *who) ? 0 : 2 };
+            ActivateEvent(m, state, event, &actor, who, &side, false, false);
+            return true;
+        }
         const std::vector<int32_t> touched{ 0 };
         ActivateEvent(m, state, event, &actor, who, &touched, false, false);
         Append(m, event, u"TouchedList", who);
+        return true;
     }
 
     // 826D99B0, 826D97A0, 82BFEFC0
@@ -1421,8 +1440,12 @@ namespace Native
         only_players = only_players_before;
         if (!goes)
             return;
-        RefuseSides(m, event);
         RemoveFromArray(ElementOf(m, event, u"TouchedList"), touched, at, 1);
+        if (HasSides(m, event)) // 82BFEEB8
+        {
+            const std::vector<int32_t> side{ IsInFront(m, actor, *who) ? 1 : 3 };
+            return ActivateEvent(m, state, event, &actor, who, &side, false, false);
+        }
         std::vector<int32_t> outputs{ 1 };
         if (touched.count == 0)
             outputs.push_back(2);
@@ -1554,6 +1577,12 @@ namespace Native
                 SwitchTrigger(call.machine, state, *call.self, on);
             });
         machine.Register(u"Engine.Sequence.SetEnabled", [](NativeCall& call) { Field<bool>(call.machine, *call.self, u"bEnabled") = call.Get<bool>(0); }); // 8252E420
+        machine.Register(u"Engine.SeqEvent_Touch.CheckTouchActivate", [&state](NativeCall& call) { // 826D94E0, 826D9860, 82BFEF70
+            ScriptObject *const actor = call.Get<ScriptObject*>(0), *const other = call.Get<ScriptObject*>(1);
+            if (!actor || !other)
+                return call.Return(false); // 826D93E0 wants both of them
+            call.Return(TouchBegins(call.machine, state, *call.self, *actor, *other, call.Get<bool>(2)));
+        });
         machine.Register(u"Engine.SequenceEvent.CheckActivate", [&state](NativeCall& call) { // 826D91E0
             const ScriptArray& given = call.Get<ScriptArray>(3);
             const auto* from = reinterpret_cast<const int32_t*>(given.data);

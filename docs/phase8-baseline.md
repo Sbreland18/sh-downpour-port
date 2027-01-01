@@ -37,3 +37,6 @@ later levels either.
 
 Frame rate, aspect ratio, mouse and keyboard, effect switches, Photo Mode, PC menus, achievements, upscalers and ray tracing, as in the
 notes of phases 3 to 5. The game's own code is patched for them in `patches/downpour/`; each becomes a named call in the native game.
+
+The native game uses Jolt Physics instead of PhysX, so bodies do not fall to the same place to the last digit. A joint whose twist ends
+softly in PhysX, as by a spring, ends hard there.

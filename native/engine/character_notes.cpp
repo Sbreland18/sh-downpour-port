@@ -4,6 +4,7 @@
 #include "animation_stages.h"
 #include "animation_trees.h"
 #include "sequences.h"
+#include "walks.h"
 
 #include <vector>
 
@@ -15,6 +16,7 @@ namespace Native::Persons
         enum Info : uint8_t // OurGameAnim's numbers for the notes
         {
             kEndOfTurn = 2,
+            kEndOfWalkersTurn = 3,
             kEndOfUse = 3,
             kEndOfAttack = 3,
             kSwing = 7,
@@ -94,7 +96,7 @@ namespace Native::Persons
     void StateHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& note, ScriptObject& node)
     {
         const auto is = [&](const char16_t* cls) { return Is(m, state, cls); };
-        for (const char16_t* cls : { u"SHGame.AnimStateAttackBogeyman", u"SHGame.AnimStateAttackName", u"SHGame.AnimStateLocomotion", u"SHGame.AnimStateMinerCrawl", u"SHGame.AnimStatePlayAnim", u"SHGame.AnimStateTurn" })
+        for (const char16_t* cls : { u"SHGame.AnimStateAttackBogeyman", u"SHGame.AnimStateAttackName", u"SHGame.AnimStateMinerCrawl", u"SHGame.AnimStatePlayAnim", u"SHGame.AnimStateTurn" })
             if (is(cls))
                 throw NotWritten("a note for an unusual character");
         if (is(u"SHGame.AnimStatePickUp"))
@@ -123,6 +125,11 @@ namespace Native::Persons
         {
             if (turned && Turns(m, state, u"LocoTurnInfo"))
                 Flag(m, state, u"bTransitionFinished") = true;
+        }
+        else if (is(u"SHGame.AnimStateLocomotion"))
+        {
+            if (info == kEndOfWalkersTurn)
+                LocomotionHearsNote(m, state);
         }
         else if (is(u"SHGame.AnimStateActionPoint"))
         {

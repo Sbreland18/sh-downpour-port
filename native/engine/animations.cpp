@@ -6,6 +6,7 @@
 #include "character_states.h"
 #include "poses.h"
 #include "sounds.h"
+#include "tree_copies.h"
 
 #include <algorithm>
 #include <cmath>
@@ -199,7 +200,7 @@ namespace Native
             }
             for (const char16_t* cls : { u"Engine.AnimNotify_CameraEffect", u"Engine.AnimNotify_Footstep", u"Engine.AnimNotify_Rumble", u"Engine.AnimNotify_Script",
                      u"Engine.AnimNotify_Scripted", u"Engine.AnimNotify_Trails", u"SHGame.SHAnimNotify_ScreamStart", u"SHGame.SHAnimNotify_ScreamStop",
-                     u"SHGame.SHSpeechAnimNotify", u"SHGame.SHAIMemTagAnimNotify", u"SHGame.SHAnimNotify_SocketDataInstance", u"SHGame.SHPawnDamageAnimNotify", u"SHGame.SHPawnMovementAnimNotify",
+                     u"SHGame.SHSpeechAnimNotify", u"SHGame.SHAIMemTagAnimNotify", u"SHGame.SHPawnDamageAnimNotify", u"SHGame.SHPawnMovementAnimNotify",
                      u"SHGame.AnimNotifyActionPointLink", u"SHGame.AnimNotifyControlAnimEnd", u"SHGame.AnimNotifyToggleVertexWeights" })
                 if (is(cls))
                     throw NotWritten("an animation's " + KindName(m, notify));
@@ -561,6 +562,27 @@ namespace Native
         machine.Register(u"OurGameAnim.AnimSkelMeshComponent.DoAction", [&state](NativeCall& call) { DoAction(call.machine, state, *call.self, call.Get<ScriptObject*>(0)); }); // 82A86130, function 660
         machine.Register(u"OurGameAnim.AnimSkelMeshComponent.Terminate", [](NativeCall& call) { AskToEnd(call.machine, *call.self, call.Get<ScriptObject*>(0), call.Get<bool>(1, true), call.Get<bool>(2)); }); // function 664
         machine.Register(u"OurGameAnim.AnimSkelMeshComponent.Restart", [&state](NativeCall& call) { RestartStates(call.machine, state, *call.self); });                                                   // function 668
+        const auto move_root = [](NativeCall& call, ScriptObject& node, const char16_t* what) {
+            const ObjectVariable& options = VariableOf(call.machine, *node.type, what);
+            for (uint32_t i = 0; i < 3; i++)
+                node.data[options.offset + i * options.element_size] = std::byte(call.Get<uint8_t>(i));
+            ForgetPose(call.machine, node);
+        };
+        const auto move_played = [move_root](NativeCall& call, const char16_t* what) { // of the animation that the slot plays
+            ScriptMachine& m = call.machine;
+            const ScriptArray& children = Field<ScriptArray>(m, *call.self, u"Children");
+            const int32_t now = Field<int32_t>(m, *call.self, u"CustomChildIndex");
+            if (now <= 0)
+                return;
+            if (now >= children.count)
+                throw ScriptError("an animation node that plays what it does not have");
+            if (ScriptObject* const one = As(m, m.Use(InList(m, *call.self, u"Children", children, now).Get<ScriptObject*>(u"Anim")), u"Engine.AnimNodeSequence"))
+                move_root(call, *one, what);
+        };
+        machine.Register(u"Engine.AnimNodeSequence.SetRootBoneAxisOption", [move_root](NativeCall& call) { move_root(call, *call.self, u"RootBoneOption"); });          // 825511A8
+        machine.Register(u"Engine.AnimNodeSequence.SetRootBoneRotationOption", [move_root](NativeCall& call) { move_root(call, *call.self, u"RootRotationOption"); }); // 825512B0
+        machine.Register(u"Engine.AnimNodeSlot.SetRootBoneAxisOption", [move_played](NativeCall& call) { move_played(call, u"RootBoneOption"); });                     // 82552890
+        machine.Register(u"Engine.AnimNodeSlot.SetRootBoneRotationOption", [move_played](NativeCall& call) { move_played(call, u"RootRotationOption"); });             // 825529C8
         machine.Register(u"Engine.AnimNodeSequence.SetAnim", [&state](NativeCall& call) { SetSequence(call.machine, state, *call.self, call.Get<ScriptName>(0)); });           // 82550DD0
         for (const char16_t* kind : { u"Engine.AnimNode", u"Engine.AnimNodeBlendBase", u"Engine.AnimNodeSequence" })
         {
@@ -577,12 +599,24 @@ namespace Native
             machine.Register(path, [&state](NativeCall& call) {
                 SetSlotPosition(call.machine, state, *call.self, call.Get<ScriptName>(0), call.Get<int32_t>(1), call.Get<ScriptName>(2), call.Get<float>(3), call.Get<bool>(4), call.Get<bool>(5), call.Get<bool>(6));
             });
-        machine.Register(u"SHGame.SHSkeletalMeshActor.OnBegin", [](NativeCall& call) { // 825A9ED0, 82C328E8
+        machine.Register(u"SHGame.SHSkeletalMeshActor.OnBegin", [&state](NativeCall& call) { // 825A9ED0, 82C328E8
             ScriptObject* mesh = Field<ScriptObject*>(call.machine, *call.self, u"SkeletalMeshComponent");
             if (!mesh)
                 throw ScriptError("animations of an actor without a mesh");
-            if (!As(call.machine, Field<ScriptObject*>(call.machine, *mesh, u"Animations"), u"Engine.AnimNodeSequence"))
-                throw NotWritten("a mesh that gives up its tree of animations for a film");
+            ScriptMachine& m = call.machine;
+            ScriptObject*& plays = Field<ScriptObject*>(m, *mesh, u"Animations");
+            if (As(m, plays, u"Engine.AnimNodeSequence"))
+                return;
+            // The film needs a single animation. The tree is kept.
+            if (ScriptObject*& tree = Field<ScriptObject*>(m, *call.self, u"AnimTree"); !tree)
+                tree = As(m, plays, u"Engine.AnimTree");
+            ScriptObject*& single = Field<ScriptObject*>(m, *call.self, u"AnimSeqNode");
+            if (!single)
+                single = m.MakeObject(m.Program().Find(u"Engine.AnimNodeSequence"), mesh, {}, nullptr);
+            DropTree(m, *mesh);
+            plays = single;
+            StartTree(m, state, *mesh, true);
+            RenewAnimations(m, state, *mesh);
         });
         // VERIFIED_NOOP: 82B8D350, function 904 of these actors is 82A0BD40, which only returns.
         machine.Register(u"SHGame.SHSkeletalMeshActor.OnFinish", [](NativeCall&) {});

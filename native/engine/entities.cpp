@@ -1,10 +1,14 @@
+#include "begin_play.h"
+#include "character_parts.h"
 #include "components.h"
 #include "game_turn.h"
 #include "level_steps.h"
 #include "pickups.h"
 #include "pushed_things.h"
+#include "radios.h"
 #include "sequences.h"
 #include "text.h"
+#include "ultraviolet.h"
 
 namespace Native
 {
@@ -94,7 +98,10 @@ namespace Native
             else if (Is(m, e, u"SHGame.ObjectCaster")) // 82B2CF38
                 return Field<bool>(m, e, u"m_Valid");
             else if (Is(m, e, u"SHGame.Radio")) // 82B2F258
-                throw NotWritten("a radio that is switched on");
+            {
+                TurnRadioOn(m, state, e);
+                return Field<bool>(m, e, u"bIsTurnedOn");
+            }
             else if (!Is(m, e, u"SHGame.SHMapEntity") && !Is(m, e, u"SHGame.SmashableActor"))
                 return true; // 82A84CA8
             Enlist(m, state, u"m_Interactions", e);
@@ -130,7 +137,7 @@ namespace Native
             else if (Is(m, e, u"SHGame.ObjectCaster")) // 82B2CF48
                 Field<float>(m, e, u"m_TimeToCast") = -1.0f;
             else if (Is(m, e, u"SHGame.Radio")) // 82B2F298
-                throw NotWritten("a radio that is switched off");
+                TurnRadioOff(m, state, e);
             else if (Is(m, e, u"SHGame.SHMapEntity") || Is(m, e, u"SHGame.SmashableActor")) // 82B18558
                 Dismiss(m, state, u"m_Interactions", e);
         }
@@ -185,8 +192,39 @@ namespace Native
         Field<bool>(m, entity, u"m_IsEnabled") = false;
     }
 
+    void LeaveEntity(ScriptMachine& m, EngineState& state, ScriptObject& entity)
+    {
+        bool& begun = Field<bool>(m, entity, u"m_IsInited");
+        if (!begun)
+            return;
+        const auto is = [&](const char16_t* cls) { return Is(m, entity, cls); };
+        if (is(u"SHGame.ObjectCaster")) // 82B2CE80
+            throw NotWritten("something that throws things and leaves the level");
+        for (const auto& [cls, data] : { std::pair{ u"SHGame.ActionPoint2", u"SHGame.ActionPoint2SaveData" }, { u"SHGame.ActionPoint", u"SHGame.ActionPointSaveData" }, // 82B1C680, 82B19808
+                                         { u"SHGame.Door", u"SHGame.DoorSaveData" }, { u"SHGame.PushableObject", u"SHGame.PushableObjectSaveData" },                     // 82B28B28, 82B30018
+                                         { u"SHGame.BreakableGlass", u"SHGame.BreakableGlassSaveData" }, { u"SHGame.SmashableActor", u"SHGame.SmashableActorSaveData" }, // 82B2F5E8, 82B18178
+                                         { u"SHGame.Radio", u"SHGame.RadioSaveData" }, { u"SHGame.WalkieTalkieTarget", u"SHGame.EntityBaseSaveData" } })                 // 82B2F1F8, 82B390E8
+            if (is(cls) && state.saves)
+                RemoveFromSaves(m, *m.Use(state.saves), &entity, Persons::ClassObject(m, m.Program().Find(data)));
+        if (is(u"SHGame.ActionPoint2") || is(u"SHGame.Door"))
+            Dismiss(m, state, u"m_Interactions", entity);
+        else if (is(u"SHGame.PushableObject") || is(u"SHGame.SmashableActor") || is(u"SHGame.EdgeActor_Fall")) // 82B2D720
+            TurnOff(m, state, entity);
+        begun = false; // 82B2C478
+    }
+
     void RegisterEntities(ScriptMachine& machine, EngineState& state)
     {
+        const auto material = [](NativeCall& call) {
+            const ScriptArray& all = Field<ScriptArray>(call.machine, *call.self, u"MaterialsToModify");
+            const int32_t i = call.Get<int32_t>(0);
+            return i >= 0 && i < all.count ? Steps::At(all, i) : throw ScriptError("a material that a volume does not have");
+        };
+        machine.Register(u"SHGame.SHMaterialModifyingVolume.GetMaterial", [material](NativeCall& call) { call.Return(material(call)); });                                                              // 8256CE40
+        machine.Register(u"SHGame.SHMaterialModifyingVolume.GetMaterialsNum", [](NativeCall& call) { call.Return(Field<ScriptArray>(call.machine, *call.self, u"MaterialsToModify").count); });          // 82B8ECF0
+        machine.Register(u"SHGame.SHUVMaterialModifyingVolume.GetMaterialInstance", [material](NativeCall& call) { call.Return(Steps::As(call.machine, material(call), u"Engine.MaterialInstanceConstant")); }); // 82B8EBD8
+        machine.Register(u"SHGame.SHUVMaterialModifyingVolume.SetUVLightIntensity", [](NativeCall& call) { LightMaterials(call.machine, *call.self, call.Get<float>(0)); });                              // 82B8EC58
+        machine.Register(u"SHGame.BreakableGlass.ApplyDamage", [&state](NativeCall& call) { StrikeGlass(call.machine, state, *call.self, call.Get<int32_t>(0)); }); // 82B8EFA8
         machine.Register(u"SHGame.EntityBase.EnableEntity", [&state](NativeCall& call) { EnableEntity(call.machine, state, *call.self); });   // 82B82350
         machine.Register(u"SHGame.EntityBase.DisableEntity", [&state](NativeCall& call) { DisableEntity(call.machine, state, *call.self); }); // 82B823B0
         machine.Register(u"SHGame.SHGameInfo.RegisterAmbientSound", [](NativeCall& call) { NoteSound(call, true); });    // 82B8F038

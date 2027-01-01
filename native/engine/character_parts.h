@@ -19,6 +19,7 @@ namespace Native::Persons
     // ---- Actions ----
 
     bool IsOver(ScriptMachine& m, ScriptObject& action);
+    bool FlinchInPassing(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action); // 82BCB6B0: a blow shows while a person does something else. Whether the state has a use for the action
     void Finish(ScriptMachine& m, ScriptObject* action, bool well = true); // functions 324 and 328
     void Begin(ScriptMachine& m, ScriptObject& stage, ScriptObject& action); // 82A9C040
     ScriptObject*& ActionOf(ScriptMachine& m, ScriptObject& stage);
@@ -96,6 +97,7 @@ namespace Native::Persons
     ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child);
     ScriptObject* FirstBelow(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* cls); // of another kind of node
     std::vector<ScriptObject*> NodesBelowChild(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* cls); // of another kind
+    ScriptObject* ShownSequence(ScriptMachine& m, ScriptObject& tree, int32_t child); // function 532, 82A9F480: like FirstSequence, but only where the pose comes from
     std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child);
     float LongestBelow(ScriptMachine& m, const EngineState& state, ScriptObject& branch, int32_t child); // function 504, 82A9E8D0: how long the longest of them plays
     void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate); // function 508, 82A9EA70: of all those
@@ -161,6 +163,8 @@ namespace Native::Persons
     NATIVE_ACT(Push) // character_pushes.cpp
     NATIVE_ACT(Slide) // character_slides.cpp
     NATIVE_ACT(Trajectory) // character_paths.cpp
+    NATIVE_ACT(Dodge) // character_dodges.cpp
+    NATIVE_ACT(Locomotion) // character_walks.cpp; no `LocomotionTakes`, but `LocomotionAnswers` in walks.h
     NATIVE_ACT(Ride) // character_rides.cpp; `RideTakes`: whether an action is dealt with already and leads nowhere
 #undef NATIVE_ACT
     void TickFall(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
@@ -197,6 +201,7 @@ namespace Native::Persons
     void TellBoth(ScriptMachine& m, EngineState& engine, ScriptObject& action); // 82BA2E60, character_points.cpp: who uses something, and what is used, hear that it begins
     void TickRide(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickFire(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickLocomotion(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     uint32_t FireForbids(ScriptMachine& m, ScriptObject& state);
     bool FireMayBegin(ScriptMachine& m, ScriptObject& action);
     uint32_t DamageForbids(ScriptMachine& m, ScriptObject& state);

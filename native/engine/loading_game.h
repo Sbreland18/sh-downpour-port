@@ -11,6 +11,7 @@ namespace Native
 {
     // Function 312, 82C57EF8: false if there is no such file reader, or the game is being saved or loaded. The file comes when it can.
     bool LoadTheGame(ScriptMachine& m, EngineState& state, ScriptObject& manager, const std::u16string& name);
+    bool LoadOwnSave(ScriptMachine& m, EngineState& state, const std::u16string& file); // 82C64DC8: one that who plays asked for; whether it is on its way
     // 82C5CFC0: the bytes of that file. False if it is broken.
     bool TakeSavedGame(ScriptMachine& m, EngineState& state, ScriptObject& manager, std::span<const std::byte> file);
     // The part of 82C567B8 that is about loading: each frame

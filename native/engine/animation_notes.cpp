@@ -12,6 +12,7 @@
 #include "hand_attacks.h"
 #include "hands.h"
 #include "offers.h"
+#include "socket_effects.h"
 #include "poses.h"
 #include "sequences.h"
 #include "shots.h"
@@ -111,13 +112,44 @@ namespace Native
 
         // ---- SHGame.SHAnimNotify_Pawn, 82C290C0 and 82C1B3F0 ----
 
+        bool IsAnyOf(ScriptMachine& m, ScriptObject& o, std::initializer_list<const char16_t*> classes)
+        {
+            return std::ranges::any_of(classes, [&](const char16_t* cls) { return Is(m, o, cls); });
+        }
+
+        // The end of 82C1B3F0, and 82C32E10: SHGame.SHAnimNotify_SocketDataInstance
+        void EffectsOfNote(ScriptMachine& m, EngineState& engine, ScriptObject& note, ScriptObject& who)
+        {
+            if (!Is(m, note, u"SHGame.SHAnimNotify_SocketDataInstance"))
+                return;
+            const uint8_t command = Field<uint8_t>(m, note, u"m_Command");
+            if (command > 1)
+                return;
+            ScriptObject* const holder = m.Use(Field<ScriptObject*>(m, who, u"SocketDataInstances"));
+            if (!holder)
+                throw ScriptError("effects of an animation for somebody who has none");
+            const ScriptName which = Field<ScriptName>(m, note, u"m_ID");
+            if (command == 0)
+                StartSocketEffects(m, engine, *holder, which);
+            else
+                StopSocketEffects(m, engine, *holder, which, false);
+        }
+
         void HearNoteOfPerson(ScriptMachine& m, EngineState& engine, ScriptObject& note, ScriptObject& node)
         {
             ScriptObject* const person = As(m, OwnerOf(m, node), u"SHGame.SHPawn");
             if (!person)
+            {
+                // 82BAB880: this kind of note is also heard by a thing with such effects
+                if (ScriptObject* const thing = As(m, OwnerOf(m, node), u"SHGame.SkeletalMeshSocketDataActor"))
+                    EffectsOfNote(m, engine, note, *thing);
                 return;
+            }
             const ScriptName id = Field<ScriptName>(m, note, u"m_ID");
             const auto is = [&](const char16_t* name) { return id == m.NameFrom(name); };
+            if (IsAnyOf(m, *person, { u"SHGame.SHPawnBoss_WheelmanBigBase", u"SHGame.SHPawnMinerBase" }))
+                throw NotWritten("what an animation tells a monster of its own kind"); // function 1488: 82C2C1B0, 82C27598
+            EffectsOfNote(m, engine, note, *person);
             if (is(u"PlayerKilledByShade"))
                 throw NotWritten("the game going slower when a shade kills the player");
             const bool shows = is(u"ShowHolsteredItems");
@@ -427,7 +459,7 @@ namespace Native
             HearNoteOfScripts(m, engine, note, node);
         else if (is(u"SHGame.SHPawnMovementAnimNotify"))
             HearNoteOfFeet(m, engine, note, node);
-        else if (is(u"SHGame.SHAnimNotify_Pawn") && !is(u"SHGame.SHAnimNotify_SocketDataInstance"))
+        else if (is(u"SHGame.SHAnimNotify_Pawn"))
             HearNoteOfPerson(m, engine, note, node);
         else
             return false;

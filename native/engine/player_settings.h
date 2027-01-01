@@ -18,6 +18,7 @@ namespace Native
         ScreenWasSet = 48, // whether the player has been asked how bright it is to be
         Depth = 49, // whether the screen shows it, and how: 0 for not at all
         Tips = 50,
+        Deaths = 51,       // "what killed them last#how often in a row"
         Progress = 52,     // the furthest that they came in the story, in percent
         Collectibles = 53, // which of them the player has, a bit for each
         LastSaved = 54,    // the name of the file
@@ -32,6 +33,7 @@ namespace Native
     ScriptObject* SettingsOfPlayer(ScriptMachine& m, EngineState& state); // 82A651F0 and what follows its callers: null if nobody plays
     // 82A5A508: a whole number among them; -1 if there is none
     int32_t PlayerSetting(ScriptMachine& m, EngineState& state, int32_t which);
+    std::u16string PlayerText(ScriptMachine& m, EngineState& state, int32_t which); // 82AE54A8, 828FD2B0: what it says as a text; empty if there is none
     float PlayerFraction(ScriptMachine& m, ScriptObject* settings, int32_t which); // 82A5A578: the same for a fraction
     // Functions 340 and 344 of the settings, 828FDE30 and 828FDFA0: whether there is such a setting
     bool ChangeSetting(ScriptMachine& m, ScriptObject& settings, int32_t which, int32_t value);

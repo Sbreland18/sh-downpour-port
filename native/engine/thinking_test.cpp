@@ -474,16 +474,7 @@ int main()
         think();
         Expect(list(room, u"m_PositionRequests").count == 0, "a request that is answered goes");
 
-        // Characters that appear on their own
-        ScriptObject& appear = make(u"SHGameAI.SHAIGlobalServiceDynamicSpawning");
-        serve(services, { { u"DynamicSpawning", &appear } });
-        think();
-        for (const char16_t* what : { u"m_NewRequests", u"m_SpawnedGroups", u"m_WeatherLevelSetting" })
-        {
-            put(appear, what, { &open }), byte(open, u"m_Status") = 0;
-            Expect(refused(think), "characters do not appear on their own yet");
-            put(appear, what, {});
-        }
+        // Characters that appear on their own are in crowds_test.cpp
         serve(services, { { u"Odd", &make(u"SHGameAI.OddService") } });
         Expect(refused(think), "nor are there other services");
     }

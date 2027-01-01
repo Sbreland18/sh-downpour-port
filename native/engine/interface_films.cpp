@@ -1,5 +1,7 @@
 #include "interface_films.h"
 
+#include "death_screen.h"
+
 #include "level_steps.h"
 #include "playback.h"
 #include "screen_clouds.h"
@@ -71,9 +73,7 @@ namespace Native
         double TimeFor(ScriptMachine& m, EngineState& state, uint8_t clock)
         {
             constexpr uint8_t kReal = 1;
-            const InterfaceFilms& all = FilmsOf(state);
-            using namespace std::chrono;
-            return clock != kReal ? Field<float>(m, *WorldInfo(state), u"TimeSeconds") : all.clock ? all.clock() : duration<double>(steady_clock::now().time_since_epoch()).count();
+            return clock != kReal ? Field<float>(m, *WorldInfo(state), u"TimeSeconds") : RealTime(state);
         }
 
         // 829884F0: over the whole screen, or over a player's part of it
@@ -373,7 +373,7 @@ namespace Native
         void AdvancedBy(ScriptMachine& m, EngineState& state, ScriptObject& player, float seconds)
         {
             if (Is(m, player, u"SHGame.SHDeathScreen")) // 82AECCA8
-                throw NotWritten("the screen after the player's death");
+                TickDeathScreen(m, state, player);
             if (Is(m, player, u"SHGame.SHModalDialog"))
             {
                 if (Field<bool>(m, player, u"bCloseAsync"))
@@ -460,6 +460,13 @@ namespace Native
         }
     }
 
+    double RealTime(EngineState& state)
+    {
+        using namespace std::chrono;
+        const InterfaceFilms& all = FilmsOf(state);
+        return all.clock ? all.clock() : duration<double>(steady_clock::now().time_since_epoch()).count();
+    }
+
     InterfaceFilms& FilmsOf(EngineState& state)
     {
         if (!state.films)
@@ -485,6 +492,13 @@ namespace Native
 
     bool StartMovie(ScriptMachine& m, EngineState& state, ScriptObject& player, bool paused)
     {
+        if (Is(m, player, u"SHGame.SHDeathScreen")) // 82AECB60
+        {
+            if (!StartOurs(m, state, player, paused))
+                return false;
+            BeginDeathScreen(m, state, player);
+            return true;
+        }
         return (Is(m, player, u"OurGameGFx.OurGFxMovie") ? StartOurs : Is(m, player, u"GFxUI.GFxMovie") ? StartOnScreen : StartPlain)(m, state, player, paused);
     }
 
@@ -830,9 +844,8 @@ namespace Native
         });
         machine.Register(u"SHGame.SHViewportClient.OnGameSessionEnded", [](NativeCall&) {});          // VERIFIED_NOOP: function 356 is 82A0BD40 as well
         machine.Register(u"Engine.UIInputConfiguration.NotifyGameSessionEnded", [](NativeCall&) {}); // VERIFIED_NOOP: 82A0BD40 is a bare return
-        using Start = bool (*)(ScriptMachine&, EngineState&, ScriptObject&, bool);
-        for (const auto& [name, start] : { std::pair<const char16_t*, Start>{ u"GFxUI.GFxMoviePlayer.Start", StartPlain }, { u"GFxUI.GFxMovie.Start", StartOnScreen }, { u"OurGameGFx.OurGFxMovie.Start", StartOurs } })
-            machine.Register(name, [&state, start](NativeCall& call) { call.Return(start(call.machine, state, *call.self, call.Get(0, false))); });
+        for (const char16_t* const name : { u"GFxUI.GFxMoviePlayer.Start", u"GFxUI.GFxMovie.Start", u"OurGameGFx.OurGFxMovie.Start", u"SHGame.SHDeathScreen.Start" }) // all of them are 82974D90, which calls function 284
+            machine.Register(name, [&state](NativeCall& call) { call.Return(StartMovie(call.machine, state, *call.self, call.Get(0, false))); });
         player(u"Close", [&state](NativeCall& call) { CloseMovie(call.machine, state, *call.self, call.Get(0, true)); });
         player(u"SetPause", [&state](NativeCall& call) { PauseFilm(state, *call.self, call.Get(0, true)); });
         player(u"Advance", [&state](NativeCall& call) {

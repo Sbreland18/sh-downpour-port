@@ -96,7 +96,7 @@ namespace
         Words words{ t, {} };
         words.Usual(), words.Structure("Two", "real: X Y");
         const int32_t movie = With(m, build, words, "SHMovie", m.Import("OurGameGFx", "OurGFxMovie"), "", { { "CreateCloud", "real: Left Top Right Bottom Alpha Speed", "" }, { "UpdateCloud", "real: Left Top Right Bottom Alpha Speed", "" }, { "ReleaseCloud", "", "" } });
-        t.Class("SHModalDialog", movie, words("flag: bCloseAsync")), t.Class("SHDeathScreen", movie, {});
+        t.Class("SHModalDialog", movie, words("flag: bCloseAsync")), t.Class("SHDeathScreen", movie, words("real: MaxDelay SlomoTarget SlomoBlendTime FadeOutTarget FadeOutBlendTime PromptDelay StartTime CurrentFade flag: bPlaySounds one: PlayerDeath GhostVoices RootObject BlackObject"));
         t.Class("SHPlayerController", m.Import("Engine", "PlayerController"), words("one: OnScreenTextManager"));
         words.Structure("CloudInfo", "name: Name real: UpdateTime byte: State flag: bVisible real: Intensity TransitionTime Two: TopLeft BottomRight"), words.Structure("CloudData", "Vector: Position Scale real: Intensity Interp TTime");
         t.Class("CloudManager", t.anything, words("list-CloudInfo: Clouds things: CloudComponents real: DefaultTransitionTime DefaultIntensity"));
@@ -354,7 +354,12 @@ int main()
             ScriptObject &dialog = player(u"SHGame.SHModalDialog", file, 5), &dead = player(u"SHGame.SHDeathScreen", file, 5);
             call(dialog, u"Start", false), TickFilms(machine, state), yes(dialog, u"bCloseAsync") = true, TickFilms(machine, state);
             Expect(!film(dialog), "a question closes when it is answered"), call(dead, u"Start", false);
-            Expect(throws([&] { TickFilms(machine, state); }, "death"), "what comes after the player's death is not written"), CloseMovie(machine, state, dead, true);
+            const auto amount = [&](const char16_t* name) -> float& { return Field<float>(machine, dead, name); };
+            Expect(amount(u"StartTime") == float(wall) && amount(u"SlomoTarget") == 0.01f && amount(u"CurrentFade") == 1, "the one after the player's death begins with all of its light");
+            amount(u"PromptDelay") = 3, amount(u"FadeOutTarget") = 0.5f, amount(u"FadeOutBlendTime") = 2, wall += 1, TickFilms(machine, state);
+            const bool waits = !in(dead, u"RootObject");
+            wall += 3, TickFilms(machine, state);
+            Expect(waits && in(dead, u"RootObject") && amount(u"StartTime") > 0, "and asks after a while"), CloseMovie(machine, state, dead, true);
         }
 
         // How it lies in the picture, and the clouds behind it

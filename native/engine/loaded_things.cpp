@@ -9,6 +9,7 @@
 #include "notices.h"
 #include "pickup_places.h"
 #include "pushed_things.h"
+#include "radios.h"
 #include "screen_pictures.h"
 #include "sequences.h"
 #include "teleport.h"
@@ -57,21 +58,6 @@ namespace Native
                 Field<bool>(m, thing, u"m_IsEnabled") ? DisableEntity(m, state, thing) : EnableEntity(m, state, thing);
             if (ScriptObject* const mark = m.Use(Field<ScriptObject*>(m, thing, u"m_MapComponent")))
                 Field<bool>(m, *mark, u"bIsExplored") = Field<bool>(m, data, u"m_IsVisibleOnMap");
-        }
-
-        // 82B30560: the places at which it can be taken hold of, as they are on its mesh now
-        void PlaceHolds(ScriptMachine& m, EngineState& state, ScriptObject& object)
-        {
-            const ScriptArray& places = Field<ScriptArray>(m, object, u"m_EntryPoints");
-            for (int32_t i = 0; i < places.count; i++)
-            {
-                const Members place = InList(m, object, u"m_EntryPoints", places, i);
-                Matrix at = Matrix::FromRotationAndOrigin({}, {});
-                SocketOnMesh(m, state, Needed(m.Use(Field<ScriptObject*>(m, object, u"m_SkelMesh"))), m.World().Names().Text(place.Get<ScriptName>(u"m_Name")).c_str(), at);
-                place.Get<Vector>(u"m_Pos") = { at.m[3][0], at.m[3][1], at.m[3][2] };
-                const Matrix turned = Matrix::FromRotationAndOrigin(at.ToRotator(), {});
-                place.Get<Vector>(u"m_Dir") = { turned.m[0][0], turned.m[0][1], turned.m[0][2] };
-            }
         }
 
         // ---- The diary ----
@@ -319,19 +305,9 @@ namespace Native
                     LoadMaps(m, state, *maps, Needed(As(m, m.Use(call.Get<ScriptObject*>(0)), u"SHGame.SHMapSaveData")));
         });
         trust(u"SHMapWorker", u"SHGame.SHMapSaveData", [](ScriptMachine& m, EngineState& s, ScriptObject& maps, ScriptObject& data) { LoadMaps(m, s, maps, data); });
-        machine.Register(u"SHGame.Radio.BeforeLoad", [](NativeCall& call) { // 82B2F380: silence
-            ScriptMachine& m = call.machine;
-            ScriptObject& radio = *call.self;
-            for (const char16_t* track : { u"CurrentTrack", u"LastTrack" })
-                if (Inside(m, radio, track).Get<ScriptArray>(u"AudioComponents").count > 0)
-                    throw NotWritten("stopping a radio");
-            Field<bool>(m, radio, u"bSubtitlesVisible") = Field<bool>(m, radio, u"bIsTurnedOn") = false;
-            Field<uint8_t>(m, radio, u"InternalState") = 0, Field<int32_t>(m, radio, u"CurrentTrackIndex") = -1, Field<float>(m, radio, u"FadeTime") = 0.0f;
-        });
         load(u"Radio", u"SHGame.RadioSaveData", [](ScriptMachine& m, EngineState& s, ScriptObject& radio, ScriptObject& data) { // 82B2F3E8
             Field<int32_t>(m, radio, u"CurrentTrackListIndex") = Field<int32_t>(m, data, u"CurrentTrackListIndex");
-            if (const uint8_t was = Field<uint8_t>(m, data, u"InternalState"); was >= 1 && was <= 4)
-                throw NotWritten("a radio that plays in a saved game");
+            GoOnWithRadio(m, s, radio, Field<uint8_t>(m, data, u"InternalState"), Field<int32_t>(m, data, u"CurrentTrackIndex"));
             LoadEntity(m, s, radio, data);
         });
         load(u"SHTriggerVolume", u"SHGame.SHTriggerVolumeSaveData", [](ScriptMachine& m, EngineState&, ScriptObject& area, ScriptObject& data) { // 82C3D280

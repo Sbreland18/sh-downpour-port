@@ -406,10 +406,7 @@ namespace Native
                 if (!a.parts)
                     return false;
             }
-            if (!step(a.walls, [&] { // 827A5020: walls made of brushes
-                    if (level.has_walls)
-                        throw NotWritten("the walls of a level that enters the world");
-                }))
+            if (!step(a.walls, [&] { MakeWalls(m, state, level); }))
                 return false;
             if (!a.bodies)
                 EnterBodies(m, state, level);
@@ -598,6 +595,7 @@ namespace Native
                 Field<bool>(m, pawn, u"bForceFloorCheck") = true, at = &next;
         }
         EachActor(m, level, [&](ScriptObject& actor) { RemoveComponents(m, state, actor); }); // 825FFC08
+        EndWalls(state, level);
         level.arrival = {};
         state.hidden_levels.push_back(std::move(level));
         state.levels.erase(it);
@@ -675,7 +673,7 @@ namespace Native
             if (int32_t& asked = Field<int32_t>(m, op, u"m_UniqueLoadingID"); asked > 0)
                 ForgetRequest(m, state, asked), asked = 0;
         }
-        else if (is(u"SHGame.SeqAct_SignIn")) // 82A52A78
+        else if (is(u"OurGameOnlineSubsystem.SeqAct_SignIn")) // 82A52A78
             SignInGoes(m, state, op);
         else if (is(u"GameFramework.SeqAct_GameCrowdSpawner")) // 8294AC50
             throw NotWritten("a crowd when its level goes");

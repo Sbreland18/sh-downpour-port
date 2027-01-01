@@ -223,6 +223,23 @@ namespace
             };
             Expect(other && done(8, nullptr, &checks) && done(10, nullptr, &opens) && done(10, info, nullptr) && done(11, nullptr, &peeks) && done(11, info, &closes) && done(12, nullptr, &locks) && done(13, nullptr, &unlocks) && done(99, nullptr, nullptr), "somebody is done with a door");
         }
+        void Heavy()
+        {
+            constexpr uint8_t kStarts = 19, kStops = 20;
+            ScriptObject &cart = Make(u"SHGame.PushableObject"), &mesh = Make(u"SHGame.PushableObjectSkelComp"), &light = Make(u"Engine.DynamicLightEnvironmentComponent"), &pushed = Event(cart, u"SHGame.SeqEvent_PushableObject");
+            ScriptObject &his_mesh = Make(u"Engine.SkeletalMeshComponent"), &his_light = Make(u"Engine.DynamicLightEnvironmentComponent");
+            In(cart, u"m_AudioComponent") = &Make(u"SHGame.SHAudioComponent"), In(cart, u"m_SkelMesh") = &mesh, In(cart, u"m_DynLightEnv") = &light, In(*murphy, u"Mesh") = &his_mesh, In(*murphy, u"LightEnvironment") = &his_light;
+            Begin(cart, kStarts);
+            Expect(In(cart, u"m_Manipulator") == murphy && In(mesh, u"ShadowParent") == &his_mesh && In(mesh, u"LightEnvironment") == &his_light && Happened(pushed) == 0, "somebody takes hold of something heavy");
+            End();
+            Expect(In(cart, u"m_Manipulator") == murphy && !In(cart, u"m_CurrInteraction"), "and holds it");
+            Begin(cart, kStops);
+            const bool lets = Happened(pushed) == 1;
+            state.surroundings[&light].first = false, End();
+            Expect(lets && !In(cart, u"m_Manipulator") && !In(mesh, u"ShadowParent") && In(mesh, u"LightEnvironment") == &light && state.surroundings[&light].first && Yes(cart, u"m_OfferHack"), "until they let go");
+            In(*use, u"m_Instigator") = nullptr;
+            Expect(Refused([&] { In(*use, u"m_Target") = &cart, Byte(*use, u"m_ID") = kStarts, UseBegins(machine, state, cart, *use); }, "pushed by nobody"), "nobody cannot push");
+        }
         ScriptObject* foe = nullptr;
     };
 }
@@ -230,7 +247,7 @@ namespace
 int main()
 {
     int failures = 0;
-    for (void (Test::*const part)() : { &Test::Things, &Test::Places, &Test::OldPlaces, &Test::People })
+    for (void (Test::*const part)() : { &Test::Things, &Test::Places, &Test::OldPlaces, &Test::People, &Test::Heavy })
         try
         {
             Test t; // each begins anew

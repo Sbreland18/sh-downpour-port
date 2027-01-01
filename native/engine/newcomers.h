@@ -34,6 +34,9 @@ namespace Native
     void DropMind(ScriptMachine& m, EngineState& state, ScriptObject& person);
     void SayThatLost(ScriptMachine& m, EngineState& state, ScriptObject& person); // 82C1F3B0: to everybody who waits for people whose level went away
     void SetAnchor(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject* mark); // 8267DB80: the point of the level's paths where somebody is, or null
+    // Function 308 of what loads people, 82B9ED80: asks for an object by its path, or for a whole package. `tell` hears of it with `about` and the
+    // request's number, which this returns.
+    int32_t AskForObject(ScriptMachine& m, EngineState& state, ScriptObject& loader, const std::u16string& path, const ScriptDelegate& tell, ScriptObject* about);
     void ForgetRequest(ScriptMachine& m, EngineState& state, int32_t number);                       // 82B9EF70: nobody wants to hear any more that something is loaded
 
     void RegisterNewcomers(ScriptMachine& machine, EngineState& state);

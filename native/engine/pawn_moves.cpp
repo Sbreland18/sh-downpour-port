@@ -1,9 +1,13 @@
 #include "pawn_moves.h"
+#include "character_parts.h"
 #include "controller_turn.h"
+#include "reach.h"
 #include "solid_bodies.h"
 #include "teleport.h"
 #include "scalar_math.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace Native
@@ -285,15 +289,344 @@ namespace Native
             return true;
         }
 
-        // 82690860: what gravity and the pawn itself make of its speed
-        Vector FallVelocity(ScriptMachine& m, ScriptObject& pawn, const Vector& velocity, const Vector& acceleration, float seconds)
+        // Function 1184 of an SHGame.SHPawn, 82C15AA0: how much of its speed it has
+        float SpeedShare(ScriptMachine& m, EngineState&, ScriptObject& pawn)
         {
-            ScriptObject* const volume = m.Use(Field<ScriptObject*>(m, pawn, u"PhysicsVolume")); // function 540, 82693110
-            if (!volume)
-                throw ScriptError("a pawn that falls outside of all volumes");
-            if (Flag(m, *volume, u"bWaterVolume"))
-                throw NotWritten("falling into water");
-            return { velocity.x * 1.0f + acceleration.x * 1.0f * seconds, velocity.y * 1.0f + acceleration.y * 1.0f * seconds, velocity.z * 1.0f + acceleration.z * 1.0f * seconds };
+            if (!Is(m, pawn, u"SHGame.SHPawn")) // 8268E610
+            {
+                // Function 732 of its controller: only an AI's pawn goes as fast as it is told to
+                ScriptObject* const mind = m.Use(Field<ScriptObject*>(m, pawn, u"Controller"));
+                const float wanted = mind && Is(m, *mind, u"Engine.PlayerController") ? 1.0f : Field<float>(m, pawn, u"DesiredSpeed"), modifier = Field<float>(m, pawn, u"MovementSpeedModifier");
+                const char16_t* const part = Flag(m, pawn, u"bIsCrouched") ? u"CrouchedPct" : Flag(m, pawn, u"bIsWalking") ? u"WalkingPct" : nullptr;
+                return modifier * (part ? Field<float>(m, pawn, part) * wanted : wanted);
+            }
+            ScriptObject* const water = m.Use(Field<ScriptObject*>(m, pawn, u"WaterVolume"));
+            const float wading = water ? MulAdd(Field<float>(m, *water, u"PawnSpeedRate") - 1.0f, Field<float>(m, pawn, u"WaterVolumeSinkRatio"), 1.0f) : 1.0f;
+            ScriptObject* const controller = ControllerOf(m, pawn);
+            const float allowed = controller && Is(m, *controller, u"SHGame.SHPlayerController") ? Field<float>(m, *controller, u"MaxSpeedPct") : 1.0f;
+            const float usual = Field<float>(m, pawn, u"GroundSpeed");
+            float speed = usual;
+            // Function 672 of the mesh, 82A988F8: nothing but standing and walking has a speed of its own
+            ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, pawn, u"Mesh"));
+            ScriptObject* const tree = mesh && Is(m, *mesh, u"OurGameAnim.AnimSkelMeshComponent") ? m.Use(Field<ScriptObject*>(m, *mesh, u"Animations")) : nullptr;
+            if (tree && Is(m, *tree, u"Engine.AnimTree") && Field<ScriptArray>(m, *tree, u"Children").count > 0)
+            {
+                ScriptObject* const stage = m.Use(InList(m, *tree, u"Children", Field<ScriptArray>(m, *tree, u"Children"), 0).Get<ScriptObject*>(u"Anim"));
+                if (stage && Is(m, *stage, u"OurGameAnim.AnimStageNode"))
+                {
+                    ScriptObject* does = m.Use(Field<ScriptObject*>(m, *stage, u"m_TransitionState"));
+                    if (!does)
+                        does = m.Use(Field<ScriptObject*>(m, *stage, u"m_ActiveState"));
+                    const auto walks = [&](const char16_t* cls) { return Is(m, *does, cls); }; // 82882AD0 instead of 82A9C598
+                    if (does && std::ranges::none_of(std::array{ u"SHGame.AnimStateMove", u"SHGame.AnimStateStand", u"SHGame.AnimStateStandMiner", u"SHGame.AnimStateMinerCrawl", u"SHGame.AnimStateLocomotion" }, walks))
+                        speed = 0.0f;
+                }
+            }
+            Field<float>(m, pawn, u"m_MaximalRunningVelocity") = speed;
+            if (double(usual) < 1e-8)
+                return 0.0f;
+            float share = speed / usual * allowed * wading;
+            if (Flag(m, pawn, u"bIsWalking") && !HasState(m, pawn, 0))
+                share = Field<float>(m, pawn, u"WalkingPct") * share;
+            else if (double(Field<float>(m, pawn, u"m_Stamina")) < 1e-8)
+                share = Field<float>(m, pawn, u"m_StaminaLowMaxRunningSpeedPercentage") * share;
+            return Field<float>(m, pawn, u"m_DebugSpeedPct") * share;
+        }
+
+        bool IsNearlyZero(const Vector& v) { return std::fabs(v.x) < 0x1.a36e2ep-14f && std::fabs(v.y) < 0x1.a36e2ep-14f && std::fabs(v.z) < 0x1.a36e2ep-14f; }
+
+        // Function 1220, 8268D948, as swimming asks for it: nothing slows it but the water. `ahead`: where it wants to go.
+        void FloatingVelocity(ScriptMachine& m, EngineState& state, ScriptObject& pawn, Vector& ahead, float seconds, float fastest, float friction)
+        {
+            Vector &velocity = Field<Vector>(m, pawn, u"Velocity"), &acceleration = Field<Vector>(m, pawn, u"Acceleration"), &kept = Field<Vector>(m, pawn, u"RMVelocity");
+            if (Flag(m, pawn, u"bForceRMVelocity"))
+            {
+                velocity = kept;
+                return;
+            }
+            ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, pawn, u"Mesh"));
+            const auto moves = [&](uint8_t how) {
+                return mesh && Field<uint8_t>(m, *mesh, u"RootMotionMode") == how && Field<uint8_t>(m, *mesh, u"PreviousRMM") != kIgnored && !Flag(m, pawn, u"bForceRegularVelocity");
+            };
+            const bool pushed = moves(kAccelerates), led = moves(kSetsVelocity); // by its animations
+            Vector delta;
+            float most = 0.0f;
+            if (pushed || led)
+            {
+                BoneAtom& root = Field<BoneAtom>(m, *mesh, u"RootMotionDelta");
+                delta = root.place, root.place = {};
+                most = std::sqrt(MulAdd(delta.x, delta.x, MulAdd(delta.z, delta.z, delta.y * delta.y))) / seconds;
+            }
+            const float share = SpeedShare(m, state, pawn), own = Field<float>(m, pawn, u"AccelRate") * share; // functions 1184 and 1188
+            const float rate = led ? most / seconds : pushed && own - most / seconds >= 0.0f ? most / seconds : own;
+            if (!pushed && !led)
+                most = share * fastest;
+            if (led)
+            {
+                const float per = 1.0f / seconds;
+                velocity = delta * per;
+                ahead = Unit(velocity, SquareZXY(velocity));
+                acceleration = velocity * per;
+                kept = velocity;
+                return;
+            }
+            if (ScriptObject* const controller = ControllerOf(m, pawn); controller && Flag(m, *controller, u"bPreciseDestination"))
+                throw NotWritten("swimming to an exact place");
+            if (Flag(m, pawn, u"bForceMaxAccel"))
+            {
+                if (!IsNearlyZero(acceleration))
+                    acceleration = ahead * rate;
+                else if (!IsNearlyZero(velocity))
+                {
+                    acceleration = Unit(velocity, MulAdd(velocity.x, velocity.x, MulAdd(velocity.y, velocity.y, velocity.z * velocity.z))) * rate;
+                    ahead = Unit(acceleration, SquareZXY(acceleration));
+                }
+                else
+                {
+                    acceleration = Persons::Ahead(Field<Rotator>(m, pawn, u"Rotation")) * rate;
+                    ahead = Unit(acceleration, MulAdd(acceleration.x, acceleration.x, MulAdd(acceleration.y, acceleration.y, acceleration.z * acceleration.z)));
+                }
+            }
+            else if (pushed && !IsNearlyZero(acceleration))
+                acceleration = ahead * rate;
+            if (const float squared = SquareZXY(acceleration); squared > rate * rate)
+                acceleration = Unit(acceleration, squared) * rate;
+            const float speed = std::sqrt(MulAdd(velocity.x, velocity.x, MulAdd(velocity.y, velocity.y, velocity.z * velocity.z)));
+            velocity = velocity - (velocity - ahead * speed) * seconds * friction;
+            velocity = velocity * LessMul(1.0f * seconds, friction, 1.0f) + acceleration * seconds;
+            velocity.z = MulAdd(Gravity(m, state, pawn) * (1.0f - Field<float>(m, pawn, u"Buoyancy")), seconds, velocity.z);
+            if (const float squared = MulAdd(velocity.x, velocity.x, MulAdd(velocity.y, velocity.y, velocity.z * velocity.z)); squared > most * most)
+                velocity = Unit(velocity, squared) * most;
+            kept = velocity;
+        }
+
+        bool IsInWater(ScriptMachine& m, ScriptObject& pawn)
+        {
+            ScriptObject* const volume = m.Use(Field<ScriptObject*>(m, pawn, u"PhysicsVolume"));
+            return Flag(m, volume ? *volume : throw ScriptError("a pawn outside of all volumes"), u"bWaterVolume");
+        }
+
+        // 82692EA0: where the way from a place outside into the water meets its surface
+        Vector WaterLine(ScriptMachine& m, EngineState& state, ScriptObject& pawn, const Vector& wet, const Vector& dry)
+        {
+            constexpr uint32_t kWhat = 8334;
+            for (const LineHit& hit : WorldHits(m, state, &pawn, dry, wet, {}, kWhat))
+            {
+                bool own = false;
+                for (ScriptObject* one = &pawn; one && !own; one = m.Use(Field<ScriptObject*>(m, *one, u"Owner")))
+                    own = one == hit.actor;
+                if (own)
+                    continue;
+                if (!hit.actor)
+                    throw ScriptError("water that is met by nobody");
+                if (Flag(m, *hit.actor, u"bWorldGeometry"))
+                    break;
+                if (!Is(m, *hit.actor, u"Engine.PhysicsVolume") || !Flag(m, *hit.actor, u"bWaterVolume")) // 82604988
+                    continue;
+                const Vector way = wet - dry;
+                const Vector little = Unit(way, MulAdd(way.x, way.x, MulAdd(way.z, way.z, way.y * way.y))) * 0.1f;
+                return hit.actor == Field<ScriptObject*>(m, pawn, u"PhysicsVolume") ? little + hit.location : hit.location - little;
+            }
+            return dry;
+        }
+
+        // 82692D00: through the water, but not out of it. Which part of the time it would have been outside
+        float SwimAlong(ScriptMachine& m, EngineState& state, ScriptObject& pawn, const Vector& way, LineHit& hit)
+        {
+            const Vector& at = Field<Vector>(m, pawn, u"Location");
+            const Vector start = at;
+            const auto move = [&](const Vector& by) {
+                const Rotator turned = Field<Rotator>(m, pawn, u"Rotation");
+                MoveActor(m, state, pawn, by, turned, 0, hit);
+            };
+            move(way);
+            if (IsInWater(m, pawn))
+                return 0.0f;
+            const Vector surface = WaterLine(m, state, pawn, start, at);
+            if (surface.x == at.x && surface.y == at.y && surface.z == at.z)
+                return 0.0f;
+            const Vector back = surface - at, went = at - start;
+            float outside = std::sqrt(MulAdd(back.x, back.x, MulAdd(back.z, back.z, back.y * back.y))) / std::sqrt(MulAdd(way.x, way.x, MulAdd(way.y, way.y, way.z * way.z)));
+            if (MulAdd(went.x, back.x, MulAdd(went.z, back.z, went.y * back.y)) > 0.0f)
+                outside = 0.0f;
+            move(back);
+            return outside;
+        }
+
+        // Function 548, 8268E6D0: over what is in the way, if it is no higher than a step, and otherwise along it. `down`: where to
+        void StepOver(ScriptMachine& m, EngineState& state, ScriptObject& pawn, const Vector& down, const Vector& wanted, const Vector& way, LineHit& hit)
+        {
+            constexpr float kSteep = 0x1.47ae14p-4f; // 0.08
+            const uint8_t& physics = Field<uint8_t>(m, pawn, u"Physics");
+            const auto move = [&](const Vector& by) {
+                const Rotator turned = Field<Rotator>(m, pawn, u"Rotation");
+                MoveActor(m, state, pawn, by, turned, 0, hit);
+            };
+            const Vector drop = down * (Field<float>(m, pawn, u"MaxStepHeight") + 2.0f);
+            const auto against = [&] { return MulAdd(hit.normal.y, down.y, MulAdd(down.z, hit.normal.z, down.x * hit.normal.x)) * -1.0f; };
+            bool lifted = true;
+            if (against() < kSteep || !(hit.normal.z < Field<float>(m, pawn, u"WalkableFloorZ")))
+                move(drop * -1.0f), move(way);
+            else if (physics != kWalking)
+            {
+                const float length = std::sqrt(MulAdd(way.z, way.z, MulAdd(way.x, way.x, way.y * way.y)));
+                move({ way.x, way.y, length * hit.normal.z + way.z });
+                lifted = false;
+            }
+            if (hit.time < 1.0f)
+            {
+                if (hit.actor && hit.actor != Field<ScriptObject*>(m, pawn, u"Base"))
+                    RefuseLoose(m, state, hit);
+                const bool may = !hit.actor || (Flag(m, *hit.actor, u"bCanStepUpOn") &&
+                                                (!Is(m, *hit.actor, u"Engine.StaticMeshCollectionActor") || !hit.component || Flag(m, *hit.component, u"CanStepUpOn")));
+                const float far = MulAdd(way.x, way.x, MulAdd(way.y, way.y, way.z * way.z)) * hit.time;
+                if (MulAdd(hit.normal.z, down.z, MulAdd(hit.normal.y, down.y, down.x * hit.normal.x)) * -1.0f < kSteep && far > 144.0f && may)
+                {
+                    if (lifted)
+                        move(drop);
+                    return StepOver(m, state, pawn, down, wanted, way * (1.0f - hit.time), hit);
+                }
+                PawnHitWall(m, state, pawn, hit);
+                if (physics == kFalling)
+                    return;
+                hit.normal.z = 0.0f;
+                hit.normal = Unit(hit.normal, SquareZXY(hit.normal));
+                const Vector first = hit.normal;
+                const float into = MulAdd(hit.normal.z, way.z, MulAdd(hit.normal.x, way.x, hit.normal.y * way.y));
+                Vector aside = (way - hit.normal * into) * (1.0f - hit.time);
+                if (!(MulAdd(aside.y, way.y, MulAdd(aside.x, way.x, aside.z * way.z)) < 0.0f))
+                {
+                    move(aside);
+                    if (hit.time < 1.0f)
+                    {
+                        PawnHitWall(m, state, pawn, hit);
+                        if (physics == kFalling)
+                            return;
+                        AlongTwoWalls(wanted, aside, hit.normal, first, hit.time);
+                        move(aside);
+                    }
+                }
+            }
+            if (lifted)
+                move(drop);
+        }
+
+        // Function 540, 82693110: how much the water carries and slows it, by how deep it is in there. Nothing outside of water
+        struct Lift
+        {
+            float carries = 0.0f, slows = 0.0f;
+        };
+        Lift LiftOf(ScriptMachine& m, const EngineState& state, ScriptObject& pawn)
+        {
+            if (!IsInWater(m, pawn))
+                return {};
+            ScriptObject& water = *Field<ScriptObject*>(m, pawn, u"PhysicsVolume");
+            const float buoyancy = Field<float>(m, pawn, u"Buoyancy");
+            float radius = 0.0f, height = 0.0f, within = 1.0f;
+            BoundingCylinder(m, pawn, radius, height); // function 312
+            if (ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, water, u"CollisionComponent")); shape && height != 0.0f && buoyancy != 0.0f)
+            {
+                const Vector at = Field<Vector>(m, pawn, u"Location");
+                LineHit hit;
+                ComponentLine(m, state, *shape, { at.x, at.y, at.z + height }, { at.x, at.y, at.z - height }, {}, 0, hit);
+                if (hit.time != 1.0f)
+                    within = 1.0f - hit.time;
+            }
+            return { buoyancy * within, Field<float>(m, water, u"FluidFriction") * within };
+        }
+
+        // Function 1152: 826933D8
+        void Swim(ScriptMachine& m, EngineState& state, ScriptObject& pawn, float seconds, int32_t turn)
+        {
+            Vector &velocity = Field<Vector>(m, pawn, u"Velocity"), &acceleration = Field<Vector>(m, pawn, u"Acceleration");
+            const Vector& at = Field<Vector>(m, pawn, u"Location");
+            const uint8_t& physics = Field<uint8_t>(m, pawn, u"Physics");
+            bool& teleported = Flag(m, pawn, u"bJustTeleported");
+            const Lift lift = LiftOf(m, state, pawn);
+            if (const float buoyancy = Field<float>(m, pawn, u"Buoyancy"); velocity.z > 100.0f && buoyancy != 0.0f)
+                velocity.z = velocity.z / buoyancy * lift.carries;
+            turn++;
+            teleported = false;
+            Vector start = at;
+            Vector ahead = Unit(acceleration, SquareZXY(acceleration));
+            const auto volume = [&]() -> ScriptObject& { return *m.Use(Field<ScriptObject*>(m, pawn, u"PhysicsVolume")); };
+            FloatingVelocity(m, state, pawn, ahead, seconds, Field<float>(m, pawn, u"WaterSpeed"), Field<float>(m, volume(), u"FluidFriction") * 0.5f);
+            float up = velocity.z;
+            const Vector stream = Field<Vector>(m, volume(), u"ZoneVelocity"); // function 908
+            const Vector way = (velocity + stream * 25.0f * seconds) * seconds;
+            LineHit hit;
+            const float left = SwimAlong(m, state, pawn, way, hit) * seconds;
+            if (physics != kSwimming)
+                return StartPawnPhysics(m, state, pawn, left, turn);
+            if (hit.time < 1.0f)
+            {
+                const Vector kept = velocity;
+                velocity.z = 1.0f;
+                Field<Vector>(m, pawn, u"Floor") = hit.normal;
+                const float before = at.z;
+                const Vector rest = way * (1.0f - hit.time);
+                StepOver(m, state, pawn, hit.normal * -1.0f, Unit(way, MulAdd(way.x, way.x, MulAdd(way.z, way.z, way.y * way.y))), rest, hit);
+                if (physics != kSwimming)
+                    return StartPawnPhysics(m, state, pawn, left, turn);
+                velocity = kept;
+                start.z = (start.z - before) + at.z;
+            }
+            else
+                Field<Vector>(m, pawn, u"Floor") = { 0.0f, 0.0f, 1.0f };
+            if (!teleported && left < seconds)
+            {
+                const bool out = !IsInWater(m, pawn);
+                if (out)
+                    up = velocity.z;
+                velocity = (at - start) * (1.0f / (seconds - left));
+                if (out)
+                    velocity.z = up;
+            }
+            if (!IsInWater(m, pawn))
+            {
+                SetPhysics(m, state, pawn, kFalling);
+                if (velocity.z < 160.0f && velocity.z > 0.0f) // it jumps out
+                    velocity.z = float(std::fma(double(std::sqrt(MulAdd(velocity.y, velocity.y, velocity.x * velocity.x))), 0.4, 40.0));
+            }
+            if (physics != kSwimming)
+                StartPawnPhysics(m, state, pawn, left, turn);
+        }
+
+        // 82692378: what falls into water. `before`: how it moved then
+        void BeginSwimming(ScriptMachine& m, EngineState& state, ScriptObject& pawn, const Vector& start, const Vector& before, float took, float left, int32_t turn)
+        {
+            const Vector& at = Field<Vector>(m, pawn, u"Location");
+            Vector& velocity = Field<Vector>(m, pawn, u"Velocity");
+            if (!Flag(m, pawn, u"bJustTeleported"))
+            {
+                if (took > 0.0f)
+                    velocity = (at - start) * (1.0f / took);
+                velocity = velocity * 2.0f - before;
+                const float most = Field<float>(m, *m.Use(Field<ScriptObject*>(m, pawn, u"PhysicsVolume")), u"TerminalVelocity"); // function 296
+                if (MulAdd(velocity.x, velocity.x, MulAdd(velocity.y, velocity.y, velocity.z * velocity.z)) > most * most)
+                    velocity = Unit(velocity, SquareZXY(velocity)) * most;
+            }
+            if (const Vector surface = WaterLine(m, state, pawn, start, at); surface.x != at.x || surface.y != at.y || surface.z != at.z)
+            {
+                const Vector back = surface - at, went = at - start;
+                const auto length = [](const Vector& v) { return std::sqrt(MulAdd(v.x, v.x, MulAdd(v.z, v.z, v.y * v.y))); };
+                left = length(back) * took / length(went) + left;
+                const Rotator turned = Field<Rotator>(m, pawn, u"Rotation");
+                LineHit hit;
+                MoveActor(m, state, pawn, back, turned, 0, hit);
+            }
+            if (velocity.z > -160.0f && velocity.z < 0.0f) // it dives in a little
+                velocity.z = LessMul(std::sqrt(MulAdd(velocity.x, velocity.x, velocity.y * velocity.y)), 0x1.666666p-1f, -80.0f);
+            if (left > 0x1.47ae14p-7f && turn < kMostParts)
+                Swim(m, state, pawn, left, turn);
+        }
+
+        // 82690860: what gravity and the pawn itself make of its speed
+        Vector FallVelocity(ScriptMachine& m, const EngineState& state, ScriptObject& pawn, const Vector& velocity, const Vector& acceleration, float seconds)
+        {
+            const Lift lift = LiftOf(m, state, pawn);
+            const float falls = 1.0f - lift.carries, keeps = LessMul(lift.slows, seconds, 1.0f);
+            return velocity * keeps + acceleration * falls * seconds;
         }
 
         // 826922E8: along what it hit, but not up it faster than it would have risen
@@ -404,7 +737,7 @@ namespace Native
                 const Vector start = location;
                 Vector before = velocity;
                 const float before_z = before.z; // the original keeps the old one of these when it hits something
-                velocity = FallVelocity(m, pawn, before, { acceleration.x, acceleration.y, acceleration.z + Gravity(m, state, pawn) }, step);
+                velocity = FallVelocity(m, state, pawn, before, { acceleration.x, acceleration.y, acceleration.z + Gravity(m, state, pawn) }, step);
                 if (ScriptObject* controller = ControllerOf(m, pawn); controller && Flag(m, *controller, u"bNotifyApex") && !(velocity.z > 0.0f))
                 {
                     teleported = true;
@@ -428,8 +761,8 @@ namespace Native
                 move(way, kMoveForMaterial);
                 if (gone)
                     return;
-                if (physics == kSwimming) // 82692378
-                    throw NotWritten("falling into water");
+                if (physics == kSwimming)
+                    return BeginSwimming(m, state, pawn, start, { before.x, before.y, before_z }, step, MulAdd(1.0f - hit.time, step, left), turn);
                 if (hit.time < 1.0f)
                 {
                     if (hit.actor && Is(m, *hit.actor, u"Engine.Pawn") && way.z > 0.0f && hit.time == 0.0f && hit.normal.z == 1.0f)
@@ -509,10 +842,11 @@ namespace Native
         case kNone: return;
         case kWalking: return Walk(m, state, pawn, seconds, turn);
         case kFalling: return Fall(m, state, pawn, seconds, turn);
+        case kSwimming: return Swim(m, state, pawn, seconds, turn);
         case kInterpolating: return Interpolate(m, state, pawn, seconds);
         case kRigidBody: return MoveWithBody(m, state, pawn, seconds);
         case 5: case 6: case 13: return SetPhysics(m, state, pawn, kNone);
-        default: throw NotWritten("a pawn that swims, flies, or climbs");
+        default: throw NotWritten("a pawn that flies or climbs");
         }
     }
 

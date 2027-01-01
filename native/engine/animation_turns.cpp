@@ -77,6 +77,9 @@ namespace Native
             }
             if (Is(m, node, u"OurGameAnim.AnimNodeBlendRandom") && Field<bool>(m, node, u"bHandleAnimEnd")) // 82A8D380
                 return ChooseRandom(m, state, node, Field<int32_t>(m, node, u"ActiveChildIndex"), Field<bool>(m, node, u"bAutomaticSequenceNodesPlay"));
+            if (Is(m, node, u"OurGameAnim.AnimNodeBlendSequence")) // 82A8D878
+                if (const int32_t now = Field<int32_t>(m, node, u"ActiveChildIndex"); now < Children(m, node).Count() - 1)
+                    return ChooseChild(m, state, node, now + 1, Field<float>(m, node, u"BlendTime"));
             if (Is(m, node, u"OurGameAnim.AnimNodeBlendTurn")) // 82A8E8A8: the one that stands is never over
                 if (Children(m, node).Node(0) == &sequence)
                     return;
@@ -1019,13 +1022,13 @@ namespace Native
                 TickSequence(m, state, node, seconds);
             else if (is(u"OurGameAnim.AnimNodeCustomSequence"))
                 TickCustom(m, state, node, seconds);
-            else if (is(u"Engine.AnimTree") || is(u"OurGameAnim.CustomAnimTree") || is(u"OurGameAnim.AnimSubTreeNode") || is(u"OurGameAnim.AnimNodeTurnToTarget"))
+            else if (is(u"Engine.AnimTree") || is(u"OurGameAnim.CustomAnimTree") || is(u"OurGameAnim.AnimSubTreeNode") || is(u"SHGame.AnimNodeTurnToTarget"))
                 PassWeights(m, node);
             else if (is(u"Engine.AnimNodeBlend"))
                 TickBlend(m, node, seconds, false);
             else if (is(u"Engine.AnimNodeAdditiveBlending") || is(u"Engine.AnimNodeBlendPerBone"))
                 TickBlend(m, node, seconds, true);
-            else if (is(u"Engine.AnimNodeBlendList") || is(u"OurGameAnim.AnimNodeBlendRandom"))
+            else if (is(u"Engine.AnimNodeBlendList") || is(u"OurGameAnim.AnimNodeBlendRandom") || is(u"OurGameAnim.AnimNodeBlendSequence"))
                 TickList(m, state, node, seconds);
             else if (is(u"Engine.AnimNodeBlendBySpeed"))
                 TickBySpeed(m, state, node, seconds);

@@ -8,11 +8,14 @@
 #include "particles.h"
 #include "doors.h"
 #include "films.h"
+#include "forces.h"
 #include "fields.h"
 #include "game_turn.h"
 #include "pawn_moves.h"
 #include "player_turn.h"
 #include "police_cars.h"
+#include "radios.h"
+#include "scalar_math.h"
 #include "rain.h"
 #include "pushed_things.h"
 #include "sequences.h"
@@ -20,6 +23,8 @@
 #include "special_ticks.h"
 
 #include <algorithm>
+#include <cmath>
+#include <utility>
 
 namespace Native
 {
@@ -27,7 +32,7 @@ namespace Native
     {
         // The numbers of the engine functions that see whether the wait is over, in the original's table of instructions.
         constexpr uint16_t kSleeping = 384, kFinishingAnimation = 385, kTurning = 509, kLanding = 528;
-        constexpr uint8_t kNone = 0, kFalling = 2, kInterpolating = 7, kRotating = 5, kRigidBody = 10; // of Actor.EPhysics
+        constexpr uint8_t kNone = 0, kFalling = 2, kInterpolating = 7, kRotating = 5, kProjectile = 6, kRigidBody = 10; // of Actor.EPhysics
         constexpr uint8_t kSimulatedProxy = 1, kAutonomousProxy = 2, kAuthority = 3;                   // of Actor.ENetRole
         constexpr uint32_t kSimulatedState = 0x4;
 
@@ -207,6 +212,68 @@ namespace Native
         Field<Vector>(m, actor, u"AngularVelocity") = Steps::TurningSpeed(before, to, seconds);
     }
 
+    namespace
+    {
+        // Function 508 of an actor that is no pawn: 8268F268
+        void HitSomething(ScriptMachine& m, ScriptObject& actor, const LineHit& hit)
+        {
+            constexpr uint8_t kInterpolating = 7, kRigidBody = 10;
+            ScriptObject* const wall = m.Use(hit.actor);
+            if (wall && Is(m, *wall, u"Engine.PortalTeleporter")) // 826B7DE0
+                throw NotWritten("flying through a portal");
+            if (wall && !Field<bool>(m, actor, u"bBlockActors") && Is(m, *wall, u"Engine.Pawn"))
+            {
+                const uint8_t physics = Field<uint8_t>(m, *wall, u"Physics");
+                if (!Field<bool>(m, *wall, u"bCollideActors") || (physics != kRigidBody && physics != kInterpolating && !Field<bool>(m, *wall, u"bCollideAsEncroacher")))
+                    return;
+            }
+            m.Tell(actor, u"HitWall", hit.normal, hit.actor, hit.component);
+        }
+
+        // Function 500: 82693E68. Straight ahead, until it hits something
+        void Fly(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
+        {
+            constexpr uint8_t kNone = 0, kFalling = 2;
+            if (Is(m, actor, u"Engine.Projectile"))
+                throw NotWritten("the flight of a projectile"); // 82694148
+            bool &teleported = Field<bool>(m, actor, u"bJustTeleported"), &gone = Field<bool>(m, actor, u"bDeleteMe");
+            teleported = false;
+            Vector& velocity = Field<Vector>(m, actor, u"Velocity");
+            const uint8_t& physics = Field<uint8_t>(m, actor, u"Physics");
+            if (const Vector push = Field<Vector>(m, actor, u"Acceleration"); push.x != 0.0f || push.y != 0.0f || push.z != 0.0f)
+            {
+                velocity = { push.x * seconds + velocity.x, push.y * seconds + velocity.y, push.z * seconds + velocity.z };
+                // Function 504, 826941E0: no faster than it is pushed
+                const float most = MulAdd(push.x, push.x, MulAdd(push.y, push.y, push.z * push.z));
+                if (const float now = MulAdd(velocity.z, velocity.z, MulAdd(velocity.x, velocity.x, velocity.y * velocity.y)); now > most)
+                {
+                    const Vector way = now < 0x1.5798eep-27f ? Vector{} : velocity; // what has no length stays so
+                    const float scale = now == 1.0f ? 1.0f : float(1.0 / std::sqrt(double(now)));
+                    const float length = std::sqrt(most);
+                    velocity = { way.x * scale * length, way.y * scale * length, way.z * scale * length };
+                }
+            }
+            int32_t bounces = 0;
+            for (float left = seconds; left > 0.0f && !gone && physics != kNone;)
+            {
+                const float step = std::exchange(left, 0.0f);
+                LineHit hit;
+                const Rotator turned = Field<Rotator>(m, actor, u"Rotation");
+                MoveActor(m, state, actor, { step * velocity.x, velocity.y * step, velocity.z * step }, turned, 0, hit);
+                if (gone || !(hit.time < 1.0f) || teleported)
+                    return;
+                HitSomething(m, actor, hit);
+                if (gone || !Field<bool>(m, actor, u"bBounce"))
+                    return;
+                if (bounces < 2)
+                    left = (1.0f - hit.time) * step;
+                bounces++;
+                if (physics == kFalling)
+                    throw NotWritten("a thing that falls after it has flown"); // function 516: 826918E0
+            }
+        }
+    }
+
     // 8268A568
     void PerformPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
     {
@@ -224,6 +291,8 @@ namespace Native
         {
             MoveWithBody(m, state, actor, seconds);
         }
+        else if (physics == kProjectile)
+            Fly(m, state, actor, seconds);
         else if (physics != kRotating)
             throw NotWritten("moving an actor by physics of kind " + std::to_string(physics));
         if (Gone(m, actor))
@@ -384,8 +453,8 @@ namespace Native
             if (Field<bool>(m, actor, u"bEnableStayUprightSpring"))
                 throw NotWritten("a solid body that stands up again");
         }
-        else if ((Is(m, actor, u"Engine.RB_RadialForceActor") || Is(m, actor, u"Engine.RB_CylindricalForceActor")) && Field<bool>(m, actor, u"bForceActive")) // 82775EE8, 82776920
-            throw NotWritten("a force around a place");
+        else if (Is(m, actor, u"Engine.RB_RadialForceActor") || Is(m, actor, u"Engine.RB_CylindricalForceActor")) // 82775EE8, 82776920
+            PushAround(m, state, actor);
     }
 
     // 82606E68
@@ -475,7 +544,11 @@ namespace Native
         // 82B2C320 and its function 908
         void TickEntity(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
         {
-            Refuse(m, actor, { u"SHGame.EdgeActor_Fall", u"SHGame.ObjectCaster", u"SHGame.Radio", u"SHGame.TalkPrompt" }, "the tick of a thing to use");
+            Refuse(m, actor, { u"SHGame.ObjectCaster", u"SHGame.TalkPrompt" }, "the tick of a thing to use");
+            if (Is(m, actor, u"SHGame.Radio")) // 82B2EA68
+                return TickLevelRadio(m, state, actor, seconds);
+            if (Is(m, actor, u"SHGame.EdgeActor_Fall")) // 82B2D878
+                return !Field<bool>(m, actor, u"m_IsEnabled") || Field<ScriptArray>(m, actor, u"m_Records").count == 0 ? void() : throw NotWritten("somebody at an edge that one falls from");
             if (Is(m, actor, u"SHGame.Door"))
                 TickDoor(m, state, actor, seconds);
             else if (Is(m, actor, u"SHGame.PushableObject"))

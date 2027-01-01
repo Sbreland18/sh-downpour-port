@@ -118,11 +118,11 @@ namespace
         }
         const auto brush = [&](const char* name, uint32_t planes, int32_t from) {
             Bytes& b = make(model, name).second;
-            Junk(b, 28), Values(b, 12, 2), Values(b, 12, 1);
+            Junk(b, 28), Values(b, 12, 2), b.U32(12), b.U32(1), Reals(b, { 10, 20, 30 });
             b.U32(64), b.U32(planes);
             for (uint32_t i = 0; i < planes; i++)
-                Reals(b, { 0, 0, 1, float(i) }), Junk(b, 20), b.U32(5), b.U32(6), Junk(b, 10), b.U8(i != 1), b.U8(i == 2 ? 0x21 : 0x20), Junk(b, 8);
-            b.U32(0), b.U32(1), Junk(b, 60), Values(b, 16, 1), Junk(b, 4), b.U32(1), Junk(b, 24), b.U32(uint32_t(from)), Values(b, 4, 1), Values(b, 4, 0), b.U32(1);
+                Reals(b, { 0, 0, 1, float(i) }), b.U32(0), Junk(b, 16), b.U32(5), b.U32(6), Junk(b, 10), b.U8(i != 1), b.U8(i == 2 ? 0x11 : 0x10), Junk(b, 8);
+            b.U32(0), b.U32(1), b.U32(uint32_t(stone)), b.U32(8), Junk(b, 24), Reals(b, { 0, 1, 0 }), Junk(b, 16), b.U32(16), b.U32(1), b.U32(0), Junk(b, 12), Junk(b, 4), b.U32(1), Junk(b, 24), b.U32(uint32_t(from)), Values(b, 4, 1), Values(b, 4, 0), b.U32(1);
         };
         brush("Walls", 3, faces), brush("Bare", 0, 0);
 
@@ -214,9 +214,12 @@ namespace
         const BrushTree& tree = state.walls[walls];
         Expect(tree.nodes.size() == 3 && tree.nodes[2].distance == 2 && tree.nodes[0].back == 5 && tree.nodes[0].front == 6 && tree.outside_is_free, "the planes of a brush");
         Expect(tree.nodes[0].is_wall && !tree.nodes[1].is_wall && !tree.nodes[2].is_wall, "which of them keep things out");
+        Expect(tree.surfaces.size() == 1 && tree.surfaces[0].material == find(u"Stone") && tree.surfaces[0].not_solid && tree.surfaces[0].normal == Vector{ 0, 1, 0 }, "what covers it");
+        Expect(tree.hulls.size() == 1 && !tree.corners.empty() && tree.nodes[0].count != 0 && tree.nodes[0].first == 0, "its parts and their corners");
+        Expect(tree.centre == Vector{ 10, 20, 30 }, "the middle of their corners");
         Expect(state.brushes[walls].size() == 4 && state.brushes[walls][3] == Vector{ 1, 1, 0 }, "and its corners");
         ScriptObject* const bare = read(u"Bare");
-        Expect(!state.walls.contains(bare) && !state.brushes.contains(bare), "one without any");
+        Expect(state.walls.at(bare).nodes.empty() && state.walls.at(bare).centre == Vector{} && !state.brushes.contains(bare), "one without any");
 
         ScriptObject* const skin = read(u"Skin");
         const Skeleton& skeleton = state.skeletons[skin];

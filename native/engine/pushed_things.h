@@ -8,6 +8,9 @@ namespace Native
     void TakeHold(ScriptMachine& m, EngineState& state, ScriptObject& object, ScriptObject& person); // 82B31260
     void LetGo(ScriptMachine& m, EngineState& state, ScriptObject& object, ScriptObject& person);    // 82B31A00
 
+    void FindHolds(ScriptMachine& m, EngineState& state, ScriptObject& object);  // 82B30378: the places at which it can be taken hold of
+    void PlaceHolds(ScriptMachine& m, EngineState& state, ScriptObject& object); // 82B30560: where they are on its mesh now
+
     void HearPushing(ScriptMachine& m, EngineState& state, ScriptObject& object, bool turns); // 82B30F30: it begins to scrape or roll over the floor
     void HushPushing(ScriptMachine& m, EngineState& state, ScriptObject& object);             // 82B30FB0
     Vector SpeedOfPushed(ScriptMachine& m, EngineState& state, ScriptObject& object);         // of its body, or its own if it has none

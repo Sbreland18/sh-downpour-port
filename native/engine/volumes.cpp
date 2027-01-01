@@ -33,7 +33,7 @@ namespace Native
         return r;
     }
 
-    bool IsInBrush(const BrushTree& brush, const Matrix& world, const Vector& place)
+    bool IsInBrush(const BrushTree& brush, const Matrix& world, const Vector& place, int32_t* last)
     {
         bool outside = brush.outside_is_free;
         if (brush.nodes.empty())
@@ -48,6 +48,8 @@ namespace Native
             const Plane plane = Placed({ node.normal, node.distance }, world, of_normals, mirrored);
             const bool front = MulAdd(plane.normal.x, place.x, MulAdd(plane.normal.y, place.y, plane.normal.z * place.z)) - plane.distance > 0.0f;
             outside = front ? outside || node.is_wall : outside && !node.is_wall;
+            if (last)
+                *last = at * 2 + int32_t(front);
             at = front ? node.front : node.back;
         }
         return !outside;

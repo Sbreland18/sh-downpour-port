@@ -2,6 +2,8 @@
 
 #include "weather.h"
 
+#include "character_parts.h"
+#include "level_steps.h"
 #include "player_settings.h"
 #include "graded_sounds.h"
 #include "lightning.h"
@@ -82,6 +84,26 @@ namespace Native
             return wind ? *wind : throw ScriptError("the effects of a picture have no wind");
         }
 
+        // 82C470C8: how high the surface of some water is in the picture. What is shown below it gets the water's colours.
+        float WaterAbove(ScriptMachine& m, ScriptObject& camera, ScriptObject& volume, ScriptObject* chain)
+        {
+            const Members view = Inside(m, camera, u"CameraCache").Inside(u"POV"), box = Inside(m, *m.Use(Field<ScriptObject*>(m, volume, u"BrushComponent")), u"Bounds");
+            const float middle = box.Get<Vector>(u"Origin").z, half = box.Get<Vector>(u"BoxExtent").z, low = middle - half, high = middle + half; // 823D2888
+            const float above = ((view.Get<Vector>(u"Location").z - MulAdd(high - low, 0.5f, (high + low) * 0.5f)) + 5.0f) * 0.1f;
+            const Vector to = Persons::Ahead(view.Get<Rotator>(u"Rotation"));
+            const float height = MulAdd(to.y + to.x, 0.0f, to.z) + above;
+            if (!chain)
+                throw ScriptError("nothing is shown below the water");
+            const ScriptArray& effects = Field<ScriptArray>(m, *chain, u"Effects");
+            if (ScriptObject* const effect = effects.count == 1 ? Steps::As(m, Steps::At(effects, 0), u"Engine.MaterialEffect") : nullptr)
+                if (ScriptObject* const material = Steps::As(m, Field<ScriptObject*>(m, *effect, u"Material"), u"Engine.MaterialInstanceConstant"))
+                {
+                    SetMaterialColour(m, *material, m.NameFrom(u"AmbientColor"), Field<std::array<float, 4>>(m, volume, u"UnderWaterCameraAmbientColor"));
+                    SetMaterialColour(m, *material, m.NameFrom(u"FogColor"), Field<std::array<float, 4>>(m, volume, u"UnderWaterCameraFogColor"));
+                }
+            return height;
+        }
+
         // 82C46F88: what is seen below the water
         void TickWater(ScriptMachine& m, EngineState& state, ScriptObject& water)
         {
@@ -94,10 +116,18 @@ namespace Native
                 return;
             if (ScriptObject* camera = CameraOf(m, state)) // 82C470C8
             {
-                ScriptObject* volume = nullptr;
+                ScriptObject *volume = nullptr, *const shown = Field<ScriptObject*>(m, water, u"WaterPostprocess1");
                 m.Event(*camera, *m.FindFunction(*camera, m.NameFrom(u"GetTouchingSHWaterVolume")), {}, {}, reinterpret_cast<std::byte*>(&volume)); // 82C3FCB0
                 if (volume && Field<bool>(m, *m.Use(volume), u"bUseUnderWaterCameraEffect"))
-                    throw NotWritten("a camera below the water");
+                {
+                    const float height = WaterAbove(m, *camera, *volume, shown);
+                    if (height < 1.0f)
+                        ShowPicture(m, state, *pictures, shown, Field<float>(m, water, u"BlendTime"), false, false, 0);
+                    ScriptObject* const surface = Field<ScriptObject*>(m, water, u"WaterheightMaterial");
+                    if (!surface)
+                        throw ScriptError("nothing shows how high the water is");
+                    return SetMaterialNumber(m, *surface, m.NameFrom(u"WaterHeight"), height);
+                }
             }
             // 82A0FAF0: the picture of what is below the water goes
             ScriptObject* chain = Field<ScriptObject*>(m, water, u"WaterPostprocess1");

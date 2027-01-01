@@ -1,5 +1,7 @@
 #include "player_settings.h"
 #include "player_turn.h"
+#include "monsters.h"
+#include "components.h"
 #include "foot_steps.h"
 
 #include "actions.h"
@@ -193,17 +195,54 @@ namespace Native
                 ShowPawn(m, state, controller);
         }
 
+        // 82C1A068: the surface and the ground of a water where its middle is
+        struct Depth
+        {
+            float surface = 0.0f, ground = 0.0f;
+        };
+        Depth DepthOf(ScriptMachine& m, const EngineState& state, ScriptObject& water)
+        {
+            ScriptObject *const model = m.Use(Field<ScriptObject*>(m, water, u"Brush")), *const c = m.Use(Field<ScriptObject*>(m, water, u"BrushComponent"));
+            if (!model || !c)
+                return {};
+            const auto shape = state.walls.find(model);
+            if (shape == state.walls.end())
+                throw ScriptError("a water without its shape");
+            const Vector v = shape->second.centre;
+            const Matrix to = ActorToWorld(m, water);
+            const auto along = [&](int i) { return MulAdd(to.m[0][i], v.x, MulAdd(to.m[2][i], v.z, to.m[1][i] * v.y)) + to.m[3][i]; };
+            const Vector centre{ along(0), along(1), along(2) };
+            constexpr float kFar = 10000.0f;
+            const Vector above{ centre.x, centre.y, centre.z + kFar }, below{ centre.x, centre.y, centre.z - kFar };
+            const auto meets = [&](const Vector& from, const Vector& end) {
+                LineHit hit;
+                ComponentLine(m, state, *c, from, end, {}, 0, hit);
+                return MulAdd((hit.location.y - centre.y) + (hit.location.x - centre.x), 0.0f, hit.location.z - centre.z) + centre.z;
+            };
+            return { meets(above, below), meets(below, above) };
+        }
+
         // 82C1A388: the water that somebody stands in
         void FindWater(ScriptMachine& m, EngineState& state, ScriptObject& body)
         {
             Field<ScriptObject*>(m, body, u"WaterVolume") = nullptr;
             Field<float>(m, body, u"WaterVolumeSinkRatio") = 0.0f;
             Vector size;
-            if (ScriptObject* c = m.Use(Field<ScriptObject*>(m, body, u"CylinderComponent")))
+            ScriptObject* const c = m.Use(Field<ScriptObject*>(m, body, u"CylinderComponent"));
+            if (c)
                 size = { Field<float>(m, *c, u"CollisionRadius"), Field<float>(m, *c, u"CollisionRadius"), Field<float>(m, *c, u"CollisionHeight") };
             for (const LineHit& hit : WorldPlaces(m, state, Field<Vector>(m, body, u"Location"), size, kTraceVolumes | kTracePhysicsVolumes))
                 if (hit.actor && Is(m, *hit.actor, u"SHGame.SHWaterVolume"))
-                    throw NotWritten("how deep somebody stands in water"); // 82C1A068
+                {
+                    Field<ScriptObject*>(m, body, u"WaterVolume") = hit.actor;
+                    const float surface = DepthOf(m, state, *hit.actor).surface;
+                    if (const float half = size.z; double(half) > 1e-8)
+                    {
+                        const float part = (surface - Field<Vector>(m, body, u"Location").z + half) / (half * 2.0f);
+                        Field<float>(m, body, u"WaterVolumeSinkRatio") = part < 0.0f ? 0.0f : part < 1.0f ? part : 1.0f;
+                    }
+                    return;
+                }
         }
 
         // Function 1292: 82C25D98 for those whom the game follows with water, nobody else
@@ -991,9 +1030,12 @@ namespace Native
         // Function 1392 of a body, 82C184E8, and 82C24820 for the player's
         void TickSpecifics(ScriptMachine& m, EngineState& state, ScriptObject& body, float seconds)
         {
-            for (const char16_t* const kind : { u"SHGame.SHPawnScreamerBase", u"SHGame.SHPawnBogeymanBase", u"SHGame.SHPawnBoss_WheelmanBigBase" }) // 82C27EA8, 82C26098, 82C2A3F8
-                if (Is(m, body, kind))
-                    throw NotWritten("what a screamer, the bogeyman or the great wheelman does in each frame");
+            if (Is(m, body, u"SHGame.SHPawnScreamerBase"))
+                TickScream(m, state, body);
+            else if (Is(m, body, u"SHGame.SHPawnBogeymanBase"))
+                TickBogeyman(m, state, body, seconds);
+            else if (Is(m, body, u"SHGame.SHPawnBoss_WheelmanBigBase")) // 82C2A3F8
+                throw NotWritten("what the great wheelman does in each frame");
             if (!Field<bool>(m, body, u"m_DoNotTick"))
             {
                 TickStamina(m, body, seconds);
@@ -1191,6 +1233,12 @@ namespace Native
         machine.Register(u"SHGame.SHPawnDitherEffect.UpdateDistanceBasedDithering", [&state](NativeCall& call) { call.Return(FadeNearCamera(call.machine, state, *call.self, call.Get<float>(0, 0.0f))); }); // 82B88D30
         machine.Register(u"SHGame.SHPawnShowerEffect.UpdateMaterialsOnAssociatedActors", [&state](NativeCall& call) { ShowerBody(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); });            // 82B8C398
         machine.Register(u"SHGame.SHPlayerController.ComputeMoveVelocity", [](NativeCall& call) { call.Return(WayToGo(call.Get<Vector>(0), call.Get<Rotator>(1))); }); // 82B8DF28
+        machine.Register(u"SHGame.SHPawn.AddRequest", [](NativeCall& call) { // 82B8A4C8
+            if (ScriptObject* const request = call.Get<ScriptObject*>(0))
+                GiveOrder(call.machine, *call.self, *request);
+            else
+                throw ScriptError("no request for a person");
+        });
         machine.Register(u"SHGame.SHPlayerController.AddRequest", [](NativeCall& call) { // 82B8E480
             if (ScriptObject* const request = call.Get<ScriptObject*>(0))
                 PassOrder(call.machine, *call.self, *request);

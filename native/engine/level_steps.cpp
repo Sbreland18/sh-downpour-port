@@ -362,6 +362,27 @@ namespace Native
             return false;
         }
 
+        // 82C07CC8, 82C2C330: what hangs on the right hand of the big Wheelman
+        void ArmWheelman(ScriptMachine& m, EngineState& state, ScriptObject& op, const Members& group)
+        {
+            ScriptObject* const boss = As(m, Field<ScriptObject*>(m, op, u"m_Boss"), u"SHGame.SHPawnBoss_WheelmanBigBase");
+            if (!boss)
+                return m.Warn("the set-up of the Wheelman's fight without him");
+            const Members settings = Inside(m, op, u"m_Settings");
+            for (const char16_t* list : { u"m_RHandVolDamage", u"m_RHandVolBlock" })
+                for (int32_t i = 0; i < settings.Get<ScriptArray>(list).count; i++)
+                {
+                    const Members one = settings.InList(list, i);
+                    ScriptObject* const thing = m.Use(one.Get<ScriptObject*>(u"m_Actor"));
+                    if (!thing)
+                        continue;
+                    Append(m, *boss, list, thing);
+                    SetBase(m, state, *thing, boss, {}, Field<ScriptObject*>(m, *boss, u"Mesh"), one.Get<ScriptName>(u"m_Socket"), false);
+                }
+            if (group.Get<int32_t>(u"m_OLinksNum") > 0)
+                FireIf(m, op, group.Get<int32_t>(u"m_OLinkFirst"));
+        }
+
         // 82BFA390: each of a step's groups of links on its own, if something arrives at one of its inputs
         void RunGroups(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
@@ -378,6 +399,11 @@ namespace Native
                     any = HasImpulse(m, op, k);
                 if (!any)
                     continue;
+                if (Is(m, op, u"SHGame.SeqAct_Boss_Wheelman_Setup"))
+                {
+                    ArmWheelman(m, state, op, InList(m, op, u"Groups", Field<ScriptArray>(m, op, u"Groups"), 0));
+                    continue;
+                }
                 if (!place && !activity)
                     Missing(m, op);
                 ScriptObject* told = state.presence;

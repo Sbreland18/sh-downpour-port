@@ -8,6 +8,7 @@
 #include "weapon_breaks.h"
 
 #include <algorithm>
+#include <span>
 #include <string>
 
 namespace Native
@@ -197,7 +198,7 @@ namespace Native
             std::stable_partition(first, first + levels.count, [&](ScriptObject* level) { return level && Is(m, *m.Use(level), u"Engine.LevelStreamingAlwaysLoaded"); });
         }
 
-        void TerrainLoaded(ScriptMachine& m, ScriptObject& ground) // 8290D270. What it prepares for drawing stands in its file
+        void TerrainLoaded(ScriptMachine& m, const EngineState& state, ScriptObject& ground) // 8290D270. What it prepares for drawing stands in its file
         {
             ScriptArray& parts = Field<ScriptArray>(m, ground, u"Components");
             for (int32_t i = parts.count; i-- > 0;)
@@ -217,7 +218,8 @@ namespace Native
                 }
             const int32_t steps = Field<int32_t>(m, ground, u"CollisionTesselationLevel") = Field<int32_t>(m, ground, u"MaxTesselationLevel");
             // 82911068: a piece that is nothing but a hole goes
-            const ScriptArray& about = Field<ScriptArray>(m, ground, u"InfoData");
+            const auto its = state.grounds.find(&ground);
+            const std::span<const uint8_t> about = its == state.grounds.end() ? std::span<const uint8_t>{} : its->second.places;
             const int32_t wide = Field<int32_t>(m, ground, u"NumVerticesX"), deep = Field<int32_t>(m, ground, u"NumVerticesY");
             for (int32_t i = 0; i < pieces.count; i++)
                 if (ScriptObject*& piece = reinterpret_cast<ScriptObject**>(pieces.data)[i]; m.Use(piece))
@@ -229,9 +231,9 @@ namespace Native
                         for (int32_t x = left; x < right && !whole; x++)
                         {
                             const int32_t at = wide * (y < 0 ? 0 : std::min(y, deep - 1)) + (x < 0 ? 0 : std::min(x, wide - 1));
-                            if (at < 0 || at >= about.count)
+                            if (at < 0 || size_t(at) >= about.size())
                                 throw ScriptError("a piece of ground outside of the ground");
-                            whole = !(uint8_t(about.data[at]) & 1);
+                            whole = !(about[size_t(at)] & 1);
                         }
                     if (!whole)
                         piece = nullptr;
@@ -506,7 +508,7 @@ namespace Native
             else if (is(u"Engine.WorldInfo"))
                 WorldLoaded(m, thing);
             else if (is(u"Engine.Terrain"))
-                TerrainLoaded(m, thing);
+                TerrainLoaded(m, *state, thing);
             else if (state && is(u"Engine.SceneCaptureReflectActor"))
                 MirrorLoaded(m, thing, *state);
             else if (is(u"Engine.PostProcessVolume")) // 826A05E8

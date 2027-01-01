@@ -3,6 +3,7 @@
 #include "bone_meshes.h"
 #include "components.h"
 #include "gadgets.h"
+#include "interface_films.h"
 #include "game_turn.h"
 #include "pickups.h"
 #include "reach.h"
@@ -299,26 +300,58 @@ namespace Native
         }
     }
 
+    namespace
+    {
+        // 82C3A7A0: a film on a texture of the level shows what there is to find
+        void ShowMystery(ScriptMachine& m, EngineState& state, ScriptObject& place)
+        {
+            ScriptObject*& film = Field<ScriptObject*>(m, place, u"m_MoviePlayer");
+            const Members how = Inside(m, place, u"m_GfxSettings");
+            if (!film)
+            {
+                ScriptObject* const cls = m.Use(how.Get<ScriptObject*>(u"m_MoviePlayerClass"));
+                if (!cls)
+                    throw ScriptError("a mystery without the class of its film");
+                film = m.MakeObject(cls->stored, &place, {}, nullptr);
+                if (film)
+                    Inside(m, *film, u"ObjectFlags").Get<int32_t>(u"A") |= 0x4000;
+            }
+            if (!film)
+                return;
+            Field<ScriptObject*>(m, *film, u"MovieInfo") = As(m, Inside(m, place, u"m_MysteryDef").Get<ScriptObject*>(u"m_GfxMovie"), u"GFxUI.GFxMovieInfo"); // 829ACB80
+            Field<ScriptObject*>(m, *film, u"RenderTexture") = how.Get<ScriptObject*>(u"m_RenderTexture");
+            Field<uint8_t>(m, *film, u"RenderTextureMode") = how.Get<uint8_t>(u"m_RenderTextureMode");
+            Field<bool>(m, *film, u"bAllowFocus") = Field<bool>(m, *film, u"bAllowInput") = false;
+            StartMovie(m, state, *film, false);
+        }
+
+        void Enable(ScriptMachine& m, EngineState& state, ScriptObject& place)
+        {
+            if (!Field<bool>(m, place, u"m_Valid"))
+                return;
+            Field<bool>(m, place, u"m_Enabled") = true;
+            if (const uint8_t now = StateOf(m, place); now == Waits)
+                PauseWaiting(m, place, false);
+            else if (now != Gone && now != Removed)
+                AppearIn(m, state, place, Field<uint8_t>(m, place, u"m_SpawnEvent"), true);
+        }
+    }
+
     void EnablePlace(ScriptMachine& m, EngineState& state, ScriptObject& place)
     {
-        if (!Field<bool>(m, place, u"m_Valid"))
-            return;
-        if (Is(m, place, u"SHGame.SHPickupFactory_Mystery")) // 82C3A6F8
-            throw NotWritten("the pages of the diary on a thing in the level");
-        Field<bool>(m, place, u"m_Enabled") = true;
-        if (const uint8_t now = StateOf(m, place); now == Waits)
-            PauseWaiting(m, place, false);
-        else if (now != Gone && now != Removed)
-            AppearIn(m, state, place, Field<uint8_t>(m, place, u"m_SpawnEvent"), true);
+        Enable(m, state, place);
+        if (Is(m, place, u"SHGame.SHPickupFactory_Mystery") && Field<bool>(m, place, u"m_Valid")) // 82C3A6F8
+            ShowMystery(m, state, place);
     }
 
     void DisablePlace(ScriptMachine& m, EngineState& state, ScriptObject& place)
     {
+        if (Is(m, place, u"SHGame.SHPickupFactory_Mystery") && Field<bool>(m, place, u"m_Valid")) // 82C3A740
+            if (ScriptObject*& film = Field<ScriptObject*>(m, place, u"m_MoviePlayer"))
+                CloseMovie(m, state, *m.Use(film), true), film = nullptr;
         const uint8_t now = StateOf(m, place);
         if (!Field<bool>(m, place, u"m_Valid"))
             return;
-        if (Is(m, place, u"SHGame.SHPickupFactory_Mystery") && Field<ScriptObject*>(m, place, u"m_MoviePlayer")) // 82C3A740
-            throw NotWritten("the pages of the diary on a thing in the level");
         if (now == Removed)
             return;
         ScriptObject*& pickup = Field<ScriptObject*>(m, place, u"m_Pickup");

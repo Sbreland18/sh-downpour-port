@@ -2,6 +2,8 @@
 
 #include "components.h"
 #include "aims.h"
+#include "byte_reader.h"
+#include "package.h"
 #include "scalar_math.h"
 #include "sequences.h"
 #include "text.h"
@@ -11,6 +13,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <random>
 
@@ -396,6 +399,174 @@ namespace Native
                 to.direction = {}, to.colour = to.all = { 0.0f, 0.0f, 0.0f, 1.0f };
         }
 
+        // How far somebody is from the shadow of the strongest light. 823BA300, 82482B08
+
+        constexpr float kDepth = 1.5259021893143654e-05f; // one of 65535
+        int32_t Whole(float v) { return v >= -1.0e6f ? int32_t(std::min(v, 1.0e6f)) : -1000000; }
+
+        // What was stored with such a light: how deep it shines, in steps across
+        struct ShadowMap
+        {
+            const std::vector<uint16_t>& depths;
+            Matrix to;
+            Vector least, most;
+            int32_t width, height;
+            float Across(int32_t at) const { return float(at) / float(width - 1); }
+            float Up(int32_t at) const { return float(at) / float(height - 1); }
+            float Depth(int32_t x, int32_t y) const
+            {
+                const size_t at = size_t(y) * size_t(width) + size_t(x);
+                return at < depths.size() ? float(depths[at]) : throw ScriptError("a shadow of a strongest light that is not all there");
+            }
+            float Row(const Vector& p, size_t i) const { return MulAdd(to.m[0][i], p.x, MulAdd(to.m[2][i], p.z, to.m[1][i] * p.y)) + to.m[3][i]; }
+            float RowOfSpot(const Vector& p, size_t i) const { return MulAdd(to.m[1][i], p.y, MulAdd(to.m[0][i], p.x, to.m[2][i] * p.z)) + to.m[3][i]; } // the same, added up in another order
+        };
+        std::optional<ShadowMap> ShadowMapOf(ScriptMachine& m, const EngineState& state, ScriptObject& light)
+        {
+            const auto it = state.shadow_maps.find(&light);
+            if (it == state.shadow_maps.end() || it->second.empty())
+                return std::nullopt;
+            const Members info = Inside(m, light, u"DominantLightShadowInfo"), within = info.Inside(u"LightSpaceImportanceBounds");
+            return ShadowMap{ it->second, info.Get<Matrix>(u"WorldToLight"), within.Get<Vector>(u"Min"), within.Get<Vector>(u"Max"), info.Get<int32_t>(u"ShadowMapSizeX"), info.Get<int32_t>(u"ShadowMapSizeY") };
+        }
+
+        // `known`: this already says whether the light gets there
+        float ToShadowOfSun(ScriptMachine& m, const EngineState& state, ScriptObject& light, const Vector& centre, float radius, float start, bool& known)
+        {
+            const std::optional<ShadowMap> map = ShadowMapOf(m, state, light);
+            if (!map)
+            {
+                ScriptObject* const owner = Field<ScriptObject*>(m, light, u"Owner");
+                if (!owner)
+                    throw ScriptError("a strongest light that belongs to nothing");
+                known = Field<bool>(m, *owner, u"bMovable");
+                return 0.0f;
+            }
+            known = true;
+            const Vector p{ map->Row(centre, 0), map->Row(centre, 1), map->Row(centre, 2) }, &least = map->least, &most = map->most;
+            if (radius + p.z < least.z)
+                return 0.0f;
+            const float width = float(map->width), height = float(map->height), x_size = most.x - least.x, y_size = most.y - least.y, by_x = 1.0f / x_size, by_y = 1.0f / y_size;
+            const float half = std::sqrt(MulAdd(y_size / height, y_size / height, (x_size / width) * (x_size / width))) * 0.5f;
+            const auto first = [&](float at, float from, float steps, float by) { return std::max(Whole(((at - radius) - start - from) * steps * by), 0); };
+            const auto last = [&](float at, float from, int32_t steps, float by) { return std::min(Whole(((radius + at) + start - from) * float(steps) * by), steps - 1); };
+            const int32_t x_first = first(p.x, least.x, width, by_x), x_last = last(p.x, least.x, map->width, by_x), y_last = last(p.y, least.y, map->height, by_y);
+            float best = start;
+            for (int32_t y = first(p.y, least.y, height, by_y); y <= y_last && best > 0.0f; y++)
+            {
+                const float up = MulAdd(map->Up(y), y_size, least.y) - p.y;
+                for (int32_t x = x_first; x <= x_last && best > 0.0f; x++)
+                {
+                    const float depth = MulAdd(map->Depth(x, y) * (most.z - least.z), kDepth, least.z), across = MulAdd(map->Across(x), x_size, least.x) - p.x;
+                    const float deep = (p.z - depth >= 0.0f ? depth : p.z) - p.z;
+                    const float far_away = Greatest((std::sqrt(MulAdd(across, across, MulAdd(deep, deep, up * up))) - half) - radius, 0.0f);
+                    best = far_away < best ? far_away : best;
+                }
+            }
+            return best;
+        }
+
+        float ToShadowOfSpot(ScriptMachine& m, const EngineState& state, ScriptObject& light, const Vector& centre, float radius, float start, bool& known)
+        {
+            float inner, cone;
+            AnglesOf(m, light, inner, cone);
+            const Vector d = Less(centre, PlaceOf(m, light)), axis = AxisOf(m, light);
+            const float away = std::sqrt(MulAdd(d.y, d.y, MulAdd(d.x, d.x, d.z * d.z))), reach = Field<float>(m, light, u"Radius");
+            float outside = away; // of what it shines on
+            if (double(away) > 0.0001)
+            {
+                const float angle = float(Acos(double(Between(MulAdd(axis.y, d.y, MulAdd(axis.x, d.x, axis.z * d.z)) / away, -1.0f, 1.0f)))) - cone;
+                float beside = 0.0f, along = away;
+                if (angle > 0.0f)
+                {
+                    constexpr float kQuarter = 1.5707963705062866f;
+                    beside = angle < kQuarter ? float(Sin(double(angle))) * away : away, along = angle < kQuarter ? float(Cos(double(angle))) * away : 0.0f;
+                }
+                const float beyond = -(along - reach) >= 0.0f ? 0.0f : along - reach;
+                outside = std::sqrt(MulAdd(beyond, beyond, beside * beside));
+            }
+            outside = Greatest(outside - radius, 0.0f);
+            const std::optional<ShadowMap> map = ShadowMapOf(m, state, light);
+            known = map.has_value();
+            if (!map)
+                return outside;
+            const Vector &least = map->least, &most = map->most;
+            const float width = float(map->width), height = float(map->height);
+            {
+                const float x = (most.x - least.x) / width, y = (most.y - least.y) / height;
+                if (outside >= MulAdd(std::sqrt(MulAdd(x, x, y * y)), 0.5f, start))
+                    return start;
+            }
+            const Vector p{ map->Row(centre, 0), map->RowOfSpot(centre, 1), map->RowOfSpot(centre, 2) };
+            if (p.z + radius < least.z)
+                return start;
+            const float by = 1.0f / most.z, left = by * (p.z * least.x), low = (least.y * p.z) * by, x_size = by * (most.x * p.z) - left, y_size = (most.y * p.z) * by - low;
+            const float by_x = 1.0f / x_size, by_y = 1.0f / y_size, x_step = x_size / width, y_step = y_size / height, half = std::sqrt(MulAdd(y_step, y_step, x_step * x_step)) * 0.5f;
+            const float length = std::sqrt(MulAdd(p.x, p.x, p.y * p.y) + p.z * p.z);
+            const auto cell = [](float at, int32_t steps, float by_size) { return std::clamp(Whole((at * float(steps)) * by_size), 0, steps - 1); };
+            const int32_t x_first = cell((((p.x - radius) - start) - half) - left, map->width, by_x), x_last = cell((((p.x + half) + radius) + start) - left, map->width, by_x);
+            const int32_t y_first = cell((((p.y - radius) - start) - half) - low, map->height, by_y), y_last = cell((((p.y + half) + radius) + start) - low, map->height, by_y);
+            constexpr float kShortest = 9.999999747378752e-05f;
+            const float corner = std::sqrt(MulAdd(most.z, most.z, MulAdd(most.x, most.x, most.y * most.y))), deepest = corner - kShortest >= 0.0f ? corner : kShortest, edge = float(Cos(double(cone)));
+            float best = start;
+            for (int32_t y = y_first; y <= y_last && best > 0.0f; y++)
+            {
+                const float up = MulAdd(map->Up(y), y_size, low);
+                for (int32_t x = x_first; x <= x_last && best > 0.0f; x++)
+                {
+                    const float depth = (map->Depth(x, y) * deepest) * kDepth, across = MulAdd(map->Across(x), x_size, left);
+                    const Vector n = Unit({ across, up, p.z }, MulAdd(up, up, across * across) + p.z * p.z);
+                    if (!(n.z > edge))
+                        continue;
+                    const Vector q = Less(Times(n, length - depth >= 0.0f ? depth : length), p);
+                    const float far_away = Greatest((std::sqrt(MulAdd(q.x, q.x, MulAdd(q.z, q.z, q.y * q.y))) - half) - radius, 0.0f);
+                    best = far_away < best ? far_away : best;
+                }
+            }
+            const float beyond = (away - reach) - radius;
+            return beyond >= 0.0f && best < start ? (beyond - best >= 0.0f ? beyond : best) : best;
+        }
+
+        // 823E2098: the strongest light of the level that something is in, and how far it is from its shadow
+        ScriptObject* StrongestAround(ScriptMachine& m, EngineState& state, ScriptObject& environment, const Surroundings& s, float& distance)
+        {
+            const float start = distance = Field<float>(m, environment, u"DominantShadowTransitionStartDistance");
+            if (Field<bool>(m, environment, u"bForceCompositeAllLights"))
+                return nullptr;
+            ScriptObject* found = nullptr;
+            bool known = false;
+            const auto gets_there = [&](ScriptObject& light) { return Matters(m, state, s, light, s.place) && Seen(m, state, environment, s, light); };
+            if (ScriptObject* const sun = state.strongest_sun)
+                if (const float away = ToShadowOfSun(m, state, *sun, s.bounds.centre, s.radius, start, known); away < distance && (known || gets_there(*sun)))
+                    distance = away, found = sun;
+            constexpr double kLittle = 0.0001;
+            float nearest = std::numeric_limits<float>::max();
+            const auto consider = [&](ScriptObject& light, auto&& how_far) {
+                const Vector d = Less(PlaceOf(m, light), s.place);
+                const float squared = MulAdd(d.x, d.x, MulAdd(d.z, d.z, d.y * d.y));
+                if (!(double(distance) > kLittle) && squared >= nearest)
+                    return;
+                const float away = how_far();
+                if (!known && !gets_there(light))
+                    return;
+                if (!(away < distance) && (double(distance) >= kLittle || double(std::fabs(away - distance)) >= kLittle || squared >= nearest))
+                    return;
+                distance = away, found = &light, nearest = squared;
+            };
+            // For points the original asks whether the sun has already answered this. (Without a sun it reads what was left on the stack.)
+            for (ScriptObject* const light : std::vector<ScriptObject*>(state.strongest_points.All()))
+                if (light)
+                    consider(*light, [&] {
+                        const Vector d = Less(s.bounds.centre, PlaceOf(m, *light));
+                        const float away = -MulSub(s.radius, 2.0f, std::sqrt(MulAdd(d.x, d.x, MulAdd(d.z, d.z, d.y * d.y)))) - Field<float>(m, *light, u"Radius");
+                        return away < 0.0f ? 0.0f : away >= start ? start : away;
+                    });
+            for (ScriptObject* const light : std::vector<ScriptObject*>(state.strongest_spots.All()))
+                if (light)
+                    consider(*light, [&] { return ToShadowOfSpot(m, state, *light, s.bounds.centre, s.radius, start, known); });
+            return found;
+        }
+
         std::vector<ScriptObject*> GivenLights(ScriptMachine& m, ScriptObject& environment)
         {
             const ScriptArray& given = Field<ScriptArray>(m, environment, u"OverriddenLightComponents");
@@ -404,7 +575,7 @@ namespace Native
         }
 
         // 823DD0C0: from lights that never change, and what is stored in the levels
-        void GatherStill(ScriptMachine& m, EngineState& state, ScriptObject& environment, Surroundings& s, const ScriptObject* strongest)
+        void GatherStill(ScriptMachine& m, EngineState& state, ScriptObject& environment, Surroundings& s, ScriptObject* strongest)
         {
             ColourWaves around;
             s.still_new = s.still_shadow_new = {};
@@ -416,12 +587,14 @@ namespace Native
             };
             if (given.empty())
             {
-                const std::vector<ScriptObject*> all = state.still_lights.All();
-                std::for_each(all.begin(), all.end(), add);
-                // The strongest lights of a level (Engine.Dominant...LightComponent), which could also be asked for here, don't enter the world yet.
-                if (strongest)
-                    throw NotWritten("the strongest light of a level");
-                if (!Field<bool>(m, environment, u"bForceCompositeAllLights") && Field<bool>(m, environment, u"bUseBooleanEnvironmentShadowing"))
+                const auto add_all = [&](const LightList& list) {
+                    const std::vector<ScriptObject*> all = list.All();
+                    std::for_each(all.begin(), all.end(), add);
+                };
+                add_all(state.still_lights);
+                if (Field<bool>(m, environment, u"bForceCompositeAllLights"))
+                    add(state.strongest_sun), add_all(state.strongest_points), add_all(state.strongest_spots);
+                else if (Field<bool>(m, environment, u"bUseBooleanEnvironmentShadowing") && (!strongest || s.factor > Field<float>(m, environment, u"DominantShadowTransitionStartDistance") || !Seen(m, state, environment, s, *strongest)))
                     s.strongest_new.reach = 0.0f;
 
                 // Of the level beneath, or else that and the first one together
@@ -668,9 +841,37 @@ namespace Native
 
     namespace
     {
+        // Of a strongest light that is a point or a spot (5 and 7 of function 356)
+        LightList* ListOfStrongest(ScriptMachine& m, EngineState& state, const ScriptObject& light)
+        {
+            return Is(m, light, u"Engine.DominantPointLightComponent") ? &state.strongest_points : Is(m, light, u"Engine.DominantSpotLightComponent") ? &state.strongest_spots : nullptr;
+        }
+        // Its shadow map, which its file has before its variables (823BA220, 82482A28)
+        void ReadShadowMap(ScriptMachine& m, EngineState& state, ScriptObject& light)
+        {
+            if (!light.stored || !light.early_data || state.shadow_maps.contains(&light))
+                return;
+            const Package& package = m.Program().PackageAt(light.stored.package);
+            ByteReader in(package.Data(package.Exports()[size_t(light.stored.object) - 1]), light.early_data);
+            std::vector<uint16_t> depths(in.Count(2));
+            std::ranges::generate(depths, [&] { return in.U16(); });
+            if (!depths.empty())
+                state.shadow_maps[&light] = std::move(depths);
+        }
         // 823FB3C0
         void PutInList(ScriptMachine& m, EngineState& state, ScriptObject& light)
         {
+            ReadShadowMap(m, state, light);
+            if (Is(m, light, u"Engine.DominantDirectionalLightComponent"))
+            {
+                state.strongest_sun = &light;
+                return;
+            }
+            if (LightList* const list = ListOfStrongest(m, state, light))
+            {
+                Field<int32_t>(m, light, u"LightListIndex") = int32_t(list->Add(light)) + 1;
+                return;
+            }
             const bool still = IsStill(m, light);
             const int32_t at = int32_t((still ? state.still_lights : state.moving_lights).Add(light));
             Field<int32_t>(m, light, u"LightListIndex") = still ? at + 1 : -at - 1;
@@ -715,7 +916,11 @@ namespace Native
         if (Field<ScriptObject*>(m, light, u"LightEnvironment"))
             return;
         int32_t& at = Field<int32_t>(m, light, u"LightListIndex");
-        if (at)
+        if (state.strongest_sun == &light)
+            state.strongest_sun = nullptr;
+        else if (LightList* const list = at > 0 ? ListOfStrongest(m, state, light) : nullptr)
+            list->Remove(size_t(at - 1));
+        else if (at)
             (at > 0 ? state.still_lights : state.moving_lights).Remove(size_t(at > 0 ? at - 1 : -at - 1));
         at = 0;
     }
@@ -723,12 +928,14 @@ namespace Native
     void RenewSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment, Surroundings& s)
     {
         Measure(m, state, environment, s);
-        GatherStill(m, state, environment, s, nullptr);
+        float distance;
+        ScriptObject* const strongest = StrongestAround(m, state, environment, s, distance);
+        GatherStill(m, state, environment, s, strongest);
         GatherMoving(m, state, environment, s);
         s.still = s.still_new;
         s.still_shadow = s.still_shadow_new;
         s.strongest = s.strongest_new;
-        MakeLights(m, state, environment, s, nullptr, Field<float>(m, environment, u"DominantShadowTransitionStartDistance"), false);
+        MakeLights(m, state, environment, s, strongest, distance, false);
     }
 
     void MakeLights(ScriptMachine& m, EngineState& state, ScriptObject& c, Surroundings& s, ScriptObject* strongest, float factor, bool anyway)
@@ -962,8 +1169,8 @@ namespace Native
             const float radius = s.radius;
             Measure(m, state, c, s);
             const bool moved = place != s.place || radius != s.radius;
-            if (moved) // 823E2098, without lights that it would find
-                strongest = nullptr, factor = Field<float>(m, c, u"DominantShadowTransitionStartDistance");
+            if (moved)
+                strongest = StrongestAround(m, state, c, s, factor);
             float squared = 274877906944.0f; // to the nearest player's eye
             const ScriptArray& players = Field<ScriptArray>(m, *state.engine, u"GamePlayers");
             for (int32_t i = 0; i < players.count; i++)

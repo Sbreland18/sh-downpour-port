@@ -158,7 +158,7 @@ namespace
         cls("ActionPoint2Component_Examine", part, "whole: m_ExecutionsNum First: m_FirstExecution Next: m_NextExecutions"), cls("ActionPoint2Component_BriefInfo", part, "whole: m_NextMax m_ExecNum");
         const int32_t old = cls("OfferInteraction", anything, "one: m_ActionPoint");
         cls("OfferOther", old, ""), cls("OfferSimpleActionPointUse", old, ""), cls("OfferExamine", old, "whole: m_ExecutionsNum First: m_FirstExecution Next: m_NextExecutions");
-        words.Structure("OwnUser", "byte: m_PawnType name: m_AnimAction"), words.Structure("Pointer", "whole: Dummy"), cls("SHInteractionData_CustomAction", anything, "Pointer: m_Data"), cls("ActionPoint2Component_CustomAction", part, "one: m_CurrentUser list-OwnUser: m_AllowedUsers"), cls("ActionPoint2Component_HideSpot", part, ""), cls("PushableObject", entity, ""), cls("SHTriggerVolume", actor, "flag: m_OfferUse"), cls("EdgeActor", entity, "");
+        words.Structure("OwnUser", "byte: m_PawnType name: m_AnimAction"), words.Structure("Pointer", "whole: Dummy"), cls("SHInteractionData_CustomAction", anything, "Pointer: m_Data"), cls("ActionPoint2Component_CustomAction", part, "one: m_CurrentUser list-OwnUser: m_AllowedUsers"), cls("ActionPoint2Component_HideSpot", part, ""), words.Structure("PlaceToHold", "Vector: m_Pos m_Dir"), cls("PushableObject", entity, "one: m_Manipulator flag: m_OfferHack byte: m_InteractionType list-PlaceToHold: m_EntryPoints"), cls("SHTriggerVolume", actor, "flag: m_OfferUse"), cls("EdgeActor", entity, "");
         return m.Finish();
     }
 
@@ -594,6 +594,37 @@ int main()
         };
         vector(body, u"InputMove") = vector(body, u"MoveVelocity") = {}, byte(body, u"m_PawnType") = 2;
         {
+            ScriptObject& cart = make(u"SHGame.PushableObject"); // one can take hold of it from two sides
+            yes(cart, u"m_IsEnabled") = true, byte(cart, u"m_InteractionType") = 3;
+            const float ground = -real(*in(body, u"CylinderComponent"), u"CollisionHeight");
+            for (const Vector& one : { Vector{ 60, 0, ground }, Vector{ 70, 0, ground } })
+            {
+                const Members hold = more(cart, u"m_EntryPoints");
+                hold.Get<Vector>(u"m_Pos") = one, hold.Get<Vector>(u"m_Dir") = { 1, 0, 0 };
+            }
+            const auto hold = [&](int32_t i) { return InList(machine, cart, u"m_EntryPoints", Field<ScriptArray>(machine, cart, u"m_EntryPoints"), i); };
+            const auto one = offers(cart);
+            Expect(one.size() == 1 && byte(*one[0], u"m_ID") == 19, "something heavy that one can push");
+            hold(1).Get<Vector>(u"m_Dir") = { -1, 0, 0 };
+            const bool other_side = offers(cart).size() == 1;
+            hold(0).Get<Vector>(u"m_Pos") = { 81, 0, ground };
+            Expect(other_side && offers(cart).empty(), "from where its handles are, close by");
+            hold(0).Get<Vector>(u"m_Pos") = { 60, 0, ground }, yes(cart, u"m_OfferHack") = true;
+            const bool not_at_once = offers(cart).empty();
+            Expect(not_at_once && offers(cart).size() == 1, "but not at once after one lets go");
+            in(cart, u"m_Manipulator") = &body;
+            const auto stop = offers(cart);
+            yes(cart, u"m_IsEnabled") = false;
+            const auto must = offers(cart);
+            Expect(stop.size() == 1 && must.size() == 1 && byte(*stop[0], u"m_ID") == 20 && byte(*must[0], u"m_ID") == 20, "who holds it can let go");
+            in(cart, u"m_Manipulator") = &cart, in(cart, u"m_CurrInteraction") = nullptr;
+            const bool somebody_else = offers(cart).empty();
+            in(cart, u"m_Manipulator") = nullptr;
+            const bool off = offers(cart).empty();
+            yes(cart, u"m_IsEnabled") = true, in(cart, u"m_CurrInteraction") = &cart;
+            Expect(somebody_else && off && offers(cart).empty() && GlowsWhenChosen(machine, cart), "nobody else, and not while it is used or switched off");
+        }
+        {
             ScriptObject &lies = make(u"SHGame.SHPickup"), &axe = make(u"SHGame.SHInventory"), &kind = make(u"SHGame.SHInventoryDef"), &shape = make(u"SHGame.Shape"), &cache = make(u"SHGame.PlayerAnimCache");
             const Members may = Inside(machine, kind, u"m_PickupPermission");
             yes(lies, u"m_Pickable") = true, place_at(shape, { 80, 0, 0 }), Inside(machine, kind, u"m_Data").Get<std::u16string>(u"m_ID") = u"Pipe", may.Get<bool>(u"m_Charles") = true;
@@ -907,8 +938,8 @@ int main()
             yes(ring, u"m_OfferUse") = true, vector(ring, u"Location") = { 0, 1e-6f, 0 }, real(ring, u"m_CylRadius") = 50;
             Expect(!offers(ring).empty() && std::fabs(aims(*offers(ring)[0])[0].y) < 1e-5f, "a place to use where one stands has no edge");
         }
-        Expect(!CanBeUsed(machine, info) && fails([&] { offers(make(u"SHGame.PushableObject")); }, "to push") && fails([&] { BeginChoice(machine, make(u"SHGame.PushableObject")); }, "to push") && fails([&] { GlowsWhenChosen(machine, make(u"SHGame.PushableObject")); }, "to push") &&
-                   fails([&] { GlowsNearby(machine, make(u"SHGame.PushableObject")); }, "to push"), "things to push are refused");
+        Expect(!CanBeUsed(machine, info) && fails([&] { offers(make(u"SHGame.EdgeActor")); }, "an edge") && fails([&] { BeginChoice(machine, make(u"SHGame.EdgeActor")); }, "an edge") && fails([&] { GlowsWhenChosen(machine, make(u"SHGame.EdgeActor")); }, "an edge") &&
+                   fails([&] { GlowsNearby(machine, make(u"SHGame.EdgeActor")); }, "an edge"), "edges are refused");
     }
     catch (const std::exception& e)
     {

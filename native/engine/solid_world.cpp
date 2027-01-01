@@ -543,6 +543,11 @@ namespace Native
         if (IsFree(id))
             m_inside->Bodies().AddForce(m_inside->Find(id).id, JPH::Vec3(newtons.x, newtons.y, newtons.z), In(place));
     }
+    void SolidWorld::TurnOn(Id id, const Vector& newton_metres)
+    {
+        if (IsFree(id))
+            m_inside->Bodies().AddTorque(m_inside->Find(id).id, JPH::Vec3(newton_metres.x, newton_metres.y, newton_metres.z));
+    }
     std::pair<Vector, Vector> SolidWorld::ForcesOn(Id id) const
     {
         const JPH::Body* const body = IsFree(id) ? m_inside->system.GetBodyLockInterfaceNoLock().TryGetBody(m_inside->Find(id).id) : nullptr;

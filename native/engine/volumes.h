@@ -14,7 +14,7 @@ namespace Native
     Plane Placed(const Plane& plane, const Matrix& world, const Matrix& of_normals, bool mirrored);
 
     // Whether a place is on the inner side of a brush, which is `world` in the world. 82619EC0
-    bool IsInBrush(const BrushTree& brush, const Matrix& world, const Vector& place);
+    bool IsInBrush(const BrushTree& brush, const Matrix& world, const Vector& place, int32_t* last = nullptr); // `last`: twice the last node, and 1 if in front of it
 
     // Whether a place is in a volume, whatever that runs into. 82693290
     bool IsInVolume(ScriptMachine& m, const EngineState& state, ScriptObject& volume, const Vector& place);

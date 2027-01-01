@@ -210,8 +210,8 @@ namespace
             Expect(fails([&] { AddToWorld(machine, p.state, part); }, "without something"), "a part without a level");
             vector(part, u"Offset") = { 0, 0, 1 };
             Expect(fails(comes, "somewhere else"), "one that was moved");
-            vector(part, u"Offset") = {}, level_of(p, part).has_walls = true, p.state.arriving = {};
-            Expect(fails(comes, "walls"), "one of brushes");
+            vector(part, u"Offset") = {}, level_of(p, part).has_walls = true, p.state.arriving = {}, p.state.bodies = true;
+            Expect(fails(comes, "not read"), "one of brushes without their file"), p.state.bodies = false;
             level_of(p, part).has_walls = false, level_of(p, part).graphs = { &make(u"Engine.Sequence") }, std::swap(p.state.levels[0].graphs, level_of(p, part).graphs), p.state.levels[0].graphs.clear();
             Expect(fails(comes, "without an event graph"), "a world without events");
             p.state.arriving = {}, p.state.levels.resize(1);
@@ -338,7 +338,7 @@ namespace
             in(decal, u"DecalMaterial") = &make(u"Engine.MaterialInstanceConstant"), begins(marks);
             Expect(list(*in(decal, u"DecalMaterial"), u"ScalarParameterValues").count == 1, "whose material knows it");
             in(marks, u"Decal") = nullptr;
-            Expect(fails([&] { begins(marks); }, "without a part"), "marks without a mark");
+            Expect(fails([&] { begins(marks); }, "without a picture"), "marks without a mark");
             ScriptObject &falls_down = make(u"Engine.Actor"), &rolls = make(u"Engine.Actor");
             byte(rolls, u"Physics") = 10, BeforePlay(machine, p.state, rolls), BeforePlay(machine, p.state, falls_down);
             Expect(byte(rolls, u"TickGroup") == 2 && byte(falls_down, u"TickGroup") == 0, "what solid bodies move has its turn after them");

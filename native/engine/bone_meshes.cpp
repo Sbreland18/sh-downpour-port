@@ -9,6 +9,7 @@
 #include "character_states.h"
 #include "components.h"
 #include "face_meshes.h"
+#include "light_environments.h"
 #include "mesh_places.h"
 #include "poses.h"
 #include "ragdolls.h"
@@ -16,6 +17,7 @@
 #include "solid_joints.h"
 #include "sequences.h"
 #include "solid_bodies.h"
+#include "teleport.h"
 #include "tree_copies.h"
 #include "weapon_animations.h"
 #include "world_checks.h"
@@ -714,6 +716,90 @@ namespace Native
 
     void RegisterBoneMeshes(ScriptMachine& machine, EngineState& state)
     {
+        machine.Register(u"Engine.MeshComponent.SetMaterial", [&state](NativeCall& call) { // 8244CA88
+            if (const int32_t i = call.Get<int32_t>(0); i >= 0)
+                PaintMesh(call.machine, state, *call.self, i, call.Get<ScriptObject*>(1));
+        });
+        machine.Register(u"Engine.SkeletalMeshComponent.MatchRefBone", [&state](NativeCall& call) { // 82710348
+            ScriptMachine& m = call.machine;
+            const ScriptName name = call.Get<ScriptName>(0);
+            const ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, *call.self, u"SkeletalMesh"));
+            call.Return(shape && name != ScriptName{} ? BoneNamed(state, shape, name) : -1);
+        });
+        machine.Register(u"SHGame.SHAnimSkelMeshComponent.OnTeleport", [](NativeCall& call) { // 82B401A8
+            ScriptObject* const op = Steps::As(call.machine, call.Get<ScriptObject*>(0), u"SHGame.SeqAct_SHTeleport");
+            MeshTeleported(call.machine, *call.self, call.Get<Vector>(1), op && Field<bool>(call.machine, *op, u"bStopActionPointAnimation"));
+        });
+        machine.Register(u"Engine.LightEnvironmentComponent.SetEnabled", [&state](NativeCall& call) { SwitchLight(call.machine, state, *call.self, call.Get<bool>(0)); }); // 8259BA80
+        machine.Register(u"Engine.SceneCaptureComponent.SetEnabled", [&state](NativeCall& call) { // 825A5F48
+            if (bool& on = Field<bool>(call.machine, *call.self, u"bEnabled"); on != call.Get<bool>(0))
+                on = call.Get<bool>(0), MarkComponent(call.machine, state, *call.self, Change::Everything);
+        });
+        machine.Register(u"Engine.StaticMeshComponent.SetForceStaticDecals", [&state](NativeCall& call) { // 82745118, function 640: 827450C8
+            if (bool& still = Field<bool>(call.machine, *call.self, u"bForceStaticDecals"); still != call.Get<bool>(0))
+                WhileOutOfWorld(call.machine, state, *call.self, [&] { still = call.Get<bool>(0); });
+        });
+        machine.Register(u"Engine.SkeletalMeshComponent.GetBoneLocation", [&state](NativeCall& call) { // 82713D48, 82713E20
+            ScriptMachine& m = call.machine;
+            ScriptObject &c = *call.self, *const mesh = MeshOf(m, c);
+            const ScriptName name = call.Get<ScriptName>(0);
+            int32_t bone = mesh && name != ScriptName{} ? BoneNamed(state, mesh, name) : -1;
+            Vector at;
+            if (bone >= 0 && call.Get<int32_t>(1) != 1)
+            {
+                const Matrix place = BoneInWorld(m, c, bone);
+                at = { place.m[3][0], place.m[3][1], place.m[3][2] };
+            }
+            else if (bone >= 0)
+            {
+                ScriptObject* from = &c;
+                if (ScriptObject* const parent = Field<ScriptObject*>(m, c, u"ParentAnimComponent"))
+                {
+                    const ScriptArray& map = Field<ScriptArray>(m, c, u"ParentBoneMap");
+                    bone = bone < map.count ? reinterpret_cast<const int32_t*>(map.data)[bone] : -1;
+                    if (bone >= Field<ScriptArray>(m, *parent, u"SpaceBases").count)
+                        bone = -1;
+                    from = parent;
+                }
+                if (bone != -1)
+                    at = InList(m, *from, u"SpaceBases", Field<ScriptArray>(m, *from, u"SpaceBases"), bone).Get<Vector>(u"Translation");
+            }
+            call.Return(at);
+        });
+        machine.Register(u"Engine.SkeletalMeshComponent.GetBoneQuaternion", [&state](NativeCall& call) { // 82713B18, 82713BE8, 82710038
+            ScriptMachine& m = call.machine;
+            ScriptObject &c = *call.self, *const mesh = MeshOf(m, c);
+            const ScriptName name = call.Get<ScriptName>(0);
+            int32_t bone = mesh && name != ScriptName{} ? BoneNamed(state, mesh, name) : -1;
+            if (bone == -1)
+                return call.Return(Quaternion{ 0, 0, 0, 1 });
+            ScriptObject* from = &c;
+            bool carried = false;
+            if (ScriptObject* const parent = m.Use(Field<ScriptObject*>(m, c, u"ParentAnimComponent")))
+            {
+                const ScriptArray& map = Field<ScriptArray>(m, c, u"ParentBoneMap");
+                bone = bone < map.count ? reinterpret_cast<const int32_t*>(map.data)[bone] : -1;
+                from = parent, carried = true;
+            }
+            const ScriptArray& bones = Field<ScriptArray>(m, *from, u"SpaceBases");
+            const bool world = call.Get<int32_t>(1) != 1;
+            if (!carried && !world && bone >= bones.count)
+                throw ScriptError("the turn of a bone that has no place");
+            Quaternion turn;
+            if (bone != -1 && bone < bones.count)
+            {
+                turn = InList(m, *from, u"SpaceBases", bones, bone).Get<Quaternion>(u"Rotation");
+                if (world)
+                    turn = Turned(Field<BoneAtom>(m, c, u"LocalToWorldBoneAtom").turn, turn);
+            }
+            call.Return(OfLengthOne(turn));
+        });
+        machine.Register(u"Engine.SkeletalMeshComponent.GetSocketByName", [](NativeCall& call) { // 82712978
+            ScriptMachine& m = call.machine;
+            const ScriptName name = call.Get<ScriptName>(0);
+            ScriptObject* const shape = name == ScriptName{} ? nullptr : m.Use(Field<ScriptObject*>(m, *call.self, u"SkeletalMesh"));
+            call.Return(SocketNamed(m, shape, m.World().Names().Text(name).c_str()));
+        });
         machine.Register(u"Engine.SkeletalMeshComponent.AttachComponent", [&state](NativeCall& call) { // 82712498
             if (ScriptObject* part = call.Get<ScriptObject*>(0))
                 Hang(call.machine, state, *call.self, *part, call.Get<ScriptName>(1), call.Get(2, Vector{}), call.Get(3, Rotator{}), call.Get(4, Vector{ 1, 1, 1 }));

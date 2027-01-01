@@ -3,6 +3,8 @@
 
 #include "fields.h"
 
+#include <span>
+
 namespace Native
 {
     // What a line or a moving box from a start to an end meets first.
@@ -21,10 +23,11 @@ namespace Native
     Vector TakeScale(Matrix& m);
 
     // The triangles, which `world` puts in their place. `determinant` tells whether it mirrors them. `any`: the first that is found will do.
+    // `seen`: which pieces of a mesh that can shatter are still there, 825C9CD0, 825C9F10 and 825CA398.
     // An empty `extent` is a line without a width. The normal is the world's.
-    bool TrianglesOnLine(const MeshShape& mesh, const Matrix& world, float determinant, const Vector& start, const Vector& end, const Vector& extent, bool any, ShapeHit& hit);
+    bool TrianglesOnLine(const MeshShape& mesh, const Matrix& world, float determinant, const Vector& start, const Vector& end, const Vector& extent, bool any, ShapeHit& hit, std::span<const uint8_t> seen = {});
     // Whether a box touches a triangle, and the shortest way out.
-    bool TrianglesInBox(const MeshShape& mesh, const Matrix& world, float determinant, const Vector& centre, const Vector& extent, Vector& place, Vector& normal, int32_t& material);
+    bool TrianglesInBox(const MeshShape& mesh, const Matrix& world, float determinant, const Vector& centre, const Vector& extent, Vector& place, Vector& normal, int32_t& material, std::span<const uint8_t> seen = {});
 
     // The same for a part of the ground, which is in its place already.
     bool GroundOnLine(const GroundPart& part, const Vector& start, const Vector& end, const Vector& extent, bool any, ShapeHit& hit);

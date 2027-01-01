@@ -51,6 +51,7 @@ namespace Native
     std::optional<LineHit> FirstInWay(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags);
     // 82B0D848: whether nothing of the building is between the eyes and a place at `what`
     bool Sees(ScriptMachine& m, EngineState& state, ScriptObject& who, const Vector& from, ScriptObject* what, const Vector& place, uint32_t flags);
+    std::vector<ScriptObject*> ComponentsIn(EngineState& state, const Box& box); // whose box shares a point with this one
     std::vector<ScriptObject*> ComponentsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius); // 8267B190: whose box is that near
     // 8267AC00: the actors with a component whose box is that near, the last found first
     std::vector<ScriptObject*> ActorsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius);

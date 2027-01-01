@@ -97,7 +97,7 @@ namespace Native
         }
 
         // 82B9F288: somebody who appears later, when what they need is there
-        void WaitFor(ScriptMachine& m, ScriptObject& loading, ScriptObject& data, const std::u16string& level)
+        void WaitFor(ScriptMachine& m, EngineState& state, ScriptObject& loading, ScriptObject& data, const std::u16string& level)
         {
             constexpr const char16_t *kWaiting = u"m_SaveDataForLoad", *kNeeds = u"m_Prerequisities";
             ScriptArray& waiting = Field<ScriptArray>(m, loading, kWaiting);
@@ -115,11 +115,10 @@ namespace Native
                 if (known)
                     continue;
                 ScriptObject* const there = FindObject(m, name, nullptr, false);
-                if (!there)
-                    throw NotWritten("loading what a person of a saved game needs");
+                const int32_t number = there ? 0 : AskForObject(m, state, loading, name, { &loading, m.NameFrom(u"PrerequisityAsyncLoadComplete") }, nullptr);
                 ResizeArray(ElementOf(m, loading, kNeeds), needs, needs.count + 1);
                 const Members need = InList(m, loading, kNeeds, needs, needs.count - 1);
-                need.Get<std::u16string>(u"m_Name") = name, need.Get<ScriptObject*>(u"m_object") = there;
+                need.Get<std::u16string>(u"m_Name") = name, need.Get<ScriptObject*>(u"m_object") = there, need.Get<int32_t>(u"m_ID") = number;
             }
         }
 
@@ -149,7 +148,7 @@ namespace Native
                 return;
             if (Is(m, data, u"SHGame.SHPawnSaveData") && !Field<bool>(m, data, u"PlayerPawn")) // function 308, 82C3A400
                 if (ScriptObject* const loading = LoadingService(m, state))
-                    return WaitFor(m, *loading, data, package);
+                    return WaitFor(m, state, *loading, data, package);
 
             ScriptArray& records = Field<ScriptArray>(m, saves, u"Records");
             ResizeArray(ElementOf(m, saves, u"Records"), records, records.count + 1);

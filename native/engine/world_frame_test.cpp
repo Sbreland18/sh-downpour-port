@@ -42,7 +42,7 @@ namespace
         words.Usual(), words.Structure("Plane", "real: X Y Z W"), words.Structure("Matrix", "Plane: XPlane YPlane ZPlane WPlane"), words.Structure("Box", "Vector: Min Max byte: IsValid");
         words.Structure("BoxSphereBounds", "Vector: Origin BoxExtent real: SphereRadius"), words.Structure("OctreeObject", "Box: BoundingBox Vector: BoxCenter");
         words.Structure("PhysXSceneProperties", "flag: bFixedTimeStep real: TimeStep whole: MaxSubSteps"), words.Structure("WorldPhysicsProperties", "PhysXSceneProperties: PrimaryScene");
-        words.Structure("TimerData", "flag: bLoop bPaused name: FuncName real: Rate Count TimerTimeDilation one: TimerObj"), words.Structure("Decor", "whole: Dummy");
+        words.Structure("TimerData", "flag: bLoop bPaused name: FuncName real: Rate Count TimerTimeDilation one: TimerObj"), words.Structure("Stone", "real: X"), words.Structure("Stones", "list-Stone: Instances"), words.Structure("Decor", "list-Stones: Decorations");
         const auto cls = [&](const char* name, int32_t parent, const std::string& members, int32_t object = 0) { return t.Class(name, parent, words(members), object); };
         cls("Object", 0, "one: Outer Class ObjectArchetype name: Name", root);
         const int32_t actor = With(m, build, words, "Actor", root,
@@ -395,7 +395,11 @@ int main()
         ScriptObject& ground = make(u"Terrain");
         put(ground, u"TerrainComponents", static_cast<ScriptObject*>(nullptr));
         UpdateActorComponents(machine, state, ground);
-        add(ground, u"DecoLayers");
+        const Members layer = add(ground, u"DecoLayers");
+        ResizeArray(layer.ElementOf(u"Decorations"), layer.Get<ScriptArray>(u"Decorations"), 1);
+        Expect(!refused([&] { UpdateActorComponents(machine, state, ground); }), "a kind of stones of which none lie on terrain");
+        const Members stones = layer.InList(u"Decorations", 0);
+        ResizeArray(stones.ElementOf(u"Instances"), stones.Get<ScriptArray>(u"Instances"), 1);
         Expect(refused([&] { UpdateActorComponents(machine, state, ground); }), "what stands on terrain is not written, and says so");
 
         // Water that somebody walks through

@@ -1,12 +1,15 @@
 #include "things_used.h"
 #include "character_parts.h"
+#include "components.h"
 #include "diary.h"
 #include "doors.h"
+#include "game_turn.h"
 #include "interface_films.h"
 #include "mind_deeds.h"
 #include "notices.h"
 #include "offers.h"
 #include "player_turn.h"
+#include "pushed_things.h"
 #include "reach.h"
 #include "saving.h"
 #include "sequences.h"
@@ -21,7 +24,7 @@ namespace Native
     {
         enum Use : uint8_t // SHGame.SHInteractionInterface.E_InteractionID
         {
-            kUsePlace = 1, kEnterWay = 5, kLeaveWay = 6, kCheck = 8, kOpen = 10, kClose = 11, kLock = 12, kUnlock = 13, kExamine = 14, kUseItem = 17, kBeginOwn = 21, kEndOwn = 22, kTryLocked = 26
+            kUsePlace = 1, kEnterWay = 5, kLeaveWay = 6, kCheck = 8, kOpen = 10, kClose = 11, kLock = 12, kUnlock = 13, kExamine = 14, kUseItem = 17, kStartPushing = 19, kStopPushing = 20, kBeginOwn = 21, kEndOwn = 22, kTryLocked = 26
         };
 
         struct Used
@@ -281,6 +284,25 @@ namespace Native
             u.Of<ScriptObject*>(u"m_CurrInteraction") = &use, Place(u, use, true, true);
         else if (u.Is(u"SHGame.ActionPoint")) // 82B19D18
             u.Of<ScriptObject*>(u"m_CurrInteraction") = &use, OldPlace(u, use, true, true);
+        else if (u.Is(u"SHGame.PushableObject")) // 82B30CB0
+        {
+            u.Of<ScriptObject*>(u"m_CurrInteraction") = &use;
+            const bool starts = Field<uint8_t>(m, use, u"m_ID") == kStartPushing;
+            ScriptObject*& holds = u.Of<ScriptObject*>(u"m_Manipulator");
+            if (starts)
+            {
+                ScriptObject& mesh = Needed(m, what, u"m_SkelMesh");
+                ScriptObject* const person = As(m, Field<ScriptObject*>(m, use, u"m_Instigator"), u"SHGame.SHPawn");
+                holds = person ? person : throw ScriptError("something pushed by nobody");
+                Field<ScriptObject*>(m, mesh, u"ShadowParent") = Field<ScriptObject*>(m, *person, u"Mesh");
+                SetLightEnvironment(m, state, mesh, Field<ScriptObject*>(m, *person, u"LightEnvironment"));
+            }
+            else
+                HushPushing(m, state, what);
+            RaiseEvents(m, state, what, u"SHGame.SeqEvent_PushableObject", holds, starts ? 0 : 1); // 82C12B48
+            if (starts && state.touched)
+                EndGlow(m, *state.touched, &what, true);
+        }
         else if (u.Is(u"SHGame.EntityBaseInteractions")) // 83134968
             u.Of<ScriptObject*>(u"m_CurrInteraction") = &use;
     }
@@ -306,6 +328,22 @@ namespace Native
             u.Of<ScriptObject*>(u"m_CurrInteraction") = nullptr;
             if (uint8_t& now = u.Of<uint8_t>(u"m_State"); now == kTaken)
                 now = kReady;
+            return;
+        }
+        if (u.Is(u"SHGame.PushableObject")) // 82B30D98
+        {
+            if (Field<uint8_t>(m, The(m, u.Current()), u"m_ID") == kStopPushing)
+            {
+                PlaceHolds(m, state, what);
+                ScriptObject &mesh = Needed(m, what, u"m_SkelMesh"), &light = Needed(m, what, u"m_DynLightEnv");
+                Field<ScriptObject*>(m, mesh, u"ShadowParent") = nullptr;
+                SetLightEnvironment(m, state, mesh, &light);
+                if (const auto s = state.surroundings.find(&light); s != state.surroundings.end())
+                    s->second.first = true; // worked out anew
+                u.Of<ScriptObject*>(u"m_Manipulator") = nullptr;
+                u.Of<bool>(u"m_OfferHack") = true;
+            }
+            u.Of<ScriptObject*>(u"m_CurrInteraction") = nullptr;
             return;
         }
         const bool place = u.Is(u"SHGame.ActionPoint2");

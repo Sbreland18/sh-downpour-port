@@ -582,7 +582,7 @@ namespace Native
             Field<uint8_t>(m, part, u"m_Status") = kBegins;
             return;
         }
-        if (just({ u"SHGameAI.SHAIBehaviourFSM", u"SHGameAI.SHAIBehaviourFSMTest", u"SHGameAI.SHAIStateNoCollisionTowardEnemy" })) // 82CD0240
+        if (just({ u"SHGameAI.SHAIBehaviourFSM", u"SHGameAI.SHAIBehaviourFSMTest" })) // 82CD0240
             throw NotWritten("how a mind gets " + KindOf(m, part));
         Field<ScriptObject*>(m, part, u"m_BrainWrapper") = mind; // 82C94168
         if (just({ u"SHGameAI.AIActorTypeIndirect" })) // 82CB8AB8
@@ -648,7 +648,7 @@ namespace Native
         else if (is(u"OurGameAI.AIDesireEnvelope")) // 82A79730, 82A79BB0
         {
             join(Needed(m, part, u"m_InnerDesire"));
-            if (just({ u"OurGameAI.AIDesireEnvelopeIsInState", u"OurGameAI.AIDesireEnvelopePreffereIf" }))
+            if (just({ u"OurGameAI.AIDesireEnvelopeIsInState", u"OurGameAICommon.AIDesireEnvelopePreffereIf" }))
                 Each(m, part, u"m_MyStates", [&](ScriptObject& condition) { JoinMind(m, condition, mind, &part); });
         }
         else if (just({ u"OurGameAICommon.AIStateIsBehaviourActive", u"SHGameAI.SHAIStateReserveEnemy" })) // 82CF40B8

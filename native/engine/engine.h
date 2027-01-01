@@ -31,6 +31,7 @@ namespace Native
         size_t first_dynamic = 0;          // those before it never move
         bool leaving = false;              // about to be unloaded: nobody sees its actors any more
         bool has_walls = false;            // made of brushes, not of meshes
+        ScriptObject* model = nullptr;     // the Engine.Model of these walls
         std::shared_ptr<const StoredLight> stored_light{};
         std::vector<ScriptObject*> across{}; // those with ways to other levels (CrossLevelActors)
         // The first and the last of its marks for those who walk by themselves, its covers and its nets of ways: each knows the next. Level + 560
@@ -72,6 +73,18 @@ namespace Native
         ScriptObject* material = nullptr;
     };
 
+    // A piece of a mesh that can shatter (Engine.FracturedStaticMesh)
+    struct MeshPiece
+    {
+        MeshBounds bounds;
+        std::vector<uint8_t> next{};   // the pieces that it touches, 255: none
+        std::vector<float> contact{};  // how much it touches each
+        bool can_go = true;            // it can be broken off
+        bool holds = false;            // it holds the mesh in its place
+        bool never_flies = false;      // no piece flies off when it breaks
+        Vector outward;
+    };
+
     // What there is of a mesh to run into, and how large it is.
     struct MeshShape
     {
@@ -85,6 +98,13 @@ namespace Native
         std::vector<Vector> points{};
         std::vector<MeshPart> parts{};
         bool can_come_loose = false; // bCanBecomeDynamic: a pawn that walks into it makes it a solid body of its own
+        struct
+        {
+            float by_size = 1.0f, least = 0.0f, most = 100.0f; // 825B74C8
+            bool all_alike = false;
+        } health{}; // of its pieces
+        std::vector<MeshPiece> pieces{}; // none: it cannot shatter. The material of a triangle then counts the pieces too.
+        int32_t core = -1;               // the piece that stays when all others are gone
     };
 
     // A piece of ground: heights on a grid of places, each square of it two triangles.
@@ -98,6 +118,7 @@ namespace Native
         };
         int32_t width = 0, height = 0; // in places
         int32_t detail = 1;            // how many squares have their holes together
+        std::vector<uint16_t> heights{}; // for each place, 32768 is none, in 128ths
         std::vector<uint8_t> places{}; // for each: 1 a hole, 2 the square is cut the other way
         std::vector<Layer> layers{};
         std::vector<std::vector<uint8_t>> alphas{}; // how much of each of the actor's Layers is at each place
@@ -155,9 +176,24 @@ namespace Native
             float distance = 0;
             int32_t front = -1, back = -1; // others; -1 none
             bool is_wall = false;          // it has a surface that keeps things out
+            bool lets_shots_through = false;
+            int32_t surface = -1, next = -1; // what covers it, and the next piece in the same plane
+            int32_t hull = -1;             // where in `hulls` the convex part behind it begins
+            uint32_t first = 0, count = 0; // its corners
+        };
+        struct Surface
+        {
+            ScriptObject* material = nullptr;
+            bool not_solid = false;
+            Vector normal;
         };
         std::vector<Node> nodes;     // the first parts all
+        std::vector<Surface> surfaces;
+        std::vector<Vector> corners;
+        std::vector<uint32_t> hulls; // for each convex part its nodes, 0xFFFFFFFF, and the smallest and the largest place as numbers. Bit 30: the node's other side
         bool outside_is_free = true; // Model.RootOutside
+        Vector middle, extent;       // Model.Bounds
+        Vector centre;               // 82618D70: the mean of all corners of the polygons
     };
 
     // What the original keeps in GEngine and GWorld.
@@ -371,6 +407,7 @@ namespace Native
         // Makes a picture transparent; and draws one into another, smeared to its sides and darker there. Texts over the screen use them; without them these texts stay as they are.
         std::function<void(ScriptObject& picture)> clear_picture;                                                                // 82C40B28
         std::function<void(ScriptObject& from, ScriptObject& to, float blur, float scale, float darkening)> blur_picture;      // 82C41078
+        bool death_is_shown = false; // since the player died, until somebody comes into the world or leaves it. 0x837ABE78
         bool healed = false; // whether the player of the next saved game that is loaded has all of their health, 0x837ABE7C
         std::shared_ptr<InterfaceFilms> films; // those of the interface (interface_films.h), once there are any
         std::function<void(ScriptObject& screen, float seconds)> show_notices; // function 292 of the notices, 82AE2D00: their film shows how they are now, seconds later
@@ -436,6 +473,9 @@ namespace Native
         std::vector<ScriptObject*> light_environments;    // those that are there, in the order in which they came. 837D4944
         int32_t light_environments_seen = 0;              // how many of them had a look whether the level has more light by now
         LightList still_lights, moving_lights; // what does not belong to one light environment; the first never change
+        LightList strongest_points, strongest_spots; // the strongest ones of a level, which are in neither of those (Engine.DominantPointLightComponent, ...Spot...). World + 612, 564
+        ScriptObject* strongest_sun = nullptr;       // Engine.DominantDirectionalLightComponent. World + 560
+        std::unordered_map<const ScriptObject*, std::vector<uint16_t>> shadow_maps; // of strongest lights: how far each of them shines before it meets what never moves (DominantLightShadowMap)
         std::unordered_map<const ScriptObject*, Surroundings> surroundings; // of a light environment
         std::vector<std::u16string> own_light; // the packages, in small letters, whose stored light leaves out other packages' lights
         uint32_t light_seed = 0; // the engine's quick random numbers (NextFraction): when light environments look again, and all of particles. 837A0FC8
