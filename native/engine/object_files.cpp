@@ -179,6 +179,66 @@ namespace Native
             }
         }
 
+        // Which corners have which bones
+        struct BoneGroup
+        {
+            uint32_t first = 0, count = 0;
+            std::vector<uint16_t> bones;
+        };
+        std::vector<BoneGroup> BoneGroups(FileReader& in) // 8272AAC8
+        {
+            std::vector<BoneGroup> groups(in.Count(28));
+            for (BoneGroup& group : groups)
+            {
+                group.first = in.U32();
+                in.SkipList(61), in.SkipList(68);
+                for (uint32_t left = in.Count(2); left-- > 0;)
+                    group.bones.push_back(in.U16());
+                group.count = in.U32(), group.count += in.U32();
+                in.Skip(4);
+            }
+            return groups;
+        }
+
+        // 827184A0, 8273A7D0: the corners of a mesh
+        std::vector<MeshCorner> BoneCorners(FileReader& in, uint32_t pictures, const std::vector<BoneGroup>& groups)
+        {
+            in.Skip(4);
+            const bool exact = in.U32() != 0, packed = in.U32() != 0;
+            const Vector size = in.Place(), start = in.Place();
+            uint32_t count = 0;
+            const uint32_t others = pictures * (exact ? 8 : 4);
+            ByteReader values = in.Values(16 + (packed ? 4 : 12) + others, count);
+            std::vector<MeshCorner> corners(count);
+            const auto real = [&] { return std::bit_cast<float>(values.U32()); };
+            for (MeshCorner& corner : corners)
+            {
+                values.Take(8);
+                const auto bones = values.Take(4), weights = values.Take(4); // the lowest first
+                for (size_t k = 0; k < 4; k++)
+                    corner.bones[k] = bones[3 - k], corner.weights[k] = weights[3 - k];
+                if (packed)
+                {
+                    const uint32_t bits = values.U32();
+                    const auto part = [&](int from, int wide, float by) { return float(int32_t(bits << (32 - from - wide)) >> (32 - wide)) * by; };
+                    corner.place = { part(0, 11, 1.0f / 1023.0f) * size.x + start.x, part(11, 11, 1.0f / 1023.0f) * size.y + start.y, part(22, 10, 1.0f / 511.0f) * size.z + start.z };
+                }
+                else
+                    corner.place.x = real(), corner.place.y = real(), corner.place.z = real();
+                values.Take(others);
+            }
+            for (const BoneGroup& group : groups)
+            {
+                if (group.first > count || group.count > count - group.first)
+                    throw FormatError("a group of bones with corners that its mesh does not have");
+                for (uint32_t i = group.first; i < group.first + group.count; i++)
+                    for (size_t k = 0; k < 4; k++)
+                        if (corners[i].weights[k] != 0)
+                            corners[i].bones[k] = corners[i].bones[k] < group.bones.size() ? group.bones[corners[i].bones[k]] : throw FormatError("a corner that a bone of another group moves");
+            }
+            return corners;
+        }
+
         void ReadSkeleton(ScriptMachine& m, FileReader& in, ScriptObject& mesh, Skeleton& skeleton)
         {
             const Vector middle = in.Place(), half = in.Place();
@@ -214,19 +274,25 @@ namespace Native
                 in.Skip(4); // the colour in which it is drawn
             }
             Field<int32_t>(m, mesh, u"SkeletalDepth") = in.I32();
+            const bool cloth = Field<ScriptArray>(m, mesh, u"ClothToGraphicsVertMap").count > 0;
             for (uint32_t left = in.Count(4); left-- > 0;) // 82719CD8
             {
                 SkeletonDetail& detail = skeleton.details.emplace_back();
                 SkipSections(in);
                 in.SkipValues(); // the triangles
                 in.SkipList(2);
-                SkipChunks(in);
+                const std::vector<BoneGroup> groups = BoneGroups(in);
                 in.Skip(8);
                 detail.bones = in.Bytes();
                 in.SkipBulk();
-                in.Skip(4);
-                in.Skip(4 + 4 + 4 + 24); // 827184A0: how its corners are stored, and these
-                in.SkipValues();
+                const uint32_t pictures = in.U32();
+                if (cloth && skeleton.details.size() == 1)
+                    skeleton.corners = BoneCorners(in, pictures, groups);
+                else
+                {
+                    in.Skip(4 + 4 + 4 + 24); // 827184A0: how its corners are stored, and these
+                    in.SkipValues();
+                }
                 if (Field<bool>(m, mesh, u"bHasVertexColors"))
                     in.SkipValues();
                 for (uint32_t weights = in.Count(18); weights-- > 0;) // 8272A6F8

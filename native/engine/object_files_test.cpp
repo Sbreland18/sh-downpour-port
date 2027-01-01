@@ -71,7 +71,7 @@ namespace
         t.Class("Object", 0, words("one: Outer"), root);
         const auto cls = [&](const char* name, const char* members = "") { return t.Class(name, root, words(members)); };
         const int32_t other = cls("Other"), still = cls("StaticMesh"), model = cls("Model"), polygons = cls("Polys"), sequence = cls("AnimSequence", "bytes: CompressedByteStream");
-        const int32_t bones = cls("SkeletalMesh", "BoxSphereBounds: Bounds things: Materials Vector: Origin Rotator: RotOrigin whole: SkeletalDepth flag: bHasVertexColors");
+        const int32_t bones = cls("SkeletalMesh", "BoxSphereBounds: Bounds things: Materials Vector: Origin Rotator: RotOrigin whole: SkeletalDepth flag: bHasVertexColors wholes: ClothToGraphicsVertMap");
         const int32_t ground = cls("Terrain", "list-TerrainLayer: Layers whole: NumVerticesX NumVerticesY MaxTesselationLevel"), pairs = cls("PhysicsAssetInstance");
         const int32_t part = cls("TerrainComponent", "whole: SectionBaseX SectionBaseY TrueSectionSizeX");
         const int32_t painted = cls("Material", ""), copied = cls("MaterialInstance", "flag: bHasStaticPermutationResource"), placed = cls("StaticMeshComponent"), walls = cls("ModelComponent"), pool = cls("FluidSurfaceComponent");

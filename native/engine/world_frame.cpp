@@ -1,6 +1,7 @@
 #include "world_frame.h"
 
 #include "frame.h"
+#include "cloths.h"
 #include "input_rules.h"
 #include "level_areas.h"
 #include "light_environments.h"
@@ -129,6 +130,7 @@ namespace Native
         state.solid->world.SetGravity({ 0.0f, 0.0f, Gravity(m, state, info) * Field<float>(m, info, u"RBPhysicsGravityScaling") }); // 82766B30
         const float longest = Field<float>(m, info, u"MaxPhysicsDeltaTime");
         state.solid->world.Step(seconds > longest ? longest : seconds, scene.Get<float>(u"TimeStep"), std::min(Field<int32_t>(m, info, u"MaxPhysicsSubsteps"), scene.Get<int32_t>(u"MaxSubSteps")));
+        ShowCloths(m, state);
     }
 
     void TickWorld(ScriptMachine& m, EngineState& state, float seconds)

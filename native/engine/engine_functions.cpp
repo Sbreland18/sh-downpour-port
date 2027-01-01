@@ -1,6 +1,7 @@
 #include "actions.h"
 #include "animations.h"
 #include "books.h"
+#include "cloths.h"
 #include "achievements.h"
 #include "films.h"
 #include "player_figure.h"
@@ -831,6 +832,7 @@ namespace Native
         RegisterBoneMeshes(machine, state);
         RegisterFaces(machine, state);
         RegisterSolidBodies(machine, state);
+        RegisterCloths(machine, state);
         RegisterRagdolls(machine, state);
         RegisterInputSets(machine, state);
         RegisterPlayerCommands(machine, state);

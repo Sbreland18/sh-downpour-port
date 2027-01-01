@@ -5308,3 +5308,17 @@ test = "native_components"
 functions = [
     "826B3480", "826B3300", "826BC060", "826A2E30",
 ]
+
+[[subsystem]]
+name = "Cloth on meshes with bones"
+state = "written"
+# No saved state of the game has a cloth: what scripts call is compared with the original only for meshes without one.
+files = ["engine/cloths.cpp", "engine/solid_world.cpp", "engine/object_files.cpp"]
+test = "native_cloths"
+functions = [
+    "827961F0", "82797010", "82796C50", "82792BC8", "82792E90", "827917E0", "82793720", "8273A7D0", "827974E0", "82797600",
+    "8272AAC8", "827184A0", "827953F0", "82795518", "82794250", "827942D8", "82794360", "827943E8", "82794470", "827944F8",
+    "82794578", "82794600", "82794688", "82794710", "82794790", "82794818", "827948A0", "82793CD8", "827980E0", "82794928",
+    "827949D8", "82794A88", "82794B38", "82794BE8", "82797580", "82794C98", "82794D48", "827952F0", "82794DF8", "82795218",
+    "82794EA8", "82794F58", "82795008", "827950B8", "82795168", "827955A8", "82795370", "82711340", "827974D0",
+]

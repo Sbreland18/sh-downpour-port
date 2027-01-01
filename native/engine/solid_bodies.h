@@ -6,6 +6,7 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <optional>
 #include <unordered_map>
 
@@ -21,9 +22,14 @@ namespace Native
         std::unordered_map<const ScriptObject*, SolidWorld::Id> pushes; // the joints of things that somebody pushes, by the SHGame.PushableObject (pushed_things.h)
         std::unordered_map<const ScriptObject*, std::array<SolidWorld::Id, 3>> slides; // those that hold somebody who slides upright, by the SHGame.AnimStateSlide (slides.h)
         std::unordered_map<const ScriptObject*, SolidWorld::Id> walls; // by the Engine.Model of a level
+        std::map<SolidWorld::Id, ScriptObject*> cloths; // the Engine.SkeletalMeshComponent of each cloth (cloths.h)
         // For a body that something else made: it is made again from its component, and this says what is different about it. Without this it is refused.
         std::function<void(const ScriptObject& instance, SolidBody& body)> adopt;
     };
+
+    SolidBodies& BodiesOf(EngineState& state);              // which begin with the first
+    uint32_t KindOfChannel(uint8_t channel);                // 827706D0: what something in an Engine.PrimitiveComponent.ERBCollisionChannel is
+    uint32_t KindsOfChannels(const Members& channels);      // and what it meets, from an RBCollisionChannelContainer
 
     // The body that an Engine.RB_BodyInstance stands for; 0 if it has none.
     SolidWorld::Id BodyOf(ScriptMachine& m, EngineState& state, ScriptObject* instance);

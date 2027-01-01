@@ -694,10 +694,9 @@ namespace
             for (const Vector& where : { Vector{ 5, 0, 0 }, Vector{ 0, 5, 0 }, Vector{ 0, 0, 5 } })
                 push({ 2 * mass, 3 * mass, 5 * mass }, solid.CentreOf(first) + where), each = each && !Near(solid.SpinOf(first), {}, 0.001f);
             Expect(each && fails([&] { push({ 1, 0, 0 }, { 1, 2, 3 }, {}, true); }, "one place"), "at a place it turns the body");
-            yes(mesh, u"bEnableClothSimulation") = true, push({ 1, 0, 0 });
-            const bool cloth = fails([&] { push({ 1, 0, 0 }, { 1, 0, 0 }); }, "cloth");
+            yes(mesh, u"bEnableClothSimulation") = true, push({ 1, 0, 0 }), push({ 1, 0, 0 }, { 1, 0, 0 }); // a mesh that may have a cloth, and has none
             yes(mesh, u"bEnableClothSimulation") = false, yes(mesh, u"bEnableSoftBodySimulation") = true;
-            Expect(cloth && fails([&] { push({ 1, 0, 0 }, { 0, 0, 1 }); }, "cloth") && fails([&] { push({ 1, 0, 0 }, { 0, 1, 0 }); }, "cloth"), "cloth is not written");
+            Expect(fails([&] { push({ 1, 0, 0 }, { 0, 0, 1 }); }, "soft body") && fails([&] { push({ 1, 0, 0 }, { 0, 1, 0 }); }, "soft body"), "soft bodies are not written");
             yes(mesh, u"bEnableSoftBodySimulation") = false;
             HoldBones(machine, p.state, mesh, true), push({ 10, 0, 0 });
             ScriptObject* const asset = std::exchange(in(mesh, u"PhysicsAsset"), nullptr);

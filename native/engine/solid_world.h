@@ -98,6 +98,19 @@ namespace Native
         float most = 0;                         // force in newtons, or as much around the axis
     };
 
+    // A cloth of triangles. Its corners run into bodies, but push none.
+    struct SolidCloth
+    {
+        std::vector<Vector> points;    // in the world; the cloth wants to keep the lengths between them
+        std::vector<uint32_t> corners; // three for each triangle
+        uint32_t is = 0, meets = 0;    // as a body's
+        float stretch = 1;             // how much of a wrong length each of its turns corrects, up to 1
+        float thickness = 0;           // how far it stays from bodies
+        float density = 1;             // kilograms in a square metre
+        float friction = 0;
+        int32_t turns = 5;             // in each step
+    };
+
     // Two bodies that touched in the last step, once for each side of them that did
     struct SolidContact
     {
@@ -166,6 +179,22 @@ namespace Native
         void AddBlock(Id id, const SolidShape::Block& block);
         void TakeBlock(Id id);
         bool HasBlock(Id id) const;
+
+        // Cloths have numbers of their own. One sleeps until a corner of it is held, or something that moves comes near.
+        std::optional<Id> AddCloth(const SolidCloth& cloth); // none if there is nothing to be made
+        void RemoveCloth(Id id);
+        size_t Cloths() const;
+        void HoldCorner(Id id, size_t corner, const Vector& place); // it is there by the end of the next step, and stays. Wakes the cloth
+        void PutCloth(Id id, const std::vector<Vector>& points);    // at once, and at rest
+        void StopCloth(Id id, bool stop);                           // it stays as it is until it may move again
+        bool ClothSleeps(Id id) const;
+        void SleepCloth(Id id);                                     // at rest
+        void WakeCloth(Id id);
+        std::vector<Vector> PointsOf(Id id) const;
+        std::vector<Vector> SpeedsOf(Id id) const;
+        void SetSpeeds(Id id, const std::vector<Vector>& speeds);
+        void SpeedUp(Id id, const Vector& acceleration); // from now on, besides gravity
+        void PushCorner(Id id, size_t corner, const Vector& impulse, bool speed); // mass times speed, or only speed
 
         void SetGravity(const Vector& gravity);
         // Time passes, in steps of at most `longest` seconds and at most `most` of them.

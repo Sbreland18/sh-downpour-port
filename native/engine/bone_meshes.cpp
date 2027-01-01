@@ -1,6 +1,7 @@
 #include "bone_meshes.h"
 
 #include "animation_poses.h"
+#include "cloths.h"
 #include "animation_stages.h"
 #include "animation_trees.h"
 #include "animation_turns.h"
@@ -109,7 +110,7 @@ namespace Native
                 Field<int32_t>(m, c, u"bRequiredBonesUpToDate") = 0;
             before = now;
             if (drawn)
-                Field<float>(m, c, u"MaxDistanceFactor") = seen.size;
+                Field<float>(m, c, u"MaxDistanceFactor") = seen.size, BlendCloth(m, c);
             return changed;
         }
 
@@ -162,8 +163,6 @@ namespace Native
 
     void WakeMesh(ScriptMachine& m, EngineState& state, ScriptObject& c)
     {
-        if (Field<uint32_t>(m, c, u"ClothSim"))
-            throw NotWritten("cloth that enters the world");
         WearFace(m, state, c);
         Field<uint32_t>(m, c, u"MeshObject") = IsDrawn(m, state, c); // the original keeps the renderer's copy here
         if (ScriptObject* own = Field<ScriptObject*>(m, c, u"AnimTreeTemplate"); own && !state.before_play && !Field<ScriptObject*>(m, c, u"Animations"))
@@ -299,8 +298,9 @@ namespace Native
                     TickTree(m, state, c, seconds);
                 TickControls(m, c, seconds);
             }
-            if (Field<uint32_t>(m, c, u"ClothSim") || Field<uint32_t>(m, c, u"SoftBodySim"))
-                throw NotWritten("cloth and soft bodies");
+            if (Field<uint32_t>(m, c, u"SoftBodySim"))
+                throw NotWritten("soft bodies");
+            TickCloth(m, state, c, seconds);
             ScriptObject* const solid = Field<ScriptObject*>(m, c, u"PhysicsAssetInstance");
             const bool leads = !has(u"bUseSingleBodyPhysics") && solid && is(u"bUpdateKinematicBonesFromAnimation") && !is(u"bNotUpdatingKinematicDueToDistance");
             Matrix parent;
@@ -340,6 +340,7 @@ namespace Native
             Field<int32_t>(m, c, u"bOldForceRefPose") = Field<int32_t>(m, c, u"bForceRefpose");
             if (leads)
                 LeadBones(m, state, c, false, false);
+            HoldCloth(m, state, c);
         }
 
         void TickAnimatedMesh(ScriptMachine& m, EngineState& state, ScriptObject& c, float seconds, bool alone) // 82A97980, and 82A97BE0 for one that is not `alone`

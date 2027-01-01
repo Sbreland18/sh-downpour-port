@@ -18,6 +18,9 @@
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/SoftBody/SoftBodyContactListener.h>
+#include <Jolt/Physics/SoftBody/SoftBodyCreationSettings.h>
+#include <Jolt/Physics/SoftBody/SoftBodyMotionProperties.h>
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
@@ -38,6 +41,7 @@ namespace Native
         constexpr float kMetres = 0x1.47ae14p-6f, kUnits = 50.0f; // of one unit, and units in a metre
         constexpr uint32_t kMostBodies = 16384, kMostPairs = 65536, kMostContacts = 16384;
         constexpr size_t kWorkingMemory = 32 * 1024 * 1024;
+        constexpr float kUsualStep = 1.0f / 60.0f, kLeastStretch = 0.01f, kLeastMass = 1.0e-6f; // of cloths
 
         // Jolt's own tables, once for the whole program
         struct Library
@@ -258,6 +262,24 @@ namespace Native
             JPH::ShapeRefC plain{}; // its shape without the block that was added
         };
 
+        struct Cloth
+        {
+            SolidCloth made;
+            JPH::BodyID id;
+            std::map<size_t, Vector> held{};
+            Vector acceleration{};
+            bool stopped = false;
+        };
+        // A cloth pushes nothing
+        struct ClothListener final : JPH::SoftBodyContactListener
+        {
+            JPH::SoftBodyValidateResult OnSoftBodyContactValidate(const JPH::Body&, const JPH::Body&, JPH::SoftBodyContactSettings& settings) override
+            {
+                settings.mInvMassScale2 = settings.mInvInertiaScale2 = 0.0f;
+                return JPH::SoftBodyValidateResult::AcceptContact;
+            }
+        };
+
         static void Prepare() { static Library library; }
 
         JPH::TempAllocatorImpl memory{ kWorkingMemory };
@@ -266,14 +288,16 @@ namespace Native
         JPH::Ref<Families> families = new Families;
         JPH::PhysicsSystem system;
         Listener listener;
+        ClothListener cloth_listener;
         std::unordered_map<Id, Body> bodies;
+        std::map<Id, Cloth> cloths; // in order
         struct Joint
         {
             JPH::Ref<JPH::SixDOFConstraint> made;
             Id first = 0, second = 0;
         };
         std::map<Id, Joint> joints; // in order, so that the same things give the same result
-        Id last = 0;
+        Id last = 0, last_cloth = 0;
         bool settled = true; // the tree of still bodies
 
         JPH::ObjectLayer Layer(const Body& body) { return kinds.Find(body.solid ? body.is : 0, body.solid ? body.meets : 0, body.still); }
@@ -285,6 +309,58 @@ namespace Native
                 throw std::runtime_error("a solid body that is not there");
             return at->second;
         }
+        Cloth& FindCloth(Id id)
+        {
+            const auto at = cloths.find(id);
+            if (at == cloths.end())
+                throw std::runtime_error("a cloth that is not there");
+            return at->second;
+        }
+        JPH::Body& BodyOf(const Cloth& cloth) { return *system.GetBodyLockInterfaceNoLock().TryGetBody(cloth.id); }
+        static JPH::SoftBodyMotionProperties& MotionOf(JPH::Body& body) { return *static_cast<JPH::SoftBodyMotionProperties*>(body.GetMotionProperties()); }
+
+        JPH::BodyID MakeCloth(const SolidCloth& cloth)
+        {
+            JPH::Ref<JPH::SoftBodySharedSettings> shared = new JPH::SoftBodySharedSettings;
+            std::vector<float> mass(cloth.points.size());
+            std::set<std::pair<uint32_t, uint32_t>> edges;
+            for (size_t i = 0; i + 2 < cloth.corners.size(); i += 3)
+            {
+                const uint32_t a = cloth.corners[i], b = cloth.corners[i + 1], c = cloth.corners[i + 2];
+                if (std::max({ a, b, c }) >= mass.size())
+                    throw std::runtime_error("a cloth with a triangle whose corners it does not have");
+                if (a == b || b == c || c == a)
+                    continue;
+                shared->AddFace({ a, b, c });
+                const float area = (In(cloth.points[b]) - In(cloth.points[a])).Cross(In(cloth.points[c]) - In(cloth.points[a])).Length() * 0.5f;
+                for (const uint32_t corner : { a, b, c })
+                    mass[corner] += area * cloth.density / 3.0f;
+                for (const auto& [x, y] : { std::pair(a, b), std::pair(b, c), std::pair(c, a) })
+                    edges.insert(std::minmax(x, y));
+            }
+            for (size_t i = 0; i < mass.size(); i++)
+            {
+                JPH::Float3 at;
+                In(cloth.points[i]).StoreFloat3(&at);
+                shared->mVertices.push_back(JPH::SoftBodySharedSettings::Vertex(at, { 0, 0, 0 }, 1.0f / std::max(mass[i], kLeastMass)));
+            }
+            // PhysX moves both ends by a share of what is wrong. Jolt gives way by the time of a turn squared, so this makes it the same share.
+            const float turn = kUsualStep / float(std::max(cloth.turns, 1)), stretch = std::clamp(cloth.stretch, kLeastStretch, 1.0f);
+            for (const auto& [a, b] : edges)
+                shared->mEdgeConstraints.push_back({ a, b, (shared->mVertices[a].mInvMass + shared->mVertices[b].mInvMass) * turn * turn * (1.0f - stretch) / stretch });
+            shared->CalculateEdgeLengths();
+            shared->Optimize();
+            JPH::SoftBodyCreationSettings settings(shared, JPH::RVec3::sZero(), JPH::Quat::sIdentity(), kinds.Find(cloth.is, cloth.meets, false));
+            settings.mNumIterations = JPH::uint32(std::max(cloth.turns, 1));
+            settings.mLinearDamping = 0.0f, settings.mFriction = cloth.friction, settings.mVertexRadius = cloth.thickness * kMetres;
+            settings.mAllowSleeping = false; // the game's own are held again in every frame, which wakes them
+            settings.mFacesDoubleSided = true;
+            const JPH::BodyID made = Bodies().CreateAndAddSoftBody(settings, JPH::EActivation::DontActivate);
+            if (made.IsInvalid())
+                throw std::runtime_error("too many solid bodies");
+            settled = false;
+            return made;
+        }
     };
 
     SolidWorld::SolidWorld()
@@ -293,6 +369,7 @@ namespace Native
         m_inside = std::make_unique<Inside>();
         m_inside->system.Init(kMostBodies, 0, kMostPairs, kMostContacts, m_inside->kinds, m_inside->kinds, m_inside->kinds);
         m_inside->system.SetContactListener(&m_inside->listener);
+        m_inside->system.SetSoftBodyContactListener(&m_inside->cloth_listener);
     }
     SolidWorld::~SolidWorld()
     {
@@ -303,6 +380,8 @@ namespace Native
             m_inside->Bodies().RemoveBody(body.id);
             m_inside->Bodies().DestroyBody(body.id);
         }
+        for (const auto& [id, cloth] : m_inside->cloths)
+            m_inside->Bodies().RemoveBody(cloth.id), m_inside->Bodies().DestroyBody(cloth.id);
     }
 
     // Of a convex body whose faces all move outwards by `skin`; exact for a box.
@@ -711,6 +790,103 @@ namespace Native
         body.plain = nullptr;
     }
     bool SolidWorld::HasBlock(Id id) const { return m_inside->Find(id).plain != nullptr; }
+    std::optional<SolidWorld::Id> SolidWorld::AddCloth(const SolidCloth& cloth)
+    {
+        if (cloth.points.empty() || cloth.corners.size() < 3)
+            return {};
+        const JPH::BodyID made = m_inside->MakeCloth(cloth);
+        m_inside->cloths.emplace(++m_inside->last_cloth, Inside::Cloth{ cloth, made });
+        return m_inside->last_cloth;
+    }
+    void SolidWorld::RemoveCloth(Id id)
+    {
+        const JPH::BodyID body = m_inside->FindCloth(id).id;
+        m_inside->Bodies().RemoveBody(body), m_inside->Bodies().DestroyBody(body);
+        m_inside->cloths.erase(id);
+    }
+    size_t SolidWorld::Cloths() const { return m_inside->cloths.size(); }
+    void SolidWorld::HoldCorner(Id id, size_t corner, const Vector& place)
+    {
+        Inside::Cloth& cloth = m_inside->FindCloth(id);
+        if (corner >= cloth.made.points.size())
+            throw std::runtime_error("a cloth is held by a corner that it does not have");
+        cloth.held[corner] = place;
+        Inside::MotionOf(m_inside->BodyOf(cloth)).GetVertex(JPH::uint(corner)).mInvMass = 0.0f;
+        if (!cloth.stopped)
+            m_inside->Bodies().ActivateBody(cloth.id);
+    }
+    void SolidWorld::PutCloth(Id id, const std::vector<Vector>& points)
+    {
+        Inside::Cloth& cloth = m_inside->FindCloth(id);
+        if (points.size() != cloth.made.points.size())
+            throw std::runtime_error("another number of corners than a cloth has");
+        JPH::Body& body = m_inside->BodyOf(cloth);
+        JPH::SoftBodyMotionProperties& motion = Inside::MotionOf(body);
+        const JPH::RVec3 centre = body.GetCenterOfMassPosition();
+        for (size_t i = 0; i < points.size(); i++)
+        {
+            JPH::SoftBodyVertex& v = motion.GetVertex(JPH::uint(i));
+            v.mPosition = v.mPreviousPosition = JPH::Vec3(In(points[i]) - centre), v.mVelocity = JPH::Vec3::sZero();
+        }
+        if (!cloth.stopped) // Jolt measures a cloth anew only in a step
+            m_inside->Bodies().ActivateBody(cloth.id);
+    }
+    void SolidWorld::StopCloth(Id id, bool stop)
+    {
+        Inside::Cloth& cloth = m_inside->FindCloth(id);
+        cloth.stopped = stop;
+        if (stop)
+            m_inside->Bodies().DeactivateBody(cloth.id);
+    }
+    bool SolidWorld::ClothSleeps(Id id) const { return !m_inside->Bodies().IsActive(m_inside->FindCloth(id).id); }
+    void SolidWorld::SleepCloth(Id id)
+    {
+        Inside::Cloth& cloth = m_inside->FindCloth(id);
+        for (JPH::SoftBodyVertex& v : Inside::MotionOf(m_inside->BodyOf(cloth)).GetVertices())
+            v.mVelocity = JPH::Vec3::sZero();
+        m_inside->Bodies().DeactivateBody(cloth.id);
+    }
+    void SolidWorld::WakeCloth(Id id)
+    {
+        if (const Inside::Cloth& cloth = m_inside->FindCloth(id); !cloth.stopped)
+            m_inside->Bodies().ActivateBody(cloth.id);
+    }
+    std::vector<Vector> SolidWorld::PointsOf(Id id) const
+    {
+        JPH::Body& body = m_inside->BodyOf(m_inside->FindCloth(id));
+        std::vector<Vector> r;
+        for (const JPH::SoftBodyVertex& v : Inside::MotionOf(body).GetVertices())
+            r.push_back(Out(JPH::Vec3(body.GetCenterOfMassPosition() + v.mPosition)));
+        return r;
+    }
+    std::vector<Vector> SolidWorld::SpeedsOf(Id id) const
+    {
+        std::vector<Vector> r;
+        for (const JPH::SoftBodyVertex& v : Inside::MotionOf(m_inside->BodyOf(m_inside->FindCloth(id))).GetVertices())
+            r.push_back(Out(v.mVelocity));
+        return r;
+    }
+    void SolidWorld::SetSpeeds(Id id, const std::vector<Vector>& speeds)
+    {
+        auto& all = Inside::MotionOf(m_inside->BodyOf(m_inside->FindCloth(id))).GetVertices();
+        if (speeds.size() != all.size())
+            throw std::runtime_error("another number of corners than a cloth has");
+        for (size_t i = 0; i < speeds.size(); i++)
+            if (all[i].mInvMass > 0.0f)
+                all[i].mVelocity = In(speeds[i]);
+    }
+    void SolidWorld::SpeedUp(Id id, const Vector& acceleration) { m_inside->FindCloth(id).acceleration = acceleration; }
+    void SolidWorld::PushCorner(Id id, size_t corner, const Vector& impulse, bool speed)
+    {
+        Inside::Cloth& cloth = m_inside->FindCloth(id);
+        auto& all = Inside::MotionOf(m_inside->BodyOf(cloth)).GetVertices();
+        if (corner >= all.size())
+            throw std::runtime_error("a push on a corner that a cloth does not have");
+        all[corner].mVelocity += In(impulse) * (speed ? 1.0f : kUnits * all[corner].mInvMass);
+        if (!cloth.stopped)
+            m_inside->Bodies().ActivateBody(cloth.id);
+    }
+
     void SolidWorld::SetGravity(const Vector& gravity) { m_inside->system.SetGravity(In(gravity)); }
     void SolidWorld::Step(float seconds, float longest, int32_t most)
     {
@@ -732,6 +908,28 @@ namespace Native
                 m_inside->Bodies().GetLinearAndAngularVelocity(body.id, body.led, body.turned);
             }
         }
+        for (auto& [id, cloth] : m_inside->cloths)
+        {
+            if (cloth.stopped)
+                continue;
+            JPH::Body& sheet = m_inside->BodyOf(cloth);
+            if (!sheet.IsActive()) // Jolt's own sleep until somebody wakes them
+                for (const auto& [other, body] : m_inside->bodies)
+                    if (!body.still && m_inside->Bodies().IsActive(body.id) && sheet.GetWorldSpaceBounds().Overlaps(m_inside->system.GetBodyLockInterfaceNoLock().TryGetBody(body.id)->GetWorldSpaceBounds()) &&
+                        m_inside->kinds.ShouldCollide(sheet.GetObjectLayer(), m_inside->Layer(body)))
+                    {
+                        m_inside->Bodies().ActivateBody(cloth.id);
+                        break;
+                    }
+            if (!sheet.IsActive())
+                continue;
+            auto& all = Inside::MotionOf(sheet).GetVertices();
+            for (JPH::SoftBodyVertex& v : all)
+                if (v.mInvMass > 0.0f)
+                    v.mVelocity += In(cloth.acceleration) * whole;
+            for (const auto& [corner, place] : cloth.held)
+                all[corner].mVelocity = JPH::Vec3(In(place) - (sheet.GetCenterOfMassPosition() + all[corner].mPosition)) / whole;
+        }
         m_inside->listener.found.clear(), m_inside->listener.step = steps.seconds;
         m_inside->system.Update(whole, steps.count, &m_inside->memory, &m_inside->jobs);
         for (auto& [id, body] : m_inside->bodies)
@@ -741,5 +939,12 @@ namespace Native
                 m_inside->Bodies().SetLinearAndAngularVelocity(body.id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
                 body.goal.reset();
             }
+        for (auto& [id, cloth] : m_inside->cloths)
+            if (JPH::Body& sheet = m_inside->BodyOf(cloth); !cloth.stopped && sheet.IsActive())
+                for (const auto& [corner, place] : cloth.held)
+                {
+                    JPH::SoftBodyVertex& v = Inside::MotionOf(sheet).GetVertex(JPH::uint(corner));
+                    v.mPosition = JPH::Vec3(In(place) - sheet.GetCenterOfMassPosition()), v.mVelocity = JPH::Vec3::sZero();
+                }
     }
 }

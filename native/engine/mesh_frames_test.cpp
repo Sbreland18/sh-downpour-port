@@ -114,8 +114,6 @@ namespace
                     ScriptObject& mesh = make(cls);
                     form_of(*p, mesh), real(mesh, u"LastRenderTime") = 5, goes(*p, mesh);
                     Expect(yes(mesh, u"bRecentlyRendered") && list(mesh, u"SpaceBases").count == 1 && count(mesh, u"bOldForceRefPose") == 1, "a mesh of another kind");
-                    count(mesh, u"ClothSim") = 1;
-                    Expect(fails([&] { goes(*p, mesh); }, "cloth"), "cloth is not written");
                 }
             }
         }

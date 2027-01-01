@@ -5,6 +5,7 @@
 #include "light_environments.h"
 
 #include "bone_meshes.h"
+#include "cloths.h"
 #include "fragments.h"
 #include "graded_sounds.h"
 #include "interface_films.h"
@@ -501,8 +502,9 @@ namespace Native
             const float by = Field<float>(m, c, u"BoundsScale");
             for (float* v : { &now.box.extent.x, &now.box.extent.y, &now.box.extent.z, &now.radius })
                 *v *= by;
-            if (Inside(m, c, u"ClothSim").Get<int32_t>(u"Dummy") || Inside(m, c, u"SoftBodySim").Get<int32_t>(u"Dummy")) // 82797600
-                throw NotWritten("how large cloth is");
+            MeasureCloth(m, state, c, now);
+            if (Inside(m, c, u"SoftBodySim").Get<int32_t>(u"Dummy"))
+                throw NotWritten("how large a soft body is");
             return true;
         }
 
@@ -1785,22 +1787,6 @@ namespace Native
             if (const int i = 31 - ((31 - call.Get<uint8_t>(0)) & 63); i >= 0 && size_t(i) < channels.Type().variables.size())
                 *reinterpret_cast<bool*>(channels.Data() + channels.Type().variables[size_t(i)].offset) = call.Get<bool>(1);
             RenewBodyKind(call.machine, state, *call.self);
-        });
-        machine.Register(u"Engine.SkeletalMeshComponent.SetClothFrozen", [](NativeCall& call) { // 827982F8, 82798170
-            ScriptMachine& m = call.machine;
-            ScriptObject& c = *call.self;
-            if (Inside(m, c, u"ClothSim").Get<int32_t>(u"Dummy") != 0)
-                throw NotWritten("cloth that stands still or moves again");
-            bool& frozen = Field<bool>(m, c, u"bClothFrozen");
-            if (const bool freezes = call.Get<bool>(0); freezes && !frozen)
-            {
-                const Matrix& world = Field<Matrix>(m, c, u"LocalToWorld");
-                Field<Vector>(m, c, u"FrozenLocalToWorldPos") = { world.m[3][0], world.m[3][1], world.m[3][2] };
-                Field<Rotator>(m, c, u"FrozenLocalToWorldRot") = world.ToRotator();
-                frozen = true;
-            }
-            else
-                frozen = freezes;
         });
         machine.Register(u"Engine.InterpActor.SetShadowParentOnAllAttachedComponents", [&state](NativeCall& call) { ShareShadow(call.machine, state, *call.self); }); // 825AB088
         machine.Register(u"Engine.PrimitiveComponent.SetLightEnvironment", [&state](NativeCall& call) { SetLightEnvironment(call.machine, state, *call.self, call.Get<ScriptObject*>(0)); }); // 8244BAA0

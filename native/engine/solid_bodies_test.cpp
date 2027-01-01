@@ -69,7 +69,7 @@ namespace
         t.Class("InstancedStaticMeshComponent", still, {}), t.Class("TerrainComponent", primitive, {}), t.Class("PhysXDestructibleComponent", primitive, {});
         t.Class("CylinderComponent", primitive, { Real("CollisionRadius"), Real("CollisionHeight") }), t.Class("BrushComponent", primitive, { One("Brush", root), Of("BrushAggGeom", geometry), Flag("bFluidDrain") });
         const int32_t hangs = t.Structure("Attachment", { One("Component", root) });
-        t.Class("SkeletalMeshComponent", primitive, with({ t.List("SpaceBases", "StructProperty", atom), t.List("LocalAtoms", "StructProperty", atom), t.List("RequiredBones", "ByteProperty"), Whole("FramesPhysicsAsleep"), t.List("ParentBoneMap", "IntProperty"), t.List("Attachments", "StructProperty", hangs), Whole("bUseSingleBodyPhysics"), Of("LocalToWorldBoneAtom", atom) },
+        t.Class("SkeletalMeshComponent", primitive, with({ t.List("SpaceBases", "StructProperty", atom), t.List("LocalAtoms", "StructProperty", atom), t.List("RequiredBones", "ByteProperty"), Whole("FramesPhysicsAsleep"), t.List("ParentBoneMap", "IntProperty"), t.List("Attachments", "StructProperty", hangs), Whole("bUseSingleBodyPhysics"), Of("LocalToWorldBoneAtom", atom), Of("ClothSim", pointer) },
                                                          { "bSkelCompFixed", "bHasPhysicsAssetInstance", "bEnableClothSimulation", "bEnableFullAnimWeightBodies", "bNotUpdatingKinematicDueToDistance", "bSkipAllUpdateWhenPhysicsAsleep" }, { "PhysicsWeight", "LastRenderTime" },
                                                          { "Animations", "SkeletalMesh", "PhysicsAsset", "PhysicsAssetInstance", "ParentAnimComponent" }));
         t.Class("StaticMesh", root, {}), t.Class("SkeletalMesh", root, {}), t.Class("Model", root, {}), t.Class("World", root, {}), t.Class("GameEngine", root, { One("DefaultPhysMaterial", root) });
@@ -678,9 +678,7 @@ int main()
         Expect(led_to(id(mesh), { 0, 2100, 0 }), "which follows the mesh");
         HoldBody(machine, state, mesh, false);
         Expect(solid().IsFree(id(mesh)) && !yes(mesh, u"bSkelCompFixed"), "or falls");
-        EndBodies(machine, state, person), whole(mesh, u"bUseSingleBodyPhysics") = 0, yes(mesh, u"bEnableClothSimulation") = true;
-        Expect(refused([&] { MakeBodies(machine, state, person); }), "cloth is not written");
-        EndBodies(machine, state, person);
+        EndBodies(machine, state, person), whole(mesh, u"bUseSingleBodyPhysics") = 0;
 
         // With what people push things
         for (ScriptObject* pawn : { &person, &actor(u"Engine.Pawn") })

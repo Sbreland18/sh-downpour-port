@@ -312,9 +312,8 @@ int main()
             return r;
         };
         Expect(says_so([&] { state.skeletons[&skin].each_with_triangles = true; }, [&] { state.skeletons[&skin].each_with_triangles = false; }) &&
-                   says_so([&] { Inside(machine, figure, u"ClothSim").Get<int32_t>(u"Dummy") = 1; }, [&] { Inside(machine, figure, u"ClothSim").Get<int32_t>(u"Dummy") = 0; }) &&
                    says_so([&] { state.skeletons.clear(); }, [] {}),
-               "triangles of bones and cloth are not written, and say so");
+               "triangles of bones are not written, and say so");
         ScriptObject& lamp = make(u"Engine.DynamicLightEnvironmentComponent");
         const auto comes = [&] { AttachComponent(machine, state, lamp, &cart, ActorToWorld(machine, cart)); };
         const auto goes = [&] { DetachComponent(machine, state, lamp); };

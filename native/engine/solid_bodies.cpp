@@ -1,6 +1,7 @@
 #include "solid_bodies.h"
 
 #include "bone_meshes.h"
+#include "cloths.h"
 #include "components.h"
 #include "poses.h"
 #include "scalar_math.h"
@@ -15,6 +16,26 @@
 
 namespace Native
 {
+    SolidBodies& BodiesOf(EngineState& state)
+    {
+        if (!state.solid)
+            state.solid = std::make_shared<SolidBodies>();
+        return *state.solid;
+    }
+    uint32_t KindOfChannel(uint8_t channel)
+    {
+        const uint32_t by = (31u - channel) & 63;
+        return by < 32 ? 1u << by : 0;
+    }
+    uint32_t KindsOfChannels(const Members& channels)
+    {
+        uint32_t r = 0;
+        for (size_t i = 0; i < channels.Type().variables.size() && i < 32; i++)
+            if (*reinterpret_cast<const bool*>(channels.Data() + channels.Type().variables[i].offset))
+                r |= 1u << (31 - i);
+        return r;
+    }
+
     namespace
     {
         constexpr float kNothing = 0x1.a36e2ep-14f;
@@ -52,27 +73,9 @@ namespace Native
         }
 
         // 827706D0. Six bits of the shift count, as the original's processor has it: some numbers that are no channel are a kind all the same.
-        uint32_t KindOf(uint8_t channel)
-        {
-            const uint32_t by = (31u - channel) & 63;
-            return by < 32 ? 1u << by : 0;
-        }
-        uint32_t MeetsOf(ScriptMachine& m, ScriptObject& c)
-        {
-            const Members channels = Inside(m, c, u"RBCollideWithChannels");
-            uint32_t r = 0;
-            for (size_t i = 0; i < channels.Type().variables.size() && i < 32; i++)
-                if (*reinterpret_cast<const bool*>(channels.Data() + channels.Type().variables[i].offset))
-                    r |= 1u << (31 - i);
-            return r;
-        }
-
-        SolidBodies& BodiesIn(EngineState& state)
-        {
-            if (!state.solid)
-                state.solid = std::make_shared<SolidBodies>();
-            return *state.solid;
-        }
+        uint32_t KindOf(uint8_t channel) { return KindOfChannel(channel); }
+        uint32_t MeetsOf(ScriptMachine& m, ScriptObject& c) { return KindsOfChannels(Inside(m, c, u"RBCollideWithChannels")); }
+        SolidBodies& BodiesIn(EngineState& state) { return BodiesOf(state); }
 
         // 82781890: from an Object.KAggregateGeom
         SolidShape ShapeOf(const Members& geometry, const Vector& scale)
@@ -782,9 +785,8 @@ namespace Native
         {
             BeginBones(m, state, c, led);
         }
-        if (ScriptObject* const shape = Field<bool>(m, c, u"bEnableClothSimulation") ? m.Use(Field<ScriptObject*>(m, c, u"SkeletalMesh")) : nullptr)
-            if (Field<ScriptArray>(m, *shape, u"ClothToGraphicsVertMap").count > 0) // 827961F0, 8273AF78
-                throw NotWritten("cloth");
+        if (Field<bool>(m, c, u"bEnableClothSimulation"))
+            BeginCloth(m, state, c);
         const ScriptArray& parts = Field<ScriptArray>(m, c, u"Attachments");
         for (int32_t i = 0; i < parts.count; i++)
             if (ScriptObject* part = InList(m, c, u"Attachments", parts, i).Get<ScriptObject*>(u"Component"); part && Field<bool>(m, *part, u"bAttached"))
@@ -804,6 +806,7 @@ namespace Native
         if (!Is(m, c, u"Engine.SkeletalMeshComponent")) // 82795FF8
             return;
         EndBones(m, state, c);
+        EndCloth(m, state, c);
         const ScriptArray& parts = Field<ScriptArray>(m, c, u"Attachments");
         for (int32_t i = 0; i < parts.count; i++)
             if (ScriptObject* part = InList(m, c, u"Attachments", parts, i).Get<ScriptObject*>(u"Component"))
@@ -1026,8 +1029,12 @@ namespace Native
             world.Push(id, { push.x * by, push.y * by, push.z * by }, centre ? std::nullopt : std::optional(place));
             world.Wake(id);
         }
-        if (Is(m, c, u"Engine.SkeletalMeshComponent") && !centre && (Field<bool>(m, c, u"bEnableClothSimulation") || Field<bool>(m, c, u"bEnableSoftBodySimulation")))
-            throw NotWritten("a push on cloth"); // only at a place
+        if (Is(m, c, u"Engine.SkeletalMeshComponent") && !centre)
+        {
+            PushCloth(m, state, c, push, place, speed);
+            if (Field<bool>(m, c, u"bEnableSoftBodySimulation"))
+                throw NotWritten("a push on a soft body");
+        }
     }
     void PushBody(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& push) { PushBodyAt(m, state, c, push, {}, {}, false); }
 
@@ -1048,6 +1055,8 @@ namespace Native
 
     void PushBodies(ScriptMachine& m, EngineState& state, ScriptObject& c, const std::function<std::optional<BodyForce>(const Vector& place, const Vector& speed)>& force)
     {
+        if (Is(m, c, u"Engine.SkeletalMeshComponent") && HasCloth(m, c) && Field<bool>(m, c, u"bEnableClothSimulation") && !Field<bool>(m, c, u"bClothFrozen") && Field<float>(m, c, u"ClothForceScale") > 0.0f)
+            throw NotWritten("forces on cloth"); // 8278D880
         EachFreeBody(m, state, c, [&](SolidWorld::Id id) { // 8278D6A0
             SolidWorld& world = BodiesIn(state).world;
             const Vector at = world.CentreOf(id), speed = world.VelocityOf(id);

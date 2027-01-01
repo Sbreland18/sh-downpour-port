@@ -53,7 +53,7 @@ namespace
         t.Class("StaticMeshComponent", mesh, { One("StaticMesh", root) }), 
             t.Class("SkeletalMeshComponent", mesh, { One("SkeletalMesh", root), One("PhysicsAsset", root), One("PhysicsAssetInstance", root), One("ParentAnimComponent", root), t.List("SpaceBases", "StructProperty", atom), t.List("ParentBoneMap", "IntProperty"),
                                                      Flag("bEnableLineCheckWithBounds"), Whole("ClothSim"), Whole("SoftBodySim") });
-        t.Class("SkeletalMesh", root, { Flag("bUseSimpleLineCollision"), Flag("bUseSimpleBoxCollision"), t.List("PerPolyCollisionBones", "IntProperty") });
+        t.Class("SkeletalMesh", root, { Flag("bEnableClothLineChecks"), Flag("bUseSimpleLineCollision"), Flag("bUseSimpleBoxCollision"), t.List("PerPolyCollisionBones", "IntProperty") });
         t.Class("RB_BodySetup", props, { Named("BoneName"), Flag("bBlockZeroExtent"), Flag("bBlockNonZeroExtent") });
         t.Class("PhysicsAsset", root, { t.Things("BodySetup") }), t.Class("PhysicsAssetInstance", root, { t.Things("Bodies") });
         t.Class("RB_BodyInstance", root, { One("OwnerComponent", root), Whole("BodyIndex"), One("PhysMaterialOverride", root) });
@@ -560,8 +560,10 @@ namespace
         yes(mesh, u"bUseSimpleLineCollision") = true, yes(c, u"bEnableLineCheckWithBounds") = true;
         const bool bounds = refuses([&] { line(1210, 1010); });
         yes(c, u"bEnableLineCheckWithBounds") = false, Field<int32_t>(machine, c, u"ClothSim") = 1;
-        Expect(triangles && bounds && refuses([&] { line(1210, 1010); }) && refuses([&] { place(5000); }), "what is not written says so");
-        Field<int32_t>(machine, c, u"ClothSim") = 0, in(c, u"PhysicsAsset") = nullptr;
+        const bool cloth = !refuses([&] { line(1210, 1010); }) && !refuses([&] { place(5000); }); // one that lines do not meet
+        yes(mesh, u"bEnableClothLineChecks") = true;
+        Expect(triangles && bounds && cloth && refuses([&] { line(1210, 1010); }) && refuses([&] { place(5000); }), "what is not written says so");
+        yes(mesh, u"bEnableClothLineChecks") = false, Field<int32_t>(machine, c, u"ClothSim") = 0, in(c, u"PhysicsAsset") = nullptr;
         const bool without = !line(1210, 1010) && !place(1112);
         in(c, u"PhysicsAsset") = &asset, in(c, u"SkeletalMesh") = nullptr;
         Expect(without && !line(1210, 1010) && !place(1112), "a mesh without bodies, and no mesh");

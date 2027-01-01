@@ -157,6 +157,14 @@ namespace Native
         bool whole_weights = false;                   // those sets take the place of all of the mesh's own, not of a part of them
     };
 
+    // A corner of a mesh with bones, and how much of it each of up to four bones moves (255 for all of it).
+    struct MeshCorner
+    {
+        Vector place;
+        std::array<uint16_t, 4> bones{};
+        std::array<uint8_t, 4> weights{};
+    };
+
     // The bones of an Engine.SkeletalMesh.
     struct Skeleton
     {
@@ -165,6 +173,7 @@ namespace Native
         std::vector<BoneAtom> rest;          // as that one sees it, before anything moves
         std::vector<SkeletonDetail> details; // the first is the finest
         bool each_with_triangles = false; // some of its bones have triangles of their own to run into
+        std::vector<MeshCorner> corners{}; // of the finest detail, only for a mesh with cloth
     };
 
     // The planes of an Engine.Model, which part its inside from its outside. Each has what lies in front of it and behind it.

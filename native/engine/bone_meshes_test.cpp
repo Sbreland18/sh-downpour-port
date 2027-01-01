@@ -653,10 +653,8 @@ int main()
             in(body, u"Animations") = &has;
             DetachComponent(machine, state, body);
         }
-        pointer(body, u"ClothSim") = 1;
-        const bool cloth = refused([&] { enters(); });
-        pointer(body, u"ClothSim") = 0, state.playing = false, yes(body, u"bAttached") = false, in(body, u"AnimTreeTemplate") = nullptr;
-        Expect(cloth && refused([&] { enters(); }), "nor is cloth, nor an editor");
+        state.playing = false, yes(body, u"bAttached") = false, in(body, u"AnimTreeTemplate") = nullptr;
+        Expect(refused([&] { enters(); }), "nor is an editor");
         state.playing = true, state.skeletons[&skin] = {}, PoseMesh(machine, state, body, 0);
         const bool none = list(body, u"SpaceBases").count == 0 && count(body, u"bIgnoreControllers") == 7;
         in(body, u"SkeletalMesh") = nullptr, size(body, u"LastRenderTime") = 0, yes(body, u"bRecentlyRendered") = true, PoseMesh(machine, state, body, 0);

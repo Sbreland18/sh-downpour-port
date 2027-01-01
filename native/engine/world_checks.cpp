@@ -620,7 +620,8 @@ namespace Native
 
         void RefuseCloth(ScriptMachine& m, ScriptObject& component)
         {
-            if (Field<uint32_t>(m, component, u"ClothSim") || Field<uint32_t>(m, component, u"SoftBodySim"))
+            ScriptObject* const mesh = Field<uint32_t>(m, component, u"ClothSim") ? Field<ScriptObject*>(m, component, u"SkeletalMesh") : nullptr;
+            if ((mesh && Field<bool>(m, *mesh, u"bEnableClothLineChecks")) || Field<uint32_t>(m, component, u"SoftBodySim"))
                 throw NotWritten("cloth in the way");
         }
 

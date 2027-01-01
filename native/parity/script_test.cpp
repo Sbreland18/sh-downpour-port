@@ -7320,6 +7320,8 @@ namespace
                             if (const auto& all = (Pick(2) ? m_still_lights : m_moving_lights).All(); !all.empty())
                                 if (ScriptObject* const one = all[Pick(uint32_t(all.size()))]; one && is(*one, u"Engine.PointLightComponent"))
                                     strong_points.push_back(one);
+                        if (!sun) // the original then asks for each point what something else left on its stack (StrongestAround)
+                            strong_points.clear();
                         if (Pick(2))
                             As<float>(put(o, u"DominantShadowTransitionStartDistance")) = part() * 400.0f, As<float>(put(o, u"DominantShadowTransitionEndDistance")) = part() * 100.0f;
                     }

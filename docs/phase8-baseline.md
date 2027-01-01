@@ -39,4 +39,5 @@ Frame rate, aspect ratio, mouse and keyboard, effect switches, Photo Mode, PC me
 notes of phases 3 to 5. The game's own code is patched for them in `patches/downpour/`; each becomes a named call in the native game.
 
 The native game uses Jolt Physics instead of PhysX, so bodies do not fall to the same place to the last digit. A joint whose twist ends
-softly in PhysX, as by a spring, ends hard there.
+softly in PhysX, as by a spring, ends hard there. Cloth is a soft body of Jolt's with the
+original's corners, weight, stiffness and number of turns in a step: it hangs and swings in the same way, not to the same place.

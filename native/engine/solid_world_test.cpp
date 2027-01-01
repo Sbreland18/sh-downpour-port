@@ -468,6 +468,107 @@ int main()
             Expect(!pair.AreJoined(ninth) && !pair.Joints() && Refused([&] { pair.Part(ninth); }), "a joint ends with its body");
             Pass(pair, 0.1f);
         }
+        {
+            // Cloth: five by five corners, 20 units apart, that hang from the upper row
+            const auto sheet = [](bool lies) {
+                SolidCloth c;
+                for (int row = 0; row < 5; row++)
+                    for (int i = 0; i < 5; i++)
+                        c.points.push_back(lies ? Vector{ 20.0f * float(i) - 40, 20.0f * float(row) - 40, 100 } : Vector{ 20.0f * float(i), 0, 200 - 20.0f * float(row) });
+                for (uint32_t row = 0; row < 4; row++)
+                    for (uint32_t i = 0; i < 4; i++)
+                        for (const uint32_t k : { 0u, 1u, 5u, 1u, 6u, 5u })
+                            c.corners.push_back(row * 5 + i + k);
+                c.is = c.meets = 1, c.thickness = 1;
+                return c;
+            };
+            const auto far = [](const Vector& a, const Vector& b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)); };
+            SolidWorld world;
+            world.SetGravity(down);
+            SolidCloth nothing = sheet(false);
+            nothing.corners.resize(2);
+            Expect(!world.AddCloth(nothing) && !world.Cloths(), "a cloth without a triangle is none");
+            SolidCloth torn = sheet(false);
+            torn.corners[0] = 25;
+            Expect(Refused([&] { world.AddCloth(torn); }), "nor is one with corners that it lacks");
+
+            const SolidCloth curtain = sheet(false);
+            const auto hangs = *world.AddCloth(curtain);
+            Expect(world.Cloths() == 1 && world.ClothSleeps(hangs), "one sleeps at first");
+            Pass(world, 0.5f);
+            Expect(Near(world.PointsOf(hangs)[24].z, 120, 0.01f), "and stays where it is");
+            const auto hold = [&](const Vector& by) {
+                for (size_t i = 0; i < 5; i++)
+                    world.HoldCorner(hangs, i, { curtain.points[i].x + by.x, curtain.points[i].y + by.y, curtain.points[i].z + by.z });
+            };
+            hold({});
+            Expect(!world.ClothSleeps(hangs), "holding a corner wakes it");
+            Pass(world, 2.0f);
+            auto at = world.PointsOf(hangs);
+            bool kept = true, long_enough = true;
+            for (size_t i = 0; i < 5; i++)
+                kept = kept && far(at[i], curtain.points[i]) < 0.01f;
+            for (size_t i = 5; i < 25; i++)
+                long_enough = long_enough && Near(far(at[i], at[i - 5]), 20, 1.0f);
+            Expect(kept && long_enough && Near(at[22].z, 120, 2), "it hangs from what is held, and is as long as before");
+            for (int i = 1; i <= 60; i++)
+                hold({ 0, float(i), 0 }), Pass(world, 1.0f / 60);
+            at = world.PointsOf(hangs);
+            Expect(Near(at[2].y, 60, 0.05f) && at[22].y > 20, "and goes along with that");
+
+            // By itself
+            Pass(world, 2.0f);
+            world.SpeedUp(hangs, { 0, 520, 0 }), Pass(world, 4.0f);
+            at = world.PointsOf(hangs);
+            Expect(at[22].y - at[2].y > 30 && at[22].z < at[2].z, "a wind takes it along");
+            world.SpeedUp(hangs, {});
+            world.StopCloth(hangs, true), hold({});
+            const auto before = world.PointsOf(hangs);
+            Pass(world, 0.5f);
+            at = world.PointsOf(hangs);
+            Expect(far(at[22], before[22]) < 0.001f && world.ClothSleeps(hangs), "one that is stopped stays, whatever holds it");
+            world.WakeCloth(hangs);
+            Expect(world.ClothSleeps(hangs), "and nobody wakes it");
+            world.StopCloth(hangs, false), world.PutCloth(hangs, curtain.points);
+            Expect(far(world.PointsOf(hangs)[22], curtain.points[22]) < 0.001f && far(world.SpeedsOf(hangs)[22], {}) == 0 && !world.ClothSleeps(hangs), "put somewhere it is there at once, and at rest");
+            world.PushCorner(hangs, 22, { 0, 50, 0 }, true);
+            Expect(Near(world.SpeedsOf(hangs)[22].y, 50, 0.01f) && world.SpeedsOf(hangs)[21].y == 0, "a push makes one corner faster");
+            world.PushCorner(hangs, 22, { 0, 1, 0 }, false);
+            Expect(world.SpeedsOf(hangs)[22].y > 51, "or as much as its weight lets it");
+            world.SetSpeeds(hangs, std::vector<Vector>(25, Vector{ 1, 2, 3 }));
+            Expect(Near(world.SpeedsOf(hangs)[22].z, 3, 0.001f) && world.SpeedsOf(hangs)[2].z != 3, "what is held has the speed of what holds it");
+            world.SleepCloth(hangs);
+            Expect(world.ClothSleeps(hangs) && world.SpeedsOf(hangs)[22].z == 0, "sent to sleep it rests");
+            Expect(Refused([&] { world.HoldCorner(hangs, 25, {}); }) && Refused([&] { world.PushCorner(hangs, 25, {}, true); }) && Refused([&] { world.PutCloth(hangs, {}); }) && Refused([&] { world.SetSpeeds(hangs, {}); }) &&
+                       Refused([&] { world.PointsOf(hangs + 1); }),
+                   "corners and cloths that are not there");
+
+            // On something, which it does not push
+            SolidWorld table;
+            table.SetGravity(down);
+            const auto block = *table.Add(Body(Block({ 30, 30, 20 }), At({ 0, 0, 50 }), Kind::Still));
+            const auto lies = *table.AddCloth(sheet(true));
+            auto deaf = sheet(true);
+            deaf.is = 2, deaf.meets = 0;
+            const auto falls = *table.AddCloth(deaf);
+            table.WakeCloth(lies), table.WakeCloth(falls);
+            Pass(table, 1.0f);
+            const float top = table.PointsOf(lies)[12].z;
+            Expect(table.Has(block) && top > 60 && top < 90 && table.PointsOf(lies)[0].z < top - 5, "a cloth lies on a block, and its edges hang down");
+            Expect(table.PointsOf(falls)[12].z < 0, "one that meets nothing falls through");
+            table.RemoveCloth(lies);
+            Expect(table.Cloths() == 1 && Refused([&] { table.PointsOf(lies); }), "a cloth that is gone");
+
+            // Something that comes near wakes it, and goes on as if there were nothing
+            SolidWorld door;
+            door.SetGravity({});
+            const auto sleeps = *door.AddCloth(sheet(false));
+            const auto ball = *door.Add(Body(Ball(10), At({ 40, -60, 160 }), Kind::Free));
+            door.SetVelocity(ball, { 0, 200, 0 }, {});
+            Pass(door, 0.5f);
+            Expect(!door.ClothSleeps(sleeps) && door.PointsOf(sleeps)[12].y > 1, "something that flies into a cloth takes it along");
+            Expect(Near(door.VelocityOf(ball).y, 200, 2), "and is not held up");
+        }
     }
     catch (const std::exception& e)
     {
