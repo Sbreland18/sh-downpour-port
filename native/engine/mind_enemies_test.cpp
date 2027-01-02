@@ -4,6 +4,7 @@
 #include "mind_world.h"
 #include "minds.h"
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -126,6 +127,18 @@ namespace
         }
         void Knows(const char16_t* tag, ScriptObject* what) { KeepInMind(machine, state, *memory, Name(tag), what); }
         void Value(ScriptObject& o, const char16_t* name, float value) { Inside(machine, o, name).Get<float>(u"m_Value") = value; }
+        void Over(ScriptObject& o, const char16_t* place) { Byte(*machine.Use(Inside(machine, o, place).Get<ScriptObject*>(u"m_AICommand")), u"m_Status") = 3; } // it has done that
+        void Prefers(const Members& of, const char16_t* list, std::initializer_list<std::pair<const char16_t*, float>> all)
+        {
+            InsertInArray(of.ElementOf(list), of.Get<ScriptArray>(list), 0, int32_t(all.size()));
+            for (int32_t i = 0; const auto& [weapon, weight] : all)
+                of.InList(list, i).Get<ScriptName>(u"m_WeaponName") = Name(weapon), of.InList(list, i++).Get<float>(u"m_Weight") = weight;
+        }
+        ScriptObject& Zone(const char16_t* kind, const Vector& at) // a sphere of influence
+        {
+            ScriptObject& zone = Make(kind);
+            return Way(zone, u"Location") = at, Agent(&zone, u"SHGameAI.AIAgentActor");
+        }
         void Number(ScriptObject& o, const char16_t* name, int32_t least, int32_t most) { Inside(machine, o, name).Get<int32_t>(u"m_MinValue") = least, Inside(machine, o, name).Get<int32_t>(u"m_MaxValue") = most; }
         void Near() { Way(foe, u"Location") = { 80, 0, 0 }; }
         void Attacked()
@@ -244,9 +257,201 @@ namespace
     };
 }
 
+// ---- What needs more than one look ----
+
+namespace
+{
+    bool IsNear(const Vector& a, const Vector& b, float by) { return std::fabs(a.x - b.x) < by && std::fabs(a.y - b.y) < by && std::fabs(a.z - b.z) < by; }
+
+    // The first that it is given of a kind, among all its parts
+    O* PartOf(T& t, const std::vector<O*>& all, const char16_t* kind)
+    {
+        for (O* one : all)
+        {
+            if (!one || t.IsA(one, kind))
+                return one;
+            if (t.IsA(one, u"OurGameAI.AICommandSerial") || t.IsA(one, u"OurGameAI.AICommandParallel"))
+                if (O* const found = PartOf(t, t.PartsOf(*one), kind))
+                    return found;
+        }
+        return nullptr;
+    }
+
+    void LeavesThrough(T& t)
+    {
+        O& one = t.Behaviour(u"SelectLeavePoint");
+        O *spots[3], *paths[3];
+        for (int i = 0; i < 3; i++)
+            spots[i] = &t.Spot({ 100.0f * float(i + 1), 0, 0 }, u"SHGameAI.AIAgentInteract"), paths[i] = &t.Make(u"SHGameAI.AIPath");
+        t.Points(u"AI_LeavePoints", { spots[0], spots[1], spots[2] });
+        t.Real(one, u"m_MinimalDistanceChangeForRecalculation") = 50;
+        const auto chosen = [&] { return KeptInMind(t.machine, t.state, *t.memory, t.Name(u"AI_ChosenLeavePoint")); };
+        const auto request = [&](int i) -> O& { return *t.At(one, u"m_PathRequests", i); };
+        const auto answer = [&](std::initializer_list<uint8_t> how) {
+            for (int i = 0; const uint8_t status : how)
+                t.In(request(i), u"m_Path") = paths[i], t.Byte(request(i++), u"m_Status") = status;
+        };
+        t.Begin(one), t.GoOn(one);
+        t.Expect(t.Count(one, u"m_PathRequests") == 3 && !chosen() && t.Byte(request(0), u"m_PathRequestType") == 1, "ways to all places through which one may leave");
+        answer({ 1, 1, 0 }), t.GoOn(one);
+        t.Expect(!chosen(), "until all are answered");
+        // Only the ways between these lengths count, as long as the enemy is that far away too. The second way makes a detour
+        t.Real(one, u"m_MinimalDistanceOfAPToExclude") = 150, t.Real(one, u"m_MaximalDistanceOfAPToInclude") = 450, t.Real(one, u"m_MaximalDistanceOfEnemyFromAPToInclude") = 1000;
+        t.Put(*paths[1], u"m_Points", { &t.Spot({ 0, 300, 0 }), &t.Spot({ 200, 300, 0 }) }), t.Way(*paths[1], u"m_Destination") = { 200, 0, 0 };
+        t.Way(*paths[0], u"m_Destination") = { 100, 0, 0 }, t.Way(*paths[2], u"m_Destination") = { 300, 0, 0 };
+        answer({ 1, 1, 1 }), t.GoOn(one);
+        t.Expect(chosen() == spots[2] && t.In(one, u"m_LastAP") == spots[2], "the only one that is neither too near nor too far");
+        // Nobody is that far away: any of them will do, but not the same again
+        t.Real(one, u"m_MaximalDistanceOfEnemyFromAPToInclude") = 200;
+        bool seen[3] = {};
+        for (int i = 0; i < 60; i++)
+        {
+            t.In(one, u"m_LastAP") = spots[2], t.GoOn(one);
+            for (int k = 0; k < 3; k++)
+                seen[k] = seen[k] || chosen() == spots[k];
+        }
+        t.Expect(seen[0] && seen[1] && !seen[2], "another one than before");
+        answer({ 2, 2, 2 }), t.GoOn(one);
+        t.Expect(!chosen(), "none that can be reached");
+        t.Way(*t.In(*t.body, u"m_Position"), u"m_Act") = { 0, 100, 0 }, t.GoOn(one);
+        t.Expect(t.Count(one, u"m_PathRequests") == 3 && t.Byte(request(0), u"m_Status") == 0, "somewhere else it asks again");
+        t.Points(u"AI_LeavePoints", { &t.enemy }), t.GoOn(one);
+        t.Expect(t.Count(one, u"m_PathRequests") == 0 && !KeptInMind(t.machine, t.state, *t.memory, t.Name(u"AI_LeavePoints")), "places that are none are forgotten");
+    }
+
+    void Meets(T& t)
+    {
+        O& one = t.Behaviour(u"GeneralNonCombatEnemyMet");
+        t.Begin(one), t.GoOn(one);
+        const auto known = [&] { return KeptInMind(t.machine, t.state, *t.memory, t.Name(u"AI_KnownEnemies")); };
+        const bool not_yet = !known();
+        t.Over(one, u"m_Command"), t.GoOn(one);
+        t.Expect(not_yet && known() && t.Count(*known(), u"m_Array") == 1 && t.At(*known(), u"m_Array", 0) == &t.enemy, "who has been met is known");
+        t.GoOn(one);
+        t.Expect(t.Count(*known(), u"m_Array") == 2, "even twice");
+    }
+
+    void Flees(T& t)
+    {
+        O& one = t.Behaviour(u"FlirtCombatFlee");
+        constexpr const char16_t* kZone = u"SHGameAI.SHAISphereOfInfluenceFleeZone";
+        O &near = t.Zone(kZone, { 50, 0, 0 }), &right = t.Zone(kZone, { -500, 0, 0 }), &far = t.Zone(kZone, { 5000, 0, 0 }), &other = t.Zone(u"SHGameAI.SHAISphereOfInfluence", { 400, 0, 0 });
+        t.Put(*t.me, u"m_PotencialSpheresOfInfluence", { &near, &right, &far, &other });
+        t.Real(one, u"m_MinimalDistanceOfNextZone") = 100, t.Real(one, u"m_MaximalDistanceOfNextZone") = 1000;
+        t.Prefers(Members(t.machine, *one.type, one.data), u"m_WeaponPreference", { { u"Kick", 1.0f }, { u"Run", 0.0f }, { u"Jump", 3.0f } });
+        int kicks = 0, others = 0;
+        bool all_right = true;
+        for (int i = 0; i < 200; i++)
+        {
+            t.Begin(one);
+            const std::vector<O*> given = t.Given();
+            O* const attack = PartOf(t, given, u"SHGameAI.SHAICommandAttack");
+            all_right = all_right && attack && t.In(*attack, u"m_Target") == &right && PartOf(t, given, u"SHGameAI.SHAICommandTurnAnimated");
+            if (attack)
+                (t.Of<ScriptName>(*attack, u"m_Weapon") == t.Name(u"Kick") ? kicks : others)++;
+        }
+        t.Expect(all_right && kicks > 25 && kicks < 75 && others == 200 - kicks, "they run to the zone that is neither near nor far, which is behind them, with the weapon that they prefer");
+        t.Put(*t.me, u"m_PotencialSpheresOfInfluence", { &far, &other }), t.Begin(one);
+        const std::vector<O*> given = t.Given();
+        O* const attack = PartOf(t, given, u"SHGameAI.SHAICommandAttack");
+        t.Expect(attack && t.In(*attack, u"m_Target") == &far && !PartOf(t, given, u"SHGameAI.SHAICommandTurnAnimated"), "or to any, straight ahead");
+    }
+
+    void StrikesAsPreferred(T& t)
+    {
+        O& one = t.Behaviour(u"GeneralCombatClose");
+        t.Near(), t.Real(one, u"m_DistAttack") = 100, t.Number(one, u"m_AttackChainMaximum", 3, 3);
+        const Members of(t.machine, *one.type, one.data);
+        InsertInArray(of.ElementOf(u"m_WeaponSetsPreference"), of.Get<ScriptArray>(u"m_WeaponSetsPreference"), 0, 2);
+        t.Prefers(of.InList(u"m_WeaponSetsPreference", 0), u"m_WeaponSet", { { u"Left", 1.0f } });
+        t.Prefers(of.InList(u"m_WeaponSetsPreference", 1), u"m_WeaponSet", { { u"Right", 1.0f }, { u"Never", 0.0f } });
+        t.Of<ScriptName>(one, u"m_GestureAfterAttackChain") = t.Name(u"Cheers");
+        t.Begin(one);
+        std::u16string blows;
+        std::string last;
+        for (int i = 0; i < 3; i++)
+        {
+            t.GoOn(one);
+            const std::vector<O*> given = t.Given();
+            O* const attack = PartOf(t, given, u"SHGameAI.SHAICommandAttack");
+            blows += attack ? std::u16string(t.world.Names().Text(t.Of<ScriptName>(*attack, u"m_Weapon"))) + u" " : u"- ";
+            last = given.empty() ? "" : t.Words(given[0]);
+            t.Over(one, u"m_CommandAttack"), t.Time(t.Real(*t.now, u"m_Time") + 1);
+        }
+        t.Expect(blows == u"Left Right Right " && last.starts_with("(Attack Gesture"), "one set of weapons for each blow, the last one for all others, and a gesture in the end");
+    }
+
+    void RunsAhead(T& t)
+    {
+        O& one = t.Behaviour(u"GeneralCombatClose");
+        t.Begin(one);
+        t.Way(t.foe, u"Velocity") = { 0, 50, 0 };
+        t.GoOn(one);
+        O* const request = t.In(one, u"m_RequestPathFinding");
+        t.Expect(request && IsNear(t.Way(*request, u"m_TargetPosition"), { 300, 100, 0 }, 1), "it runs to where the enemy will be");
+    }
+
+    void Circles(T& t)
+    {
+        O& one = t.Behaviour(u"GeneralCircleAroundEnemy");
+        t.Whole(one, u"m_PathGranularity") = 4, t.Value(one, u"m_DesiredDistanceFromEnemy", 200), t.Whole(one, u"m_MaximalNumberOfFailedRequest") = 1, t.Value(one, u"m_ChangeDirectionDelay", 100), t.Real(one, u"m_EnemyRepositionTolerance") = 10;
+        const auto request = [&] { return t.In(one, u"m_RequestPathFinding"); };
+        const auto answer = [&](uint8_t how) { t.Byte(*request(), u"m_Status") = how; };
+        t.Begin(one), t.Yes(one, u"m_LastMoveClockwise") = false, t.GoOn(one);
+        t.Expect(t.Count(one, u"m_PointsForReuse") == 4, "four points on the way around");
+        answer(2), t.GoOn(one);
+        t.Expect(t.Yes(one, u"m_LastMoveClockwise") && t.Whole(one, u"m_NumberOfLastFailedRequests") == 1 && t.Count(one, u"m_PointsForReuse") == 4 && t.Byte(one, u"m_Status") == T::kGoesOn, "no way there: the other way round, with the same points");
+        O& walked = t.Make(u"SHGameAI.AIPath");
+        for (int32_t i = 0; i < 4; i++)
+            Steps::Append(t.machine, walked, u"m_Points", t.At(one, u"m_PointsForReuse", i));
+        t.In(*request(), u"m_Path") = &walked, answer(1), t.GoOn(one);
+        t.Expect(!request() && t.In(one, u"m_ActualPath") == &walked && t.Whole(one, u"m_NumberOfLastFailedRequests") == 0, "it goes there");
+        t.Way(t.foe, u"Location") = { 300, 50, 0 }, t.GoOn(one);
+        t.Expect(request() && t.Count(one, u"m_PointsForReuse") == 8, "the enemy moves: other points than those of the way that it goes now");
+        answer(2), t.GoOn(one), answer(2), t.GoOn(one);
+        t.Expect(t.Byte(one, u"m_Status") == T::kEnds, "it gives up in the end");
+    }
+
+    void PatrolsOn(T& t)
+    {
+        O &one = t.Behaviour(u"Patrol"), &first = t.Spot({ 1000, 0, 0 }), &second = t.Spot({ 0, 1000, 0 });
+        t.Of<ScriptName>(one, u"m_PatrolPointsMemTag") = t.Name(u"Points");
+        O& points = t.Points(u"Points", { &first });
+        t.Begin(one), t.GoOn(one);
+        t.Expect(t.Given().size() == 1 && t.In(one, u"m_ActualPatrolPoint") == &first, "it goes to a point");
+        t.Put(points, u"m_Array", { &second }), t.GoOn(one);
+        t.Expect(t.Given().size() == 1 && t.In(one, u"m_ActualPatrolPoint") == &second, "which is none any more: to another one");
+        t.Over(one, u"m_Command"), t.Yes(*t.In(second, u"m_WrappedObject"), u"bPendingDelete") = true, t.GoOn(one);
+        t.Expect(t.Given().empty() && t.Count(points, u"m_Array") == 0, "one that is gone is taken out");
+        t.Expect(t.Refused([&] { t.GoOn(one); }, "no patrol points") && !KeptInMind(t.machine, t.state, *t.memory, t.Name(u"Points")), "an empty list is forgotten");
+    }
+
+    void FollowsZone(T& t)
+    {
+        O &one = t.Behaviour(u"FollowSphereOfInfluence"), &far = t.Zone(u"SHGameAI.SHAISphereOfInfluence", { 900, 0, 0 }), &middle = t.Zone(u"SHGameAI.SHAISphereOfInfluence", { 0, 600, 0 }), &near = t.Zone(u"SHGameAI.SHAISphereOfInfluence", { 0, 0, 400 });
+        t.Put(*t.me, u"m_SpheresOfInfluence", { &far, &middle, &near }), t.In(one, u"m_SphereOfInfluence") = t.Class(u"SHGameAI.SHAISphereOfInfluence");
+        t.Begin(one), t.GoOn(one);
+        t.Expect(IsNear(t.Way(one, u"m_LastTargetPosition"), { 0, 0, 400 }, 1), "to the nearest of three zones");
+    }
+
+    constexpr void (*kMore[])(T&) = { LeavesThrough, Meets, Flees, StrikesAsPreferred, RunsAhead, Circles, PatrolsOn, FollowsZone };
+}
+
 int main()
 {
     int failures = 0;
+    for (const auto more : kMore)
+        try
+        {
+            Test t;
+            more(t);
+            failures += t.failures;
+        }
+        catch (const std::exception& e)
+        {
+            std::printf("FAIL: %s\n", e.what());
+            failures++;
+        }
     for (const auto& [kind, prepare, turns, does] : kAll)
         try
         {

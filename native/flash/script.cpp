@@ -7,6 +7,7 @@
 #include <bit>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <utility>
 
@@ -15,9 +16,8 @@ namespace Native::Flash
     namespace
     {
         constexpr double kNoNumber = std::numeric_limits<double>::quiet_NaN();
-        constexpr double kEndless = std::numeric_limits<double>::infinity();
-        constexpr uint32_t kDeepest = 255; // calls within calls, as Flash allows
-        uint64_t g_order = 0;
+        constexpr std::initializer_list<const char16_t*> kOfAll = { u"__proto__", u"__constructor__", u"constructor" }; // every object has them in the original
+        constexpr uint32_t kDeepest = 256; // calls within calls, with the code of the frame
 
         std::u16string Wide(std::string_view text) { return { text.begin(), text.end() }; }
 
@@ -54,25 +54,132 @@ namespace Native::Flash
         }
     }
 
+    // ---- Members ----
+
+    uint32_t Members::Hash(const std::u16string& name)
+    {
+        uint32_t hash = 5381;
+        const auto add = [&](uint32_t c) { hash = hash * 33 ^ (c >= 'A' && c <= 'Z' ? c + 32 : c); };
+        for (size_t i = name.size(); i-- > 0;) // the bytes of UTF-8, from the last one
+        {
+            const uint32_t c = name[i];
+            if (c < 0x80)
+                add(c);
+            else
+            {
+                add(0x80 | (c & 0x3F));
+                if (c < 0x800)
+                    add(0xC0 | c >> 6);
+                else
+                    add(0x80 | (c >> 6 & 0x3F)), add(0xE0 | c >> 12);
+            }
+        }
+        return hash;
+    }
+    int32_t Members::At(const std::u16string& name, uint32_t hash) const
+    {
+        if (m_places.empty())
+            return -1;
+        const uint32_t mask = uint32_t(m_places.size()) - 1;
+        int32_t at = int32_t(hash & mask);
+        if (m_places[size_t(at)].next == kFree || (m_places[size_t(at)].hash & mask) != uint32_t(at))
+            return -1;
+        while (at >= 0 && (m_places[size_t(at)].hash != hash || m_places[size_t(at)].member->name != name))
+            at = m_places[size_t(at)].next;
+        return at;
+    }
+    Members::Member* Members::Find(const std::u16string& name) const
+    {
+        const int32_t at = At(name, Hash(name));
+        return at < 0 || m_places[size_t(at)].held ? nullptr : m_places[size_t(at)].member.get();
+    }
+    Members::Place& Members::Insert(std::unique_ptr<Member> member, uint32_t hash, bool held)
+    {
+        if (m_places.empty())
+            m_places.resize(8);
+        else if (m_count * 5 > m_places.size() * 4)
+        {
+            std::vector<Place> before(m_places.size() * 2);
+            std::swap(before, m_places), m_count = 0;
+            for (Place& one : before)
+                if (one.next != kFree)
+                    Insert(std::move(one.member), one.hash, one.held);
+        }
+        m_count++;
+        const uint32_t mask = uint32_t(m_places.size()) - 1, at = hash & mask;
+        Place& here = m_places[at];
+        int32_t next = kLast;
+        if (here.next != kFree)
+        {
+            uint32_t free = at;
+            while (m_places[free].next != kFree)
+                free = (free + 1) & mask;
+            if ((here.hash & mask) == at)
+                next = int32_t(free);
+            else
+            {
+                uint32_t before = here.hash & mask;
+                while (m_places[before].next != int32_t(at))
+                    before = uint32_t(m_places[before].next);
+                m_places[before].next = int32_t(free);
+            }
+            m_places[free] = std::move(here);
+        }
+        here.next = next, here.hash = hash, here.held = held, here.member = std::move(member);
+        return here;
+    }
+    Property& Members::Add(const std::u16string& name)
+    {
+        const uint32_t hash = Hash(name);
+        if (const int32_t at = At(name, hash); at >= 0)
+                    {
+            Place& one = m_places[size_t(at)];
+            if (std::exchange(one.held, false))
+                one.member->property.flags = Property::Hidden;
+            return one.member->property;
+        }
+        return Insert(std::make_unique<Member>(Member{ name, {} }), hash, false).member->property;
+    }
+    void Members::Erase(const std::u16string& name)
+    {
+        const uint32_t hash = Hash(name);
+        int32_t at = At(name, hash);
+        if (at < 0)
+            return;
+        int32_t before = int32_t(hash & (uint32_t(m_places.size()) - 1));
+        if (before != at)
+        {
+            while (m_places[size_t(before)].next != at)
+                before = m_places[size_t(before)].next;
+            m_places[size_t(before)].next = m_places[size_t(at)].next;
+        }
+        else if (const int32_t next = m_places[size_t(at)].next; next >= 0) // the next one comes here
+            m_places[size_t(at)] = std::move(m_places[size_t(next)]), at = next;
+        m_places[size_t(at)] = {}, m_count--;
+    }
+    void Members::Hold(std::initializer_list<const char16_t*> names)
+    {
+        for (const char16_t* const name : names)
+            if (const uint32_t hash = Hash(name); At(name, hash) < 0)
+                Insert(std::make_unique<Member>(Member{ name, {} }), hash, true);
+    }
+
     void Object::Mark(Marker& marker)
     {
         marker(parent);
-        for (auto& [name, property] : own)
-            marker(property.value), marker(property.getter), marker(property.setter);
+        own.Each([&](const Members::Member& one) { marker(one.property.value), marker(one.property.getter), marker(one.property.setter); });
         for (Object* const one : interfaces)
             marker(one);
     }
     Property* Object::Own(const std::u16string& name)
     {
-        const auto one = own.find(name);
-        return one == own.end() ? nullptr : &one->second;
+        Members::Member* const one = own.Find(name);
+        return one ? &one->property : nullptr;
     }
     void Object::Put(const std::u16string& name, Value value, uint8_t flags)
     {
-        const auto [one, is_new] = own.try_emplace(name);
-        if (is_new)
-            one->second.order = ++g_order;
-        one->second.value = std::move(value), one->second.flags = flags;
+        Property& one = own.Add(name);
+        one.value = std::move(value), one.flags = flags;
     }
 
     void Function::Mark(Marker& marker)
@@ -134,19 +241,19 @@ namespace Native::Flash
     Object* Machine::MakeObject()
     {
         Object* const one = Make<Object>();
-        one->parent = object_prototype;
+        one->parent = object_prototype, one->own.Hold(kOfAll);
         return one;
     }
     List* Machine::MakeList(std::vector<Value> values)
     {
         List* const one = Make<List>();
-        one->parent = list_prototype, one->values = std::move(values);
+        one->parent = list_prototype, one->values = std::move(values), one->own.Hold(kOfAll);
         return one;
     }
     Function* Machine::MakeFunction(NativeCode code)
     {
         Function* const one = Make<Function>();
-        one->parent = function_prototype, one->native = std::move(code);
+        one->parent = function_prototype, one->native = std::move(code), one->own.Hold(kOfAll);
         return one;
     }
     Function* Machine::MakeClass(Object* in, const std::u16string& name, NativeCode code, Object* of)
@@ -154,7 +261,7 @@ namespace Native::Flash
         Function* const one = MakeFunction(std::move(code));
         Object* const prototype = Make<Object>();
         prototype->parent = of ? of : object_prototype;
-        prototype->Put(u"constructor", one, Property::Hidden);
+        prototype->own.Hold({ u"__proto__" }), prototype->Put(u"constructor", one, Property::Hidden);
         one->Put(u"prototype", prototype, Property::Hidden);
         in->Put(name, one, Property::Hidden);
         return one;
@@ -201,11 +308,11 @@ namespace Native::Flash
             return u"0";
         if (base != 10)
         {
+            // Less than nothing looks as its 32 bits do
             std::u16string out;
-            const bool minus = v < 0;
-            for (uint64_t left = uint64_t(std::min(std::fabs(v), 9.0e18)); left || out.empty(); left /= uint64_t(base))
-                out.insert(out.begin(), u"0123456789abcdefghijklmnopqrstuvwxyz"[left % uint64_t(base)]);
-            return minus ? u"-" + out : out;
+            for (uint32_t left = uint32_t(int32_t(std::clamp(v, -2147483648.0, 2147483647.0))); left || out.empty(); left /= uint32_t(base))
+                out.insert(out.begin(), u"0123456789abcdef"[left % uint32_t(base)]);
+            return out;
         }
         // Fourteen digits as the original ("%.14g"), without the zeros at their end
         char raw[64];
@@ -236,37 +343,58 @@ namespace Native::Flash
         return Wide(out);
     }
 
+    double Machine::ReadDecimal(const std::u16string& text, size_t& at)
+    {
+        size_t i = at;
+        std::string s;
+        const auto now = [&] { return i < text.size() && text[i] < 128 ? char(text[i]) : char(0); };
+        const auto digits = [&] { const size_t before = i; while (now() >= '0' && now() <= '9') s.push_back(now()), i++; return i > before; };
+        while (now() == ' ' || (now() >= '\t' && now() <= '\r'))
+            i++;
+        if (now() == '-' || now() == '+')
+            s.push_back(now()), i++;
+        bool any = digits();
+        if (now() == '.')
+            s.push_back('.'), i++, any |= digits();
+        if (!any)
+            return 0;
+        at = i;
+        if (const size_t length = s.size(); now() == 'e' || now() == 'E')
+        {
+            s.push_back('e'), i++;
+            if (now() == '-' || now() == '+')
+                s.push_back(now()), i++;
+            digits() ? void(at = i) : s.resize(length);
+        }
+        return std::strtod(s.c_str(), nullptr); // endless if it is too large
+    }
     double Machine::ParseNumber(const std::u16string& text)
     {
-        std::string s;
-        for (const char16_t c : text)
-        {
-            if (c > 127)
-                return kNoNumber;
-            s.push_back(char(c));
-        }
-        const char* const spaces = " \t\r\n";
-        const size_t from = s.find_first_not_of(spaces);
-        if (from == std::string::npos)
+        if (text.empty())
             return kNoNumber;
-        s = s.substr(from, s.find_last_not_of(spaces) + 1 - from);
-        if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
-        {
+        const auto whole = [&](size_t from, uint32_t base) { // as many bits as there are, or no number
             uint64_t v = 0;
-            const auto r = std::from_chars(s.data() + 2, s.data() + s.size(), v, 16);
-            return r.ec == std::errc() && r.ptr == s.data() + s.size() ? double(int32_t(uint32_t(v))) : kNoNumber;
-        }
-        if (s == "Infinity" || s == "+Infinity")
-            return kEndless;
-        if (s == "-Infinity")
-            return -kEndless;
-        const bool plus = s[0] == '+';
-        const char* const begin = s.data() + plus;
-        if (begin == s.data() + s.size() || (*begin != '-' && *begin != '.' && (*begin < '0' || *begin > '9')) || (plus && *begin == '-'))
-            return kNoNumber;
+            for (size_t i = from; i < text.size(); i++)
+            {
+                const char16_t c = text[i];
+                const uint32_t digit = c >= u'0' && c <= u'9' ? c - u'0' : (c | 32) >= u'a' && (c | 32) <= u'f' ? (c | 32) - u'a' + 10 : 99;
+                if (digit >= base)
+                    return kNoNumber;
+                v = std::min<uint64_t>(v * base + digit, 0xFFFFFFFF);
+            }
+            return double(int32_t(uint32_t(v)));
+        };
+        if (text.size() > 2 && text[0] == u'0' && (text[1] == u'x' || text[1] == u'X'))
+            return whole(2, 16);
+        // The sign is for itself: behind it may come spaces and another one, or nothing at all
+        const bool minus = text[0] == u'-', has_sign = minus || text[0] == u'+';
+        size_t at = has_sign;
         double v = 0;
-        const auto r = std::from_chars(begin, s.data() + s.size(), v);
-        return r.ec == std::errc() && r.ptr == s.data() + s.size() ? v : kNoNumber;
+        if (at < text.size() && text[at] == u'0' && !std::isnan(whole(at, 8)))
+            v = whole(at, 8), at = text.size();
+        else
+            v = ReadDecimal(text, at);
+        return at == text.size() ? minus ? -v : v : kNoNumber;
     }
 
     Value Machine::ToSimple(const Value& v, bool number)
@@ -274,14 +402,12 @@ namespace Native::Flash
         Object* const object = v.AsObject();
         if (!object)
             return v;
-        for (const bool as_number : { number, !number })
-        {
-            Value method;
-            if (Find(object, as_number ? u"valueOf" : u"toString", method) && method.AsObject())
-                if (const Value r = Run(method, v, {}); r.kind != Value::Thing)
-                    return r;
-        }
-        return {};
+        if (object->IsGone())
+            return u"";
+        Value method;
+        if (number) // what has no number stays what it is
+            return Find(object, u"valueOf", method) && method.AsObject() ? Run(method, v, {}) : v;
+        return Find(object, u"toString", method) ? Run(method, v, {}) : Value();
     }
     double Machine::ToNumber(const Value& v)
     {
@@ -290,7 +416,7 @@ namespace Native::Flash
         case Value::Bool:
         case Value::Number: return v.number;
         case Value::Text: return ParseNumber(*v.text);
-        case Value::Thing: return dynamic_cast<Function*>(v.object) ? kNoNumber : ToNumber(ToSimple(v, true));
+        case Value::Thing: { const Value simple = ToSimple(v, true); return simple.kind == Value::Thing ? kNoNumber : ToNumber(simple); }
         default: return kNoNumber;
         }
     }
@@ -309,7 +435,7 @@ namespace Native::Flash
         case Value::Bool: return v.number != 0;
         case Value::Number: return v.number != 0 && !std::isnan(v.number);
         case Value::Text: return !v.text->empty();
-        case Value::Thing: return true;
+        case Value::Thing: return !v.object->IsGone();
         default: return false;
         }
     }
@@ -324,10 +450,20 @@ namespace Native::Flash
         case Value::Text: return *v.text;
         case Value::Thing: break;
         }
+        if (v.object->IsGone())
+            return u"";
         if (const std::u16string path = stage ? stage->PathOf(v.object) : u""; !path.empty())
             return path;
-        const Value simple = ToSimple(v, false);
-        return simple.IsUndefined() ? dynamic_cast<Function*>(v.object) ? u"[type Function]" : u"[type Object]" : ToText(simple);
+        Value simple = v;
+        for (uint32_t steps = 0; simple.kind == Value::Thing; simple = ToSimple(simple, false))
+        {
+            Value method;
+            if (++steps > 255) // one that says itself
+                return u"undefined";
+            if (!Find(simple.object, u"toString", method))
+                return u"[object Object]";
+        }
+        return ToText(simple);
     }
     Object* Machine::ToObject(const Value& v)
     {
@@ -357,6 +493,8 @@ namespace Native::Flash
     {
         if (a.kind == b.kind)
             return AreSame(a, b);
+        if ((a.AsObject() && a.object->IsGone()) || (b.AsObject() && b.object->IsGone()))
+            return false;
         if (a.IsEmpty() || b.IsEmpty())
             return a.IsEmpty() && b.IsEmpty();
         if (a.kind == Value::Bool)
@@ -382,7 +520,7 @@ namespace Native::Flash
     {
         Object* const object = v.AsObject();
         Object* const prototype = cls.AsObject() ? Get(cls, u"prototype").AsObject() : nullptr;
-        if (!object || !prototype)
+        if (!object || !prototype || object->IsGone())
             return false;
         uint32_t steps = 0;
         for (Object* at = object->parent; at && ++steps < 256; at = at->parent)
@@ -434,7 +572,7 @@ namespace Native::Flash
         Value out;
         switch (of.kind)
         {
-        case Value::Thing: Find(of.object, name, out); break;
+        case Value::Thing: of.object->IsGone() || Find(of.object, name, out); break;
         case Value::Text:
             if (name == u"length")
                 return double(of.text->size());
@@ -451,7 +589,7 @@ namespace Native::Flash
         Object* object = of.AsObject();
         if (const Super* const super = object ? dynamic_cast<Super*>(object) : nullptr)
             object = super->self.AsObject();
-        if (!object)
+        if (!object || object->IsGone())
             return;
         if (name == u"__proto__")
         {
@@ -483,7 +621,7 @@ namespace Native::Flash
                 return;
             }
         }
-        object->Put(name, v);
+        object->own.Add(name).value = v;
     }
     bool Machine::Has(Object* of, const std::u16string& name)
     {
@@ -492,32 +630,34 @@ namespace Native::Flash
     }
     bool Machine::Delete(Object* of, const std::u16string& name)
     {
+        if (List* const list = dynamic_cast<List*>(of)) // the others keep their places
+            if (const int64_t i = IndexOf(name); i >= 0 || name == u"length")
+            {
+                if (i >= 0 && size_t(i) < list->values.size())
+                    list->values[size_t(i)] = {};
+                return true;
+            }
         const Property* const one = of ? of->Own(name) : nullptr;
         if (!one || one->flags & Property::Kept)
             return false;
-        return of->own.erase(name), true;
+        return of->own.Erase(name), true;
     }
     std::vector<std::u16string> Machine::Names(Object* of)
     {
+        // The original lays all on the stack and takes the last one first: a name that is also in a prototype comes twice
         std::vector<std::u16string> all;
-        std::unordered_map<std::u16string, bool> seen;
         uint32_t steps = 0;
         for (Object* at = of; at && ++steps < 256; at = at->parent)
         {
             std::vector<std::u16string> special;
             at->NamesOf(*this, special);
-            for (std::u16string& name : special)
-                if (seen.insert({ name, true }).second)
-                    all.push_back(std::move(name));
-            std::vector<std::pair<uint64_t, const std::u16string*>> names;
-            for (const auto& [name, property] : at->own)
-                if (seen.insert({ name, true }).second && !(property.flags & Property::Hidden))
-                    names.push_back({ property.order, &name });
-            std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-            for (const auto& [order, name] : names)
-                all.push_back(*name);
+            if (at->AreSpecialFirst())
+                all.insert(all.end(), special.rbegin(), special.rend());
+            at->own.Each([&](const Members::Member& one) { if (!(one.property.flags & Property::Hidden)) all.push_back(one.name); });
+            if (!at->AreSpecialFirst())
+                all.insert(all.end(), special.rbegin(), special.rend());
         }
-        return all;
+        return std::reverse(all.begin(), all.end()), all;
     }
 
     // ---- Running a movie's code ----
@@ -542,10 +682,19 @@ namespace Native::Flash
                 return {};
             Value v = std::move(m_stack.back());
             m_stack.pop_back();
+            // Scripts know a clip by its path: after it is gone, they mean what is there now
+            if (v.kind == Value::Thing && v.object->IsGone() && m.stage)
+                if (Object* const now = m.stage->Present(v.object))
+                    return now;
             return v;
         }
         void Push(Value v) { m_stack.push_back(std::move(v)); }
         double PopNumber() { return m.ToNumber(Pop()); }
+        Value Sum(const Value& x, const Value& y)
+        {
+            const Value b = m.ToSimple(y, true), a = m.ToSimple(x, true);
+            return a.IsText() || b.IsText() ? Value(m.ToText(a) + m.ToText(b)) : Value(m.ToNumber(a) + m.ToNumber(b));
+        }
         std::u16string PopText() { return m.ToText(Pop()); }
         std::vector<Value> PopValues()
         {
@@ -575,6 +724,9 @@ namespace Native::Flash
             return out = self, true;
         if (name == u"_global")
             return out = m.global, true;
+        if (m.stage && m_clip && name.find_first_of(u"./:") != std::u16string::npos) // a thing on the stage comes before a variable
+            if (Object* const thing = m.stage->Child(m_clip, name))
+                return out = thing, true;
         const size_t dot = name.find_last_of(u".:");
         if (dot != std::u16string::npos && dot)
         {
@@ -608,7 +760,10 @@ namespace Native::Flash
             if (name == u"_root")
                 return out = m.stage->Root(m_clip), true;
             if (name.starts_with(u"_level") && name.size() > 6)
-                return out = m.stage->Level(int32_t(IndexOf(name.substr(6)))), true;
+            {
+                Object* const level = m.stage->Level(int32_t(IndexOf(name.substr(6))));
+                return out = level ? Value(level) : Value(), true;
+            }
         }
         return m.Find(m.global, name, out, home);
     }
@@ -663,7 +818,7 @@ namespace Native::Flash
         Object* home = nullptr;
         switch (of.kind)
         {
-        case Value::Thing: m.Find(of.object, word, function, &home); break;
+        case Value::Thing: of.object->IsGone() || m.Find(of.object, word, function, &home); break;
         case Value::Text: m.Find(m.text_prototype, word, function, &home, &of); break;
         case Value::Number: m.Find(m.number_prototype, word, function, &home, &of); break;
         case Value::Bool: m.Find(m.bool_prototype, word, function, &home, &of); break;
@@ -846,16 +1001,8 @@ namespace Native::Flash
                 Push(v.AsObject() ? v.object->KindName() : kNames[v.kind]);
                 break;
             }
-            case 0x45: { const Value v = Pop(); const std::u16string path = v.AsObject() ? m.stage->PathOf(v.object) : u""; Push(path.empty() ? Value() : Value(path)); break; }
-            case 0x47:
-            {
-                const Value b = m.ToSimple(Pop(), true), a = m.ToSimple(Pop(), true);
-                if (a.IsText() || b.IsText())
-                    Push(m.ToText(a) + m.ToText(b));
-                else
-                    Push(m.ToNumber(a) + m.ToNumber(b));
-                break;
-            }
+            case 0x45: { const Value v = Pop(); const std::u16string path = v.AsObject() && !v.object->IsGone() ? m.stage->PathOf(v.object) : u""; Push(path.empty() ? Value() : Value(path)); break; }
+            case 0x47: { const Value b = Pop(), a = Pop(); Push(Sum(a, b)); break; }
             case 0x48: { const Value b = Pop(), a = Pop(); Push(m.IsLess(a, b)); break; }
             case 0x49: { const Value b = Pop(), a = Pop(); Push(m.AreEqual(a, b)); break; }
             case 0x4A: Push(PopNumber()); break;
@@ -864,7 +1011,7 @@ namespace Native::Flash
             case 0x4D: { const Value b = Pop(), a = Pop(); Push(b), Push(a); break; }
             case 0x4E: { const std::u16string name = PopText(); const Value of = Pop(); Push(m.Get(of, name)); break; }
             case 0x4F: { const Value v = Pop(); const std::u16string name = PopText(); m.Set(Pop(), name, v); break; }
-            case 0x50: Push(PopNumber() + 1); break;
+            case 0x50: Push(Sum(Pop(), 1)); break; // a text gets a 1 at its end
             case 0x51: Push(PopNumber() - 1); break;
             case 0x52: CallMethod(); break;
             case 0x53:
@@ -874,8 +1021,9 @@ namespace Native::Flash
                 const std::u16string word = name.IsEmpty() ? u"" : m.ToText(name);
                 const Value cls = word.empty() ? of : m.Get(of, word);
                 if (!cls.AsObject())
-                    m.unknown[u"new ." + word]++;
-                Push(m.New(cls, values));
+                    m.unknown[u"new ." + word]++, Push(m.MakeObject()); // the original has something here
+                else
+                    Push(m.New(cls, values));
                 break;
             }
             case 0x54: { const Value cls = Pop(); Push(m.IsA(Pop(), cls)); break; }
@@ -883,7 +1031,7 @@ namespace Native::Flash
             {
                 const Value of = Pop();
                 Push(Value::Nothing());
-                const std::vector<std::u16string> names = m.Names(of.AsObject());
+                const std::vector<std::u16string> names = of.AsObject() && of.object->IsGone() ? std::vector<std::u16string>() : m.Names(of.AsObject());
                 for (size_t i = names.size(); i-- > 0;)
                     Push(names[i]);
                 break;
@@ -891,9 +1039,9 @@ namespace Native::Flash
             case 0x60: whole([](int32_t a, int32_t b) { return a & b; }); break;
             case 0x61: whole([](int32_t a, int32_t b) { return a | b; }); break;
             case 0x62: whole([](int32_t a, int32_t b) { return a ^ b; }); break;
-            case 0x63: whole([](int32_t a, int32_t b) { return int32_t(uint32_t(a) << (b & 31)); }); break;
-            case 0x64: whole([](int32_t a, int32_t b) { return a >> (b & 31); }); break;
-            case 0x65: whole([](int32_t a, int32_t b) { return uint32_t(a) >> (b & 31); }); break;
+            case 0x63: whole([](int32_t a, int32_t b) { return b & 32 ? 0 : int32_t(uint32_t(a) << (b & 31)); }); break; // as the original's processor moves bits
+            case 0x64: whole([](int32_t a, int32_t b) { return a >> (b & 32 ? 31 : b & 31); }); break;
+            case 0x65: whole([](int32_t a, int32_t b) { return b & 32 ? 0 : int32_t(uint32_t(a) >> (b & 31)); }); break;
             case 0x66: { const Value b = Pop(), a = Pop(); Push(Machine::AreSame(a, b)); break; }
             case 0x67: { const Value b = Pop(), a = Pop(); Push(m.IsLess(b, a)); break; }
             case 0x69: // class … extends
@@ -971,7 +1119,7 @@ namespace Native::Flash
         if (!function)
             return {};
         if (m_depth >= kDeepest)
-            throw ScriptError("a movie's code calls itself without an end");
+            return {}; // the call is left out, and the code goes on after it
         struct Deeper
         {
             uint32_t& depth;
@@ -1018,7 +1166,10 @@ namespace Native::Flash
         if (script.flags & kRoot)
             put(stage && function->clip ? Value(stage->Root(function->clip)) : Value());
         if (script.flags & kParent)
-            put(stage && function->clip ? Value(stage->Parent(function->clip)) : Value());
+            {
+            Object* const parent = stage && function->clip ? stage->Parent(function->clip) : nullptr;
+            put(parent ? Value(parent) : Value());
+        }
         if (script.flags & kGlobal)
             put(global);
         for (size_t i = 0; i < script.parameters.size(); i++)
@@ -1065,7 +1216,11 @@ namespace Native::Flash
             maker = above ? dynamic_cast<Function*>(above->value.AsObject()) : maker->native ? nullptr : maker;
         }
         Object* const object = maker && maker->make ? maker->make(*this) : Make<Object>();
-        object->parent = prototype;
+        object->parent = prototype, object->own.Hold({ u"__proto__" });
+        if (!dynamic_cast<Boxed*>(object))
+            object->own.Hold({ u"__constructor__" });
+        if (prototype && prototype->Own(u"constructor") && !dynamic_cast<Boxed*>(object))
+            object->own.Hold({ u"constructor" });
         if (cls->native)
         {
             Call call{ *this, object, values, true };

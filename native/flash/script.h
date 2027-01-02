@@ -66,7 +66,48 @@ namespace Native::Flash
         Value value;
         Function *getter = nullptr, *setter = nullptr; // of `addProperty`
         uint8_t flags = 0;
-        uint64_t order = 0; // they are gone through from the newest to the oldest
+    };
+
+    // The members of an object by their names. `for … in` goes through them as they lie in the original's table, so this one is filled, grows and is emptied
+    // in the same way: eight places at first and twice as many when four fifths are taken; who finds their place taken by one that belongs there moves it to
+    // the next free place, and one that doesn't belong there has to go.
+    class Members
+    {
+    public:
+        struct Member
+        {
+            std::u16string name;
+            Property property;
+        };
+
+        Member* Find(const std::u16string& name) const;
+        Property& Add(const std::u16string& name); // the one that is there, or a new one; one that was only held is a hidden one
+        void Erase(const std::u16string& name);
+        // Members that only the original keeps among the others. They take a place, and nobody finds them
+        void Hold(std::initializer_list<const char16_t*> names);
+        template <typename T>
+        void Each(T&& with) const // as they lie
+        {
+            for (const Place& one : m_places)
+                if (one.next != kFree && !one.held)
+                    with(*one.member);
+        }
+
+    private:
+        static constexpr int32_t kFree = -2, kLast = -1;
+        struct Place
+        {
+            int32_t next = kFree; // the next of those that belong to the same place
+            uint32_t hash = 0;
+            bool held = false;
+            std::unique_ptr<Member> member;
+        };
+        static uint32_t Hash(const std::u16string& name);
+        int32_t At(const std::u16string& name, uint32_t hash) const; // or -1
+        Place& Insert(std::unique_ptr<Member> member, uint32_t hash, bool held);
+
+        std::vector<Place> m_places;
+        uint32_t m_count = 0;
     };
 
     class Marker // finds what is still in use
@@ -90,17 +131,18 @@ namespace Native::Flash
         // What the object itself knows by a name, before its properties: the length of a list, the place of a clip
         virtual bool GetSpecial(Machine&, const std::u16string&, Value&) { return false; }
         virtual bool SetSpecial(Machine&, const std::u16string&, const Value&) { return false; }
-        virtual void NamesOf(Machine&, std::vector<std::u16string>&) {} // the special ones that `for … in` finds
+        virtual void NamesOf(Machine&, std::vector<std::u16string>&) {} // the special ones that `for … in` finds, the last one first
         virtual void Mark(Marker& marker);
         virtual const char16_t* KindName() const { return u"object"; } // of `typeof`
         virtual Value Simple() const { return {}; }                    // of a number, text or bool in an object
-        virtual bool IsGone() const { return false; }                  // a clip that was removed
+        virtual bool IsGone() const { return false; }                  // a clip that was removed: an empty text, without members
+        virtual bool AreSpecialFirst() const { return false; }         // `for … in`: NamesOf lie below the members
 
         Property* Own(const std::u16string& name);
         void Put(const std::u16string& name, Value value, uint8_t flags = 0);
 
         Object* parent = nullptr; // __proto__
-        std::unordered_map<std::u16string, Property> own;
+        Members own;
         std::vector<Object*> interfaces;
         uint32_t mark = 0;
     };
@@ -165,6 +207,8 @@ namespace Native::Flash
         virtual Object* Level(int32_t number) = 0;
         virtual Object* Target(Object* clip, const std::u16string& path) = 0;
         virtual std::u16string PathOf(Object* clip) = 0; // empty if it is no clip
+        virtual Object* Present(Object* gone) = 0;        // what is now where a clip was that is gone, or null
+        virtual Object* Child(Object* from, const std::u16string& path) = 0; // as Target, but only of things on the stage
         virtual void GetUrl(const std::u16string& url, const std::u16string& target) = 0;
     };
 
@@ -209,7 +253,9 @@ namespace Native::Flash
         Value IsLess(const Value& a, const Value& b);
         bool IsA(const Value& v, const Value& cls);
         static std::u16string NumberText(double v, int base = 10);
-        static double ParseNumber(const std::u16string& text);
+        static double ParseNumber(const std::u16string& text); // as Number(text) reads it
+        // The number that begins at `at`, after spaces; `at` is then where it ends, or stays if there is none
+        static double ReadDecimal(const std::u16string& text, size_t& at);
 
         // ---- Members ----
         Value Get(const Value& of, const std::u16string& name);

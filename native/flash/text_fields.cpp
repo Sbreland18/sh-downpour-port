@@ -190,14 +190,12 @@ namespace Native::Flash
             const char16_t c = text[i];
             if (c == u'\r' || c == u'\n')
             {
-                if (c == u'\r' && i + 1 < text.size() && text[i + 1] == u'\n')
-                    i++;
                 paragraphs.push_back({ {}, usual_paragraph });
             }
             else
                 Add(paragraphs.back(), c, usual);
         }
-        caret = selected_from = std::min(caret, Length()), Changed();
+        Changed();
     }
     void Field::SetHtml(const std::u16string& given)
     {
@@ -223,12 +221,19 @@ namespace Native::Flash
         {
             if (text[i] != u'<')
             {
-                char16_t c = text[i] == u'&' ? ReadEntity(text, i) : text[i++];
+                const bool raw = text[i] != u'&';
+                char16_t c = raw ? text[i++] : ReadEntity(text, i);
+                if (raw && condenses && IsSpace(c)) // all of them together are one space, and none between two paragraphs
+                {
+                    while (i < text.size() && IsSpace(text[i]))
+                        i++;
+                    if (ended)
+                        continue;
+                    c = u' ';
+                }
                 if (c == u'\r' || c == u'\n')
                 {
-                    if (c == u'\r' && i < text.size() && text[i] == u'\n')
-                        i++;
-                    begin(), paragraphs.push_back({ {}, paragraph });
+                    begin(), paragraphs.back().blank = look, paragraphs.push_back({ {}, paragraph }); // both for the two of \r\n, as in the original
                     continue;
                 }
                 begin(), Add(paragraphs.back(), c, look);
@@ -240,20 +245,21 @@ namespace Native::Flash
                 if (one == tag.with.end() || one->second.empty())
                     return now;
                 const double v = Machine::ParseNumber(one->second);
-                return std::isnan(v) ? now : one->second[0] == u'+' || (one->second[0] == u'-' && std::u16string_view(name) == u"size") ? now + float(v) : float(v);
+                return std::isnan(v) || (v <= 0 && std::u16string_view(name) == u"size") ? now : float(v); // "+3" is 3, and not 3 more
             };
             if (tag.closes)
             {
                 const auto one = std::find_if(open.rbegin(), open.rend(), [&](const Open& o) { return o.name == tag.name; });
-                if (one != open.rend())
-                    look = one->look, paragraph = one->paragraph, open.erase(std::prev(one.base()), open.end());
+                if (one == open.rend())
+                    continue;
+                look = one->look, paragraph = one->paragraph, open.erase(std::prev(one.base()), open.end());
                 if (tag.name == u"p" || tag.name == u"li")
                     begin(), ended = true;
                 continue;
             }
             if (tag.name == u"br" || tag.name == u"sbr")
             {
-                begin(), paragraphs.push_back({ {}, paragraph });
+                begin(), paragraphs.back().blank = look, paragraphs.push_back({ {}, paragraph });
                 continue;
             }
             if (tag.name == u"img")
@@ -270,11 +276,14 @@ namespace Native::Flash
             if (tag.name == u"p" || tag.name == u"li")
             {
                 begin();
-                if (!paragraphs.back().runs.empty())
+                const bool goes_on = !paragraphs.back().runs.empty(), begins = goes_on && (tag.name == u"li" || std::any_of(open.begin(), open.end() - !tag.alone, [](const Open& o) { return o.name == u"p"; }));
+                if (begins) // <p> itself begins one only within another <p>
                     paragraphs.push_back({ {}, paragraph });
                 if (const auto align = tag.with.find(u"align"); align != tag.with.end())
                     paragraph.align = uint8_t(std::max(OneOf(kAligns, align->second), 0));
-                paragraph.bullet = tag.name == u"li", paragraphs.back().look = paragraph;
+                paragraph.bullet = tag.name == u"li";
+                if (!goes_on || begins)
+                    paragraphs.back().look = paragraph;
             }
             else if (tag.name == u"font")
             {
@@ -298,12 +307,19 @@ namespace Native::Flash
             {
                 paragraph.left = number(u"leftmargin", paragraph.left), paragraph.right = number(u"rightmargin", paragraph.right), paragraph.indent = number(u"indent", paragraph.indent);
                 paragraph.block_indent = number(u"blockindent", paragraph.block_indent), paragraph.leading = number(u"leading", paragraph.leading), paragraph.spaced |= tag.with.contains(u"leading");
+                for (int32_t bit = 1; const char16_t* const name : { u"leftmargin", u"rightmargin", u"indent", u"blockindent" })
+                    paragraph.given |= tag.with.contains(name) ? uint8_t(bit) : uint8_t(0), bit *= 2;
                 if (paragraphs.back().runs.empty())
                     paragraphs.back().look = paragraph;
             }
         }
-        closed = ended && std::any_of(paragraphs.begin(), paragraphs.end(), [](const Paragraph& one) { return !one.runs.empty(); });
-        caret = selected_from = std::min(caret, Length()), Changed();
+        closed = ended;
+        Changed();
+    }
+    static std::u16string SixPlaces(float v)
+    {
+        char text[64];
+        return std::u16string(text, text + std::snprintf(text, sizeof text, "%f", double(v)));
     }
     std::u16string Field::Html() const
     {
@@ -314,21 +330,29 @@ namespace Native::Flash
         for (const Paragraph& one : paragraphs)
         {
             const ParagraphLook& p = one.look;
-            const bool special = p.left != 0 || p.right != 0 || p.indent != 0 || p.block_indent != 0 || p.leading != 0;
-            if (special)
-            {
-                out += u"<TEXTFORMAT";
-                for (const auto& [name, v] : { std::pair{ u"LEFTMARGIN", p.left }, { u"RIGHTMARGIN", p.right }, { u"INDENT", p.indent }, { u"BLOCKINDENT", p.block_indent }, { u"LEADING", p.leading } })
-                    if (v != 0)
-                        out += std::u16string(u" ") + name + u"=\"" + number(v) + u"\"";
-                out += u">";
-            }
+            if (one.runs.empty() && &one == &paragraphs.back() && !closed) // nothing follows the last end of a line
+                break;
+            out += u"<TEXTFORMAT";
+            for (const auto& [name, v] : { std::pair{ u"INDENT", p.indent }, { u"BLOCKINDENT", p.block_indent }, { u"LEFTMARGIN", p.left }, { u"RIGHTMARGIN", p.right }, { u"LEADING", p.leading } })
+                if (v != 0)
+                    out += std::u16string(u" ") + name + u"=\"" + number(v) + u"\"";
+            out += u">";
+            const std::u16string tag = p.bullet ? u"LI" : u"P";
             const char16_t* const kNames[] = { u"LEFT", u"RIGHT", u"CENTER", u"JUSTIFY" };
-            out += std::u16string(u"<P ALIGN=\"") + kNames[p.align & 3] + u"\">";
-            for (const TextRun& run : one.runs)
+            out += u"<" + tag + u" ALIGN=\"" + kNames[p.align & 3] + u"\">";
+            const std::vector<TextRun> nothing{ { u"", one.blank.value_or(usual) } }, &runs = one.runs.empty() ? nothing : one.runs;
+            for (size_t i = 0; i < runs.size(); i++)
             {
+                const TextRun& run = runs[i];
                 const TextLook& look = run.look;
-                out += u"<FONT FACE=\"" + look.font + u"\" SIZE=\"" + number(look.size) + u"\" COLOR=\"" + ColorText(look.color) + u"\" LETTERSPACING=\"" + number(look.spacing) + u"\" KERNING=\"" + (look.kerning ? u"1" : u"0") + u"\">";
+                const auto same = [&](size_t k) { // letters beside these that are in the same mark for the font
+                    if (k >= runs.size())
+                        return false;
+                    const TextLook& other = runs[k].look;
+                    return look.font == other.font && look.size == other.size && look.color == other.color && look.spacing == other.spacing && look.kerning == other.kerning;
+                };
+                if (!same(i - 1))
+                    out += u"<FONT FACE=\"" + look.font + u"\" SIZE=\"" + number(std::trunc(look.size)) + u"\" COLOR=\"" + ColorText(look.color) + (look.spacing != 0 ? u"\" LETTERSPACING=\"" + SixPlaces(look.spacing) : u"") + (look.color.a != 255 ? u"\" ALPHA=\"" + ColorText({ 0, 0, look.color.a, 255 }).erase(1, 4) : u"") + u"\" KERNING=\"" + (look.kerning ? u"1" : u"0") + u"\">";
                 if (!look.url.empty())
                     out += u"<A HREF=\"" + look.url + u"\">";
                 out += look.bold ? u"<B>" : u"", out += look.italic ? u"<I>" : u"", out += look.underlined ? u"<U>" : u"";
@@ -336,11 +360,10 @@ namespace Native::Flash
                 out += look.underlined ? u"</U>" : u"", out += look.italic ? u"</I>" : u"", out += look.bold ? u"</B>" : u"";
                 if (!look.url.empty())
                     out += u"</A>";
-                out += u"</FONT>";
+                if (!same(i + 1))
+                    out += u"</FONT>";
             }
-            out += u"</P>";
-            if (special)
-                out += u"</TEXTFORMAT>";
+            out += u"</" + tag + u"></TEXTFORMAT>";
         }
         return out;
     }
@@ -373,6 +396,36 @@ namespace Native::Flash
             at -= count + 1;
         }
         return paragraphs.back().look;
+    }
+    void Field::Replace(size_t from, size_t to, const std::u16string& text)
+    {
+        const std::vector<Paragraph> before = std::exchange(paragraphs, { { {}, paragraphs.front().look } });
+        const auto put = [&](const TextLook& look, const ParagraphLook& p) {
+            for (const char16_t c : text)
+                c == u'\r' || c == u'\n' ? paragraphs.push_back({ {}, p }) : Add(paragraphs.back(), c, look);
+        };
+        size_t at = 0;
+        bool done = false;
+        for (const Paragraph& one : before)
+        {
+            if (&one != &before.front() && !(at > from && at <= to)) // the end of the line before is still there
+                paragraphs.push_back({ {}, one.look });
+            for (const TextRun& run : one.runs)
+                for (const char16_t c : run.text)
+                {
+                    if (at == from && !done)
+                        put(run.look, one.look), done = true;
+                    if (at < from || at >= to)
+                        Add(paragraphs.back(), c, run.look);
+                    at++;
+                }
+            if (at == from && !done)
+                put(one.runs.empty() ? usual : one.runs.back().look, one.look), done = true;
+            at++;
+        }
+        if (!done)
+            put(usual, usual_paragraph);
+        Changed();
     }
     void Field::Change(size_t from, size_t to, const std::function<void(TextLook&)>& look, const std::function<void(ParagraphLook&)>& paragraph)
     {
@@ -630,7 +683,7 @@ namespace Native::Flash
 
     // ---- For scripts ----
 
-    bool Field::GetSpecial(Machine& m, const std::u16string& what, Value& out)
+    bool Field::GetSpecial(Machine&, const std::u16string& what, Value& out)
     {
         const auto is = [&](const char16_t* name) { return what == name; };
         const auto give = [&](Value v) { return out = std::move(v), true; };
@@ -647,8 +700,6 @@ namespace Native::Flash
                 }
             if (is(u"_parent"))
                 return give(within);
-            if (is(u"_root"))
-                return give(play.Root(this));
             return false;
         }
         if (is(u"text"))
@@ -665,12 +716,10 @@ namespace Native::Flash
             return give(ColorNumber(usual.color));
         if (is(u"autoSize"))
             return give(kSizes[auto_size]);
-        if (is(u"verticalAlign"))
-            return give(vertical ? kVerticals[vertical] : u"none");
-        if (is(u"verticalAutoSize"))
-            return give(kVerticalSizes[vertical_size]);
-        if (is(u"textAutoSize"))
-            return give(kFits[fits]);
+        // What nobody has set yet. Once it is set it is a member like others; that of verticalAlign, for example, is then whatever was given
+        for (const auto& [name, v] : std::initializer_list<std::pair<const char16_t*, Value>>{ { u"restrict", Value::Nothing() }, { u"mouseWheelEnabled", true }, { u"tabIndex", 0 }, { u"antiAliasType", u"advanced" } })
+            if (is(name) && !Own(what))
+                return give(v);
         if (is(u"type"))
             return give(input ? u"input" : u"dynamic");
         if (is(u"maxChars"))
@@ -685,24 +734,15 @@ namespace Native::Flash
             return give(scroll_across);
         if (is(u"maxhscroll"))
             return Lay(), give(std::max(0.0f, text_width - ((box.right - box.left) / kTwips - 2 * kGutter)));
-        if (is(u"numLines"))
-            return Lay(), give(double(lines.size()));
         if (is(u"borderColor"))
             return give(ColorNumber(border_color));
         if (is(u"backgroundColor"))
             return give(ColorNumber(fill_color));
         if (is(u"variable"))
             return give(variable.empty() ? Value::Nothing() : Value(variable));
-        for (const auto& [name, v] : { std::pair{ u"html", html }, { u"wordWrap", wraps }, { u"multiline", multiline }, { u"password", password }, { u"selectable", selectable }, { u"embedFonts", embedded }, { u"border", border }, { u"background", filled },
-                 { u"noTranslate", !translates } })
+        for (const auto& [name, v] : { std::pair{ u"html", html }, { u"wordWrap", wraps }, { u"multiline", multiline }, { u"password", password }, { u"selectable", selectable }, { u"embedFonts", embedded }, { u"border", border }, { u"background", filled }, { u"condenseWhite", condenses } })
             if (is(name))
                 return give(v);
-        if (is(u"transform"))
-        {
-            Transformer* const one = m.Make<Transformer>();
-            one->parent = m.PrototypeOf(u"flash.geom.Transform"), one->of = this;
-            return give(one);
-        }
         return false;
     }
 
@@ -737,38 +777,43 @@ namespace Native::Flash
             return auto_height = auto_size != 0, Changed(), true;
         }
         if (is(u"verticalAlign"))
-            return m.ToText(v) == u"none" ? (vertical = 0, Changed(), true) : word(vertical, kVerticals);
+            return m.ToText(v) == u"none" ? (vertical = 0, Changed(), false) : !word(vertical, kVerticals); // false: and it is kept as it was given
         if (is(u"verticalAutoSize"))
-            return auto_height = false, word(vertical_size, kVerticalSizes);
+            return auto_height = false, !word(vertical_size, kVerticalSizes);
         if (is(u"textAutoSize"))
-            return word(fits, kFits);
+            return !word(fits, kFits);
         if (is(u"type"))
-            return input = Lower(m.ToText(v)) == u"input", true;
+        {
+            const std::u16string kind = Lower(m.ToText(v));
+            return input = kind == u"input" || (input && kind != u"dynamic"), true;
+        }
+        if (is(u"antiAliasType"))
+            return m.ToText(v) != u"normal" && m.ToText(v) != u"advanced";
         if (is(u"maxChars"))
-            return most = v.IsEmpty() ? 0 : m.ToInt(v), true;
+            return most = m.ToNumber(v) >= 0 ? m.ToInt(v) : most, true;
         if (is(u"scroll"))
             return scroll = std::clamp(m.ToInt(v), 1, MostScroll()), true;
         if (is(u"hscroll"))
-            return scroll_across = std::max(m.ToInt(v), 0), true;
+            return Lay(), scroll_across = std::clamp(m.ToInt(v), 0, int32_t(std::max(0.0f, text_width - ((box.right - box.left) / kTwips - 2 * kGutter)))), true;
+        if (is(u"borderColor") || is(u"backgroundColor"))
+            if (std::isnan(m.ToNumber(v)))
+                return true;
         if (is(u"borderColor"))
             return border_color = ParseColor(m.ToText(double(uint32_t(m.ToInt(v)))), border_color), true;
         if (is(u"backgroundColor"))
             return fill_color = ParseColor(m.ToText(double(uint32_t(m.ToInt(v)))), fill_color), true;
         if (is(u"variable"))
-            return variable = v.IsEmpty() ? u"" : m.ToText(v), true;
-        if (is(u"noTranslate"))
-            return translates = !m.ToBool(v), true;
-        for (const auto& [name, flag] : { std::pair{ u"html", &html }, { u"wordWrap", &wraps }, { u"multiline", &multiline }, { u"password", &password }, { u"selectable", &selectable }, { u"embedFonts", &embedded }, { u"border", &border }, { u"background", &filled } })
-            if (is(name))
-                return *flag = m.ToBool(v), Changed(), true;
-        if (is(u"transform"))
         {
-            Transformer one;
-            one.of = this;
-            for (const char16_t* const name : { u"matrix", u"colorTransform" })
-                one.SetSpecial(m, name, m.Get(v, name));
+            variable = v.IsEmpty() ? u"" : m.ToText(v);
+            if (!variable.empty())
+                play.Warn("a text that follows a variable, which no film of the game has");
             return true;
         }
+        if (is(u"noTranslate"))
+            return translates = !m.ToBool(v), false;
+        for (const auto& [name, flag] : { std::pair{ u"html", &html }, { u"wordWrap", &wraps }, { u"multiline", &multiline }, { u"password", &password }, { u"selectable", &selectable }, { u"embedFonts", &embedded }, { u"border", &border }, { u"background", &filled }, { u"condenseWhite", &condenses } })
+            if (is(name))
+                return *flag = m.ToBool(v), Changed(), true;
         return false;
     }
 
@@ -837,16 +882,19 @@ namespace Native::Flash
         Machine& m = m_machine;
         const char16_t* const kFormat[] = { u"font", u"size", u"color", u"bold", u"italic", u"underline", u"url", u"target", u"align", u"leftMargin", u"rightMargin", u"indent", u"leading" };
         m.MakeClass(m.global, u"TextFormat", [names = std::vector<const char16_t*>(std::begin(kFormat), std::end(kFormat))](Call& c) -> Value {
+            for (const char16_t* const name : { u"font", u"bold", u"url", u"bullet", u"target", u"kerning", u"leftMargin", u"align", u"size", u"rightMargin", u"italic", u"blockIndent", u"color", u"indent", u"letterSpacing", u"underline", u"tabStops", u"leading" })
+                c.self.object->Put(name, Value::Nothing()); // in the order in which the original makes them
             for (size_t i = 0; i < names.size(); i++)
-                c.self.object->Put(names[i], i < c.Count() && !c[i].IsUndefined() ? c[i] : Value::Nothing());
-            for (const char16_t* const name : { u"blockIndent", u"bullet", u"tabStops", u"letterSpacing", u"kerning" })
-                c.self.object->Put(name, Value::Nothing());
+                if (!c[i].IsUndefined())
+                    c.self.object->Put(names[i], c[i]);
             return {};
         });
         const auto format = [](Machine& machine, const TextLook& look, const ParagraphLook& p) {
-            const Value values[] = { look.font, look.size, ColorNumber(look.color), look.bold, look.italic, look.underlined, look.url, u"", kAligns[p.align & 3], p.left, p.right, p.indent, p.leading };
+            const auto real = [](float v) { return v != 0 ? Value(v) : Value::Nothing(); }; // nothing where nobody has given it
+            const auto has = [&p](uint8_t bit, float v) { return p.given & bit ? Value(v) : Value::Nothing(); };
+            const Value values[] = { look.font, look.size, ColorNumber(look.color), look.bold, look.italic, look.underlined, look.url.empty() ? Value::Nothing() : Value(look.url), Value::Nothing(), kAligns[p.align & 3], has(1, p.left), has(2, p.right), has(4, p.indent), p.spaced ? Value(p.leading) : Value::Nothing() };
             const Value one = machine.New(machine.Get(machine.global, u"TextFormat"), values);
-            for (const auto& [name, v] : std::initializer_list<std::pair<const char16_t*, Value>>{ { u"blockIndent", p.block_indent }, { u"bullet", p.bullet }, { u"letterSpacing", look.spacing }, { u"kerning", look.kerning }, { u"alpha", double(look.color.a) / 2.55 } })
+            for (const auto& [name, v] : std::initializer_list<std::pair<const char16_t*, Value>>{ { u"blockIndent", has(8, p.block_indent) }, { u"bullet", p.bullet ? Value(true) : Value::Nothing() }, { u"letterSpacing", real(look.spacing) }, { u"kerning", look.kerning } })
                 machine.Set(one, name, v);
             return one;
         };
@@ -867,9 +915,9 @@ namespace Native::Flash
                              }),
                 std::function<void(ParagraphLook&)>([&machine, given](ParagraphLook& p) {
                     given(u"align", [&](const Value& v) { p.align = uint8_t(std::max(OneOf(kAligns, machine.ToText(v)), 0)); });
-                    const std::pair<const char16_t*, float ParagraphLook::*> kReals[] = { { u"leftMargin", &ParagraphLook::left }, { u"rightMargin", &ParagraphLook::right }, { u"indent", &ParagraphLook::indent }, { u"leading", &ParagraphLook::leading }, { u"blockIndent", &ParagraphLook::block_indent } };
-                    for (const auto& [name, to] : kReals)
-                        given(name, [&, to = to](const Value& v) { p.*to = float(machine.ToNumber(v)), p.spaced |= to == &ParagraphLook::leading; });
+                    const std::tuple<const char16_t*, float ParagraphLook::*, uint8_t> kReals[] = { { u"leftMargin", &ParagraphLook::left, uint8_t(1) }, { u"rightMargin", &ParagraphLook::right, uint8_t(2) }, { u"indent", &ParagraphLook::indent, uint8_t(4) }, { u"leading", &ParagraphLook::leading, uint8_t(0) }, { u"blockIndent", &ParagraphLook::block_indent, uint8_t(8) } };
+                    for (const auto& [name, to, bit] : kReals)
+                        given(name, [&, to = to, bit = bit](const Value& v) { p.*to = float(machine.ToNumber(v)), p.given |= bit, p.spaced |= to == &ParagraphLook::leading; });
                     given(u"bullet", [&](const Value& v) { p.bullet = machine.ToBool(v); });
                 }) };
         };
@@ -883,8 +931,20 @@ namespace Native::Flash
             });
         };
         method(u"getTextFormat", [format](Field& f, Call& c) -> Value {
-            const size_t at = c.Count() ? size_t(std::max(c.machine.ToInt(c[0]), 0)) : 0;
-            return format(c.machine, f.Length() ? f.LookAt(at) : f.usual, f.ParagraphAt(at));
+            const size_t length = f.Length(), from = c.Count() ? size_t(std::max(c.machine.ToInt(c[0]), 0)) : 0;
+            const size_t to = std::min(c.Count() > 1 ? size_t(std::max(c.machine.ToInt(c[1]), 0)) : c.Count() ? from + 1 : length, length);
+            if (from >= to)
+                return c.machine.New(c.machine.Get(c.machine.global, u"TextFormat"), {});
+            const Value one = format(c.machine, f.LookAt(from), f.ParagraphAt(from));
+            for (size_t i = from + 1; i < to; i++) // only what is the same for all of them
+                if (const TextLook& look = f.LookAt(i); !(look == f.LookAt(i - 1)) || !(f.ParagraphAt(i) == f.ParagraphAt(i - 1)))
+                {
+                    const Value other = format(c.machine, look, f.ParagraphAt(i));
+                    for (const std::u16string& name : c.machine.Names(one.object))
+                        if (!Machine::AreSame(c.machine.Get(one, name), c.machine.Get(other, name)))
+                            c.machine.Set(one, name, Value::Nothing());
+                }
+            return one;
         });
         method(u"getNewTextFormat", [format](Field& f, Call& c) -> Value { return format(c.machine, f.usual, f.usual_paragraph); });
         method(u"setTextFormat", [take](Field& f, Call& c) -> Value {
@@ -902,12 +962,28 @@ namespace Native::Flash
             return {};
         });
         method(u"replaceText", [](Field& f, Call& c) -> Value {
-            std::u16string text = f.Text();
-            const size_t from = std::min(size_t(std::max(c.machine.ToInt(c[0]), 0)), text.size()), to = std::clamp(size_t(std::max(c.machine.ToInt(c[1]), 0)), from, text.size());
-            return f.SetText(text.replace(from, to - from, c.machine.ToText(c[2]))), Value();
+            const size_t from = size_t(std::max(c.machine.ToInt(c[0]), 0)), to = size_t(std::max(c.machine.ToInt(c[1]), 0));
+            return from <= to ? f.Replace(from, to, c.machine.ToText(c[2])) : void(), Value();
         });
-        method(u"appendText", [](Field& f, Call& c) -> Value { return f.SetText(f.Text() + c.machine.ToText(c[0])), Value(); });
-        method(u"appendHtml", [](Field& f, Call& c) -> Value { return f.SetHtml(f.Html() + c.machine.ToText(c[0])), Value(); });
+        method(u"replaceSel", [](Field& f, Call& c) -> Value {
+            const size_t from = std::min(f.caret, f.selected_from), to = std::max(f.caret, f.selected_from);
+            const std::u16string text = c.machine.ToText(c[0]);
+            return f.Replace(from, to, text), f.caret = f.selected_from = from + text.size(), Value();
+        });
+        method(u"appendText", [](Field& f, Call& c) -> Value { return f.Replace(f.Length(), f.Length(), c.machine.ToText(c[0])), Value(); });
+        method(u"appendHtml", [](Field& f, Call& c) -> Value {
+            const std::vector<Paragraph> before = f.paragraphs;
+            const bool ended = f.closed;
+            f.SetHtml(c.machine.ToText(c[0]));
+            std::vector<Paragraph> more = std::exchange(f.paragraphs, before); // what is new goes on in the last line, unless that is over
+            if (ended)
+                f.paragraphs.push_back({ {}, more.front().look, more.front().blank });
+            for (const TextRun& run : more.front().runs)
+                for (const char16_t letter : run.text)
+                    Add(f.paragraphs.back(), letter, run.look);
+            return f.paragraphs.insert(f.paragraphs.end(), more.begin() + 1, more.end()), f.Changed(), Value();
+        });
+        method(u"toString", [](Field& f, Call&) -> Value { return f.play.PathOf(&f); });
         method(u"getDepth", [](Field& f, Call&) -> Value { return f.depth; });
         method(u"removeTextField", [](Field& f, Call&) -> Value { return f.depth >= 0 ? f.play.Remove(f) : void(), Value(); });
         method(u"getLineIndexAtPoint", [](Field& f, Call& c) -> Value {

@@ -257,9 +257,14 @@ namespace Native::Flash
                 return out->Put(u"bytesLoaded", size), out->Put(u"bytesTotal", size), out;
             });
 
-            Function* const color = m.MakeClass(m.global, u"Color", [](Call& c) -> Value { return c.machine.Set(c.self, u"target", c[0]), Value(); });
+            Function* const color = m.MakeClass(m.global, u"Color", [](Call& c) -> Value { 
+                Value of = c[0];
+                if (of.IsText())
+                    of = c.machine.stage->Child(nullptr, *of.text);
+                return c.self.object->Put(u"$target", of, Property::Hidden), Value(); // no script sees it
+            });
             Object* const colors = m.Get(color, u"prototype").AsObject();
-            const auto item = [](Call& c) { return dynamic_cast<Item*>(c.machine.Get(c.self, u"target").AsObject()); };
+            const auto item = [](Call& c) { return dynamic_cast<Item*>(c.machine.Get(c.self, u"$target").AsObject()); };
             m.Method(colors, u"setRGB", [item](Call& c) -> Value {
                 const uint32_t v = uint32_t(c.machine.ToInt(c[0]));
                 if (Item* const one = item(c))
@@ -269,21 +274,23 @@ namespace Native::Flash
             });
             m.Method(colors, u"getRGB", [item](Call& c) -> Value {
                 const Item* const one = item(c);
-                return one ? Value(double(uint32_t(one->tint.plus[0]) << 16 | uint32_t(one->tint.plus[1]) << 8 | uint32_t(one->tint.plus[2]))) : Value();
+                const auto byte = [&](size_t i) { return uint32_t(int32_t(one->tint.plus[i])) & 0xFF; };
+                return one ? Value(double(byte(0) << 16 | byte(1) << 8 | byte(2))) : Value();
             });
             m.Method(colors, u"setTransform", [item](Call& c) -> Value {
                 Item* const one = item(c);
                 constexpr const char16_t* kBy[] = { u"ra", u"ga", u"ba", u"aa" }, *kPlus[] = { u"rb", u"gb", u"bb", u"ab" };
                 for (size_t i = 0; one && i < 4; i++)
-                    one->tint.by[i] = RealOf(c.machine, c[0], kBy[i], one->tint.by[i] * 100) / 100, one->tint.plus[i] = RealOf(c.machine, c[0], kPlus[i], one->tint.plus[i]);
+                    one->tint.by[i] = RealOf(c.machine, c[0], kBy[i], one->tint.by[i] * 100) * 0.01f, one->tint.plus[i] = RealOf(c.machine, c[0], kPlus[i], one->tint.plus[i]);
                 return {};
             });
             m.Method(colors, u"getTransform", [item](Call& c) -> Value {
                 const Item* const one = item(c);
                 Object* const out = c.machine.MakeObject();
                 constexpr const char16_t* kBy[] = { u"ra", u"ga", u"ba", u"aa" }, *kPlus[] = { u"rb", u"gb", u"bb", u"ab" };
-                for (size_t i = 0; one && i < 4; i++)
-                    out->Put(kBy[i], one->tint.by[i] * 100), out->Put(kPlus[i], one->tint.plus[i]);
+                for (const size_t i : { 0, 3, 1, 6, 2, 5, 4, 7 }) // in the order in which the original makes them
+                    if (one)
+                        out->Put(i < 4 ? kBy[i] : kPlus[i - 4], i < 4 ? one->tint.by[i] * 100 : one->tint.plus[i - 4]);
                 return out;
             });
         }
@@ -297,8 +304,9 @@ namespace Native::Flash
             flash->Put(u"geom", geom);
             const auto make = [&](const char16_t* name, std::vector<std::pair<const char16_t*, double>> members) {
                 return m.Get(m.MakeClass(geom, name, [members](Call& c) -> Value {
+                    // Given in part: a color counts as not given, a matrix takes the rest from the usual one, and of others the rest is undefined
                     for (size_t i = 0; i < members.size(); i++)
-                        c.self.object->Put(members[i].first, i < c.Count() ? c[i] : Value(members[i].second));
+                        c.self.object->Put(members[i].first, c.Count() && (members.size() == 8 ? c.Count() >= 8 : members.size() != 6 || i < c.Count()) ? c[i] : Value(members[i].second));
                     return {};
                 }), u"prototype").AsObject();
             };
@@ -306,7 +314,15 @@ namespace Native::Flash
                 m.Method(prototype, u"toString", [members](Call& c) -> Value {
                     std::u16string text;
                     for (const char16_t* const one : members)
-                        text += (text.empty() ? u"(" : u", ") + std::u16string(one) + u"=" + c.machine.ToText(c.machine.Get(c.self, one));
+                    {
+                        const Value v = c.machine.Get(c.self, one);
+                        text += (text.empty() ? u"(" : u", ") + std::u16string(one) + u"=";
+                        char six[40]; // what is no whole number, in six digits
+                        if (v.kind == Value::Number && std::isfinite(v.number) && v.number != std::trunc(v.number))
+                            text.append(six, six + std::snprintf(six, sizeof six, "%g", v.number));
+                        else
+                            text += c.machine.ToText(v);
+                    }
                     return text + u")";
                 });
             };
@@ -319,7 +335,23 @@ namespace Native::Flash
                 });
                 written(prototype, members);
             };
+            // Scripts see what these classes have, in the order in which the original makes it
+            const auto show = [](Object* prototype, std::initializer_list<const char16_t*> names) {
+                Members anew;
+                anew.Hold({ u"__proto__" }), anew.Add(u"constructor") = *prototype->Own(u"constructor");
+                for (const char16_t* const name : names)
+                    (anew.Add(name) = *prototype->Own(name)).flags = 0;
+                prototype->own = std::move(anew);
+            };
+            const auto number = [](Call& c, const Value& of, const char16_t* name) { return c.machine.ToNumber(c.machine.Get(of, name)); };
+            // All of these members are the same as those of another thing of the same class
+            const auto equals = [&](const char16_t* name, Object* prototype, std::vector<const char16_t*> members) {
+                m.Method(prototype, u"equals", [members, cls = m.Get(geom, name)](Call& c) -> Value {
+                    return c.machine.IsA(c[0], cls) && std::all_of(members.begin(), members.end(), [&](const char16_t* one) { return Machine::AreSame(c.machine.Get(c.self, one), c.machine.Get(c[0], one)); });
+                });
+            };
             Object* const point = make(u"Point", { { u"x", 0 }, { u"y", 0 } });
+            equals(u"Point", point, { u"x", u"y" });
             copy(point, u"Point", { u"x", u"y" });
             for (const bool add : { true, false })
                 m.Method(point, add ? u"add" : u"subtract", [add, &play](Call& c) -> Value {
@@ -336,10 +368,10 @@ namespace Native::Flash
             });
             m.Method(point, u"normalize", [](Call& c) -> Value {
                 const double x = c.machine.ToNumber(c.machine.Get(c.self, u"x")), y = c.machine.ToNumber(c.machine.Get(c.self, u"y")), length = std::hypot(x, y);
-                if (length > 0)
-                    c.machine.Set(c.self, u"x", x * c.machine.ToNumber(c[0]) / length), c.machine.Set(c.self, u"y", y * c.machine.ToNumber(c[0]) / length);
+                c.machine.Set(c.self, u"x", x * c.machine.ToNumber(c[0]) / length), c.machine.Set(c.self, u"y", y * c.machine.ToNumber(c[0]) / length);
                 return {};
             });
+            show(point, { u"clone", u"toString", u"equals", u"length", u"offset", u"add", u"subtract", u"normalize" });
             Object* const point_class = m.Get(geom, u"Point").AsObject();
             m.Method(point_class, u"distance", [](Call& c) -> Value {
                 return std::hypot(c.machine.ToNumber(c.machine.Get(c[0], u"x")) - c.machine.ToNumber(c.machine.Get(c[1], u"x")), c.machine.ToNumber(c.machine.Get(c[0], u"y")) - c.machine.ToNumber(c.machine.Get(c[1], u"y")));
@@ -370,9 +402,57 @@ namespace Native::Flash
                 box->Own(name)->getter = m.MakeFunction([from](Call& c) -> Value { return c.machine.Get(c.self, from); });
                 box->Own(name)->setter = m.MakeFunction([from, size](Call& c) -> Value {
                     const double by = c.machine.ToNumber(c[0]) - c.machine.ToNumber(c.machine.Get(c.self, from));
-                    return c.machine.Set(c.self, from, c[0]), c.machine.Set(c.self, size, c.machine.ToNumber(c.machine.Get(c.self, size)) - by), Value();
+                    return c.machine.Set(c.self, from, c.machine.ToNumber(c[0])), c.machine.Set(c.self, size, c.machine.ToNumber(c.machine.Get(c.self, size)) - by), Value();
                 });
             }
+            equals(u"Rectangle", box, { u"x", u"y", u"width", u"height" });
+            const auto sides = [number](Call& c, const Value& of) { return std::array{ number(c, of, u"x"), number(c, of, u"y"), number(c, of, u"width"), number(c, of, u"height") }; };
+            const auto given = [](Call& c, const Value& of, const std::array<double, 4>& to) {
+                for (size_t i = 0; const char16_t* const name : { u"x", u"y", u"width", u"height" })
+                    c.machine.Set(of, name, to[i++]);
+            };
+            // The corners and the size, as points
+            for (const auto& [name, x, y] : { std::tuple{ u"topLeft", u"left", u"top" }, { u"bottomRight", u"right", u"bottom" }, { u"size", u"width", u"height" } })
+            {
+                box->Put(name, {}, Property::Hidden);
+                box->Own(name)->getter = m.MakeFunction([x, y, &play](Call& c) -> Value {
+                    const Value both[] = { c.machine.Get(c.self, x), c.machine.Get(c.self, y) };
+                    return c.machine.New(play.GetVariable(u"_global.flash.geom.Point"), both);
+                });
+                box->Own(name)->setter = m.MakeFunction([x, y](Call& c) -> Value { return c.machine.Set(c.self, x, c.machine.Get(c[0], u"x")), c.machine.Set(c.self, y, c.machine.Get(c[0], u"y")), Value(); });
+            }
+            m.Method(box, u"containsPoint", [sides, number](Call& c) -> Value {
+                const auto [left, top, width, height] = sides(c, c.self);
+                const double x = number(c, c[0], u"x"), y = number(c, c[0], u"y");
+                return x >= left && x < left + width && y >= top && y < top + height;
+            });
+            m.Method(box, u"containsRectangle", [sides](Call& c) -> Value {
+                const auto a = sides(c, c.self), b = sides(c, c[0]);
+                return b[0] >= a[0] && b[1] >= a[1] && b[0] + b[2] <= a[0] + a[2] && b[1] + b[3] <= a[1] + a[3];
+            });
+            for (const bool common : { true, false })
+                m.Method(box, common ? u"intersection" : u"union", [sides, common, &play](Call& c) -> Value {
+                    const auto a = sides(c, c.self), b = sides(c, c[0]);
+                    std::array<double, 4> to{};
+                    for (size_t i = 0; i < 2; i++)
+                    {
+                        to[i] = common ? std::max(a[i], b[i]) : std::min(a[i], b[i]);
+                        to[i + 2] = (common ? std::min(a[i] + a[i + 2], b[i] + b[i + 2]) : std::max(a[i] + a[i + 2], b[i] + b[i + 2])) - to[i];
+                    }
+                    if (common && (to[2] <= 0 || to[3] <= 0))
+                        to = {};
+                    const Value all[] = { to[0], to[1], to[2], to[3] };
+                    return c.machine.New(play.GetVariable(u"_global.flash.geom.Rectangle"), all);
+                });
+            for (const bool grows : { true, false })
+                for (const bool by_point : { true, false })
+                    m.Method(box, grows ? by_point ? u"inflatePoint" : +u"inflate" : by_point ? u"offsetPoint" : +u"offset", [=](Call& c) -> Value {
+                        const double x = by_point ? number(c, c[0], u"x") : c.machine.ToNumber(c[0]), y = by_point ? number(c, c[0], u"y") : c.machine.ToNumber(c[1]);
+                        const auto [left, top, width, height] = sides(c, c.self);
+                        return given(c, c.self, grows ? std::array{ left - x, top - y, width + 2 * x, height + 2 * y } : std::array{ left + x, top + y, width, height }), Value();
+                    });
+            m.Method(box, u"setEmpty", [given](Call& c) -> Value { return given(c, c.self, {}), Value(); });
+            m.Method(box, u"isEmpty", [sides](Call& c) -> Value { const auto a = sides(c, c.self); return a[2] <= 0 || a[3] <= 0; });
             m.Method(box, u"contains", [](Call& c) -> Value {
                 const float x = Real(c, 0), y = Real(c, 1), left = RealOf(c.machine, c.self, u"x"), top = RealOf(c.machine, c.self, u"y");
                 return x >= left && x < left + RealOf(c.machine, c.self, u"width") && y >= top && y < top + RealOf(c.machine, c.self, u"height");
@@ -380,8 +460,10 @@ namespace Native::Flash
             m.Method(box, u"intersects", [](Call& c) -> Value {
                 const auto side = [&](const Value& of, const char16_t* name) { return RealOf(c.machine, of, name); };
                 const float ax = side(c.self, u"x"), ay = side(c.self, u"y"), bx = side(c[0], u"x"), by = side(c[0], u"y");
-                return ax < bx + side(c[0], u"width") && bx < ax + side(c.self, u"width") && ay < by + side(c[0], u"height") && by < ay + side(c.self, u"height");
+                return side(c.self, u"width") > 0 && side(c.self, u"height") > 0 && side(c[0], u"width") > 0 && side(c[0], u"height") > 0 && ax < bx + side(c[0], u"width") && bx < ax + side(c.self, u"width") && ay < by + side(c[0], u"height") && by < ay + side(c.self, u"height");
             });
+
+            show(box, { u"equals", u"bottom", u"inflatePoint", u"containsRectangle", u"clone", u"contains", u"intersects", u"offsetPoint", u"size", u"inflate", u"offset", u"setEmpty", u"union", u"intersection", u"left", u"topLeft", u"isEmpty", u"top", u"containsPoint", u"bottomRight", u"toString", u"right" });
 
             Object* const colors = make(u"ColorTransform", { { u"redMultiplier", 1 }, { u"greenMultiplier", 1 }, { u"blueMultiplier", 1 }, { u"alphaMultiplier", 1 }, { u"redOffset", 0 }, { u"greenOffset", 0 }, { u"blueOffset", 0 }, { u"alphaOffset", 0 } });
             written(colors, { u"redMultiplier", u"greenMultiplier", u"blueMultiplier", u"alphaMultiplier", u"redOffset", u"greenOffset", u"blueOffset", u"alphaOffset" });
@@ -396,6 +478,15 @@ namespace Native::Flash
                 return c.machine.Set(c.self, u"redOffset", v >> 16 & 0xFF), c.machine.Set(c.self, u"greenOffset", v >> 8 & 0xFF), c.machine.Set(c.self, u"blueOffset", v & 0xFF), Value();
             });
 
+            m.Method(colors, u"concat", [number](Call& c) -> Value { // the other one first, then this one
+                for (const auto& [by, plus] : { std::pair{ u"redMultiplier", u"redOffset" }, { u"greenMultiplier", u"greenOffset" }, { u"blueMultiplier", u"blueOffset" }, { u"alphaMultiplier", u"alphaOffset" } })
+                {
+                    const double scale = number(c, c.self, by);
+                    c.machine.Set(c.self, plus, number(c, c.self, plus) + scale * number(c, c[0], plus)), c.machine.Set(c.self, by, scale * number(c, c[0], by));
+                }
+                return {};
+            });
+
             Object* const matrix = make(u"Matrix", { { u"a", 1 }, { u"b", 0 }, { u"c", 0 }, { u"d", 1 }, { u"tx", 0 }, { u"ty", 0 } });
             copy(matrix, u"Matrix", { u"a", u"b", u"c", u"d", u"tx", u"ty" });
             const auto read = [](Machine& machine, const Value& of) { return Placing{ RealOf(machine, of, u"a", 1), RealOf(machine, of, u"b"), RealOf(machine, of, u"c"), RealOf(machine, of, u"d", 1), RealOf(machine, of, u"tx"), RealOf(machine, of, u"ty") }; };
@@ -405,9 +496,14 @@ namespace Native::Flash
             };
             m.Method(matrix, u"identity", [write](Call& c) -> Value { return write(c.machine, c.self, {}), Value(); });
             m.Method(matrix, u"concat", [read, write](Call& c) -> Value { return write(c.machine, c.self, read(c.machine, c[0]) * read(c.machine, c.self)), Value(); });
-            m.Method(matrix, u"invert", [read, write](Call& c) -> Value { return write(c.machine, c.self, Inverse(read(c.machine, c.self)).value_or(Placing{ 0, 0, 0, 0, 0, 0 })), Value(); });
-            m.Method(matrix, u"translate", [read, write](Call& c) -> Value { return write(c.machine, c.self, Placing{ 1, 0, 0, 1, Real(c, 0), Real(c, 1) } * read(c.machine, c.self)), Value(); });
-            m.Method(matrix, u"scale", [read, write](Call& c) -> Value { return write(c.machine, c.self, Placing{ Real(c, 0, 1), 0, 0, Real(c, 1, 1), 0, 0 } * read(c.machine, c.self)), Value(); });
+            m.Method(matrix, u"invert", [read, write](Call& c) -> Value { return write(c.machine, c.self, Inverse(read(c.machine, c.self)).value_or(Placing())), Value(); });
+            m.Method(matrix, u"translate", [read, write](Call& c) -> Value { return c.Count() < 2 ? Value() : (write(c.machine, c.self, Placing{ 1, 0, 0, 1, Real(c, 0), Real(c, 1) } * read(c.machine, c.self)), Value()); });
+            m.Method(matrix, u"scale", [read, write](Call& c) -> Value { return c.Count() < 2 ? Value() : (write(c.machine, c.self, Placing{ Real(c, 0), 0, 0, Real(c, 1), 0, 0 } * read(c.machine, c.self)), Value()); });
+            for (const bool gradient : { true, false }) // one for a gradient: from a square of 1638.4 into this width and height, its place being the corner
+                m.Method(matrix, gradient ? u"createGradientBox" : u"createBox", [write, gradient](Call& c) -> Value {
+                    const float x = gradient ? Real(c, 0) / 1638.4f : Real(c, 0), y = gradient ? Real(c, 1) / 1638.4f : Real(c, 1), s = std::sin(Real(c, 2)), k = std::cos(Real(c, 2));
+                    return write(c.machine, c.self, Placing{ x * k, y * s, 0 - x * s, y * k, Real(c, 3) + (gradient ? Real(c, 0) / 2 : 0), Real(c, 4) + (gradient ? Real(c, 1) / 2 : 0) }), Value();
+                });
             m.Method(matrix, u"rotate", [read, write](Call& c) -> Value {
                 const float s = std::sin(Real(c, 0)), k = std::cos(Real(c, 0));
                 return write(c.machine, c.self, Placing{ k, s, -s, k, 0, 0 } * read(c.machine, c.self)), Value();
@@ -415,6 +511,14 @@ namespace Native::Flash
             m.Method(matrix, u"transformPoint", [read, &play](Call& c) -> Value {
                 const Point p = read(c.machine, c.self)({ RealOf(c.machine, c[0], u"x"), RealOf(c.machine, c[0], u"y") });
                 const Value both[] = { p.x, p.y };
+                return c.machine.New(play.GetVariable(u"_global.flash.geom.Point"), both);
+            });
+
+            m.Method(matrix, u"deltaTransformPoint", [read, &play](Call& c) -> Value { // without the place
+                Placing p = read(c.machine, c.self);
+                p.tx = p.ty = 0;
+                const Point to = p({ RealOf(c.machine, c[0], u"x"), RealOf(c.machine, c[0], u"y") });
+                const Value both[] = { to.x, to.y };
                 return c.machine.New(play.GetVariable(u"_global.flash.geom.Point"), both);
             });
 
@@ -520,8 +624,6 @@ namespace Native::Flash
             });
             m.Method(selection, u"setFocus", [&play, controller](Call& c) -> Value {
                 Item* const item = c[0].AsObject() ? dynamic_cast<Item*>(c[0].object) : c[0].IsText() ? dynamic_cast<Item*>(play.Target(&play.Root(), *c[0].text)) : nullptr;
-                if (!item && !c[0].IsEmpty())
-                    return false;
                 return play.SetFocus(item, controller(c, 1)), true;
             });
             m.Method(selection, u"getControllerFocusGroup", [](Call&) -> Value { return 0; });
@@ -529,11 +631,11 @@ namespace Native::Flash
             m.Method(selection, u"setControllerFocusGroup", [](Call&) -> Value { return true; });
             m.Method(selection, u"numFocusGroups", [](Call&) -> Value { return 1; });
             const auto field = [&play, controller](Call& c, size_t i) { return dynamic_cast<Field*>(play.Focus(controller(c, i))); };
-            m.Method(selection, u"getCaretIndex", [field](Call& c) -> Value { const Field* const one = field(c, 0); return one ? double(one->caret) : -1.0; });
+            m.Method(selection, u"getCaretIndex", [field](Call& c) -> Value { const Field* const one = field(c, 0); return one && one->selectable ? double(one->caret) : -1.0; });
             m.Method(selection, u"getBeginIndex", [field](Call& c) -> Value { const Field* const one = field(c, 0); return one ? double(std::min(one->caret, one->selected_from)) : -1.0; });
             m.Method(selection, u"getEndIndex", [field](Call& c) -> Value { const Field* const one = field(c, 0); return one ? double(std::max(one->caret, one->selected_from)) : -1.0; });
             m.Method(selection, u"setSelection", [field](Call& c) -> Value {
-                if (Field* const one = field(c, 2))
+                if (Field* const one = field(c, 2); one && one->selectable)
                 {
                     const int32_t length = int32_t(one->Text().size());
                     one->selected_from = size_t(std::clamp(c.machine.ToInt(c[0]), 0, length)), one->caret = size_t(std::clamp(c.machine.ToInt(c[1]), 0, length));

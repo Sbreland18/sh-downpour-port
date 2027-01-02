@@ -115,6 +115,7 @@
 #include "minds.h"
 #include "machine.h"
 #include "playback.h"
+#include "language_words.h"
 #include "input_rules.h"
 #include "interface_films.h"
 #include "books.h"
@@ -1193,6 +1194,8 @@ namespace
                 RunLooseSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("views")) && mine())
                 RunViews(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "film-words") && mine())
+                RunFilmWords(functions, compared, untested, wrong, runs, missing);
             if (m_only.starts_with("films") && mine())
                 RunFilms(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "sockets") && mine())

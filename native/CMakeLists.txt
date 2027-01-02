@@ -109,6 +109,8 @@ endif()
 # Results must not depend on the compiler joining a multiplication and an addition.
 if(MSVC) # clang-cl
     target_compile_options(DownpourNative PRIVATE /W4 /clang:-ffp-contract=off)
+    # Scripts may call themselves 255 deep before they are stopped. That needs more than the one megabyte that Windows gives; elsewhere it is eight.
+    target_link_options(DownpourNative INTERFACE LINKER:/STACK:16777216)
 else()
     target_compile_options(DownpourNative PRIVATE -Wall -Wextra -ffp-contract=off)
 endif()
@@ -147,6 +149,9 @@ add_test(NAME native_sequences COMMAND NativeSequencesTest)
 add_executable(NativePlaybackTest flash/playback_test.cpp)
 target_link_libraries(NativePlaybackTest PRIVATE DownpourNative)
 add_test(NAME native_playback COMMAND NativePlaybackTest)
+add_executable(NativeFilmLanguageTest flash/language_test.cpp)
+target_link_libraries(NativeFilmLanguageTest PRIVATE DownpourNative)
+add_test(NAME native_film_language COMMAND NativeFilmLanguageTest)
 add_executable(NativeDrawingTest flash/drawing_test.cpp)
 target_link_libraries(NativeDrawingTest PRIVATE DownpourNative)
 add_test(NAME native_drawing COMMAND NativeDrawingTest)

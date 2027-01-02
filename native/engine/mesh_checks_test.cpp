@@ -45,11 +45,13 @@ namespace
         std::vector<Member> of_actors{ One("Owner", root), One("Base", root), Byte("Physics"), Real("DrawScale"), Of("DrawScale3D", vector) };
         for (const char* name : { "bCollideActors", "bBlockActors", "bWorldGeometry", "bCollideWorld", "bCollideAsEncroacher", "bIgnoreEncroachers", "bProjTarget" })
             of_actors.push_back(Flag(name));
-        t.Class("Actor", root, of_actors);
+        of_actors.push_back(t.Things("Components"));
+        t.Class("Terrain", t.Class("Actor", root, of_actors), { t.Things("TerrainComponents") });
         std::vector<Member> own{ One("Owner", root), One("PhysMaterialOverride", root), Of("LocalToWorld", matrix), Real("LocalToWorldDeterminant"), Real("Scale"), Of("Scale3D", vector) };
         for (const char* name : { "CollideActors", "BlockActors", "BlockZeroExtent", "BlockNonZeroExtent" })
             own.push_back(Flag(name));
-        const int32_t mesh = t.Class("MeshComponent", t.Class("PrimitiveComponent", root, own), { t.Things("Materials") });
+        const int32_t shape = t.Class("PrimitiveComponent", root, own), mesh = t.Class("MeshComponent", shape, { t.Things("Materials") });
+        t.Class("BrushComponent", shape, { One("Brush", root), Of("BrushAggGeom", bodies), Flag("bBlockComplexCollisionTrace"), Flag("AbsoluteScale") });
         t.Class("StaticMeshComponent", mesh, { One("StaticMesh", root) }), 
             t.Class("SkeletalMeshComponent", mesh, { One("SkeletalMesh", root), One("PhysicsAsset", root), One("PhysicsAssetInstance", root), One("ParentAnimComponent", root), t.List("SpaceBases", "StructProperty", atom), t.List("ParentBoneMap", "IntProperty"),
                                                      Flag("bEnableLineCheckWithBounds"), Whole("ClothSim"), Whole("SoftBodySim") });
@@ -441,10 +443,50 @@ namespace
         in(green, u"Material") = &copy;
         Expect(falls(kTraceMaterial) && hit.material == &copy && !hit.phys_material, "a copy of a material does not say it");
         Expect(ComponentOverlaps(machine, state, meadow, { 200, 200, 55 }, cube, 0, &hit) && hit.component == &meadow && !ComponentOverlaps(machine, state, meadow, { 200, 200, 65 }, cube, 0), "a place in the ground");
+        ScriptObject& land = make(u"Engine.Terrain");
+        const auto onto = [&] { return hit = {}, ActorLine(machine, state, land, { 200, 200, 100 }, { 200, 200, 0 }, {}, 0, hit); };
+        const bool bare = onto();
+        for (ScriptObject* const part : { static_cast<ScriptObject*>(nullptr), &meadow })
+            InsertInArray(ElementOf(machine, land, u"TerrainComponents"), Field<ScriptArray>(machine, land, u"TerrainComponents"), 0, 1), reinterpret_cast<ScriptObject**>(Field<ScriptArray>(machine, land, u"TerrainComponents").data)[0] = part;
+        Expect(!bare && onto() && hit.component == &meadow && Near(hit.time, 0.46f), "a line onto a whole terrain");
         state.ground_parts[&meadow].nodes.clear(), state.playing = true;
         const bool nothing = !falls(0);
         state.playing = false;
         Expect(nothing, "ground without boxes");
+    }
+
+    // The shape of a volume
+    void OfBrush(ScriptProgram& program)
+    {
+        ObjectWorld world(program);
+        ScriptMachine machine(program, world);
+        EngineState state;
+        ScriptObject &box = *world.Create(program.Find(u"Engine.Actor"), u"box"), &c = *world.Create(program.Find(u"Engine.BrushComponent"), u"shape"), &wood = *world.Create(program.Find(u"Engine.PhysicalMaterial"), u"wood");
+        const auto yes = [&](const char16_t* n) -> bool& { return Field<bool>(machine, c, n); };
+        Field<ScriptObject*>(machine, c, u"Owner") = &box, Field<ScriptObject*>(machine, c, u"PhysMaterialOverride") = &wood;
+        Field<float>(machine, box, u"DrawScale") = 0.5f, Field<Vector>(machine, box, u"DrawScale3D") = { 4, 4, 4 };
+        float& size = Field<float>(machine, c, u"Scale");
+        size = 0.5f, Field<Vector>(machine, c, u"Scale3D") = { 1, 1, 1 };
+        Field<Matrix>(machine, c, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, { 1000, 0, 0 });
+        for (const char16_t* const flag : { u"CollideActors", u"BlockActors", u"BlockZeroExtent", u"BlockNonZeroExtent" })
+            yes(flag) = true;
+        const Members all = Inside(machine, c, u"BrushAggGeom");
+        InsertInArray(all.ElementOf(u"BoxElems"), all.Get<ScriptArray>(u"BoxElems"), 0, 1);
+        const Members one = all.InList(u"BoxElems", 0);
+        one.Get<Matrix>(u"TM") = Matrix::FromRotationAndOrigin({}, {}), one.Get<float>(u"X") = one.Get<float>(u"Y") = one.Get<float>(u"Z") = 20;
+
+        LineHit hit;
+        const Vector five{ 5, 5, 5 };
+        const auto line = [&](float from, float to, uint32_t flags = 0) { return hit = {}, ComponentLine(machine, state, c, { from, 0, 0 }, { to, 0, 0 }, {}, flags, hit); };
+        const auto place = [&](float x, uint32_t flags = 0) { return hit = {}, ComponentOverlaps(machine, state, c, { x, 0, 0 }, five, flags, &hit); };
+        Expect(line(1110, 910) && Near(hit.time, 0.495f) && Near(hit.location, { 1011, 0, 0 }, 0.01f) && Near(hit.normal, { 1, 0, 0 }) && hit.actor == &box && hit.component == &c && hit.phys_material == &wood, "a line stops a little before a volume");
+        Expect(line(1110, 910, kTraceExactTime) && Near(hit.time, 0.5f) && !line(1110, 1050), "or right at it, or never comes there");
+        Expect(!line(1110, 910, kTraceComplex) && (yes(u"bBlockComplexCollisionTrace") = true) && line(1110, 910, kTraceComplex), "one that asks for triangles only meets some volumes");
+        Expect(place(1012) && Near(hit.location, { 1015, 0, 0 }, 0.01f) && hit.actor == &box && hit.phys_material == &wood && !place(1016) && !place(1012, kTraceComplex), "a place in it");
+        yes(u"AbsoluteScale") = true, Field<Matrix>(machine, c, u"LocalToWorld") = Sized({ 0.5f, 0.5f, 0.5f }, {}, { 1000, 0, 0 }); // its actor's size does not count
+        Expect(line(1110, 910, kTraceExactTime) && Near(hit.location.x, 1005, 0.01f), "a volume with a size of its own");
+        size = 0;
+        Expect(!line(1110, 1005) && !place(1012), "one without any size");
     }
 
     // A door: two bodies on its bones
@@ -585,6 +627,7 @@ int main()
         OfTriangles();
         OfGround();
         InTheWorld(program);
+        OfBrush(program);
         OfBones(program);
     }
     catch (const std::exception& e)
