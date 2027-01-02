@@ -66,14 +66,15 @@ namespace
                                    "one: Owner Base BaseSkelComponent CollisionComponent PhysicsVolume PendingTouch WorldInfo Instigator things: Attached Components AllComponents Touching Children GeneratedEvents LatentActions "
                                    "Vector: Location RelativeLocation Velocity Acceleration AngularVelocity Floor DrawScale3D PrePivot flag: bStatic bHidden bDeleteMe bNoDelete bNetDirty bMovable bWorldGeometry bHardAttach bIgnoreBaseRotation "
                                    "bCollideActors bCollideWorld bCollideWhenPlacing bBlockActors bNoEncroachCheck bCollideAsEncroacher bIgnoreEncroachers bPushedByEncroachers bJustTeleported bPendingDelete bIsMoving bTickIsDisabled bShadowParented "
-                                   "bAlwaysEncroachCheck bForceNetUpdate bStationary bProjTarget bCollideComplex bMoveIgnoresDestruction bForceOctreeSNFilter bComponentOutsideWorld bIgnoreRigidBodyPawns bTearOff bCanStepUpOn BlockRigidBody "
-                                   "name: BaseBoneName Rotator: Rotation RelativeRotation byte: Physics RemoteRole Role CollisionType ReplicatedCollisionType real: DrawScale LastRenderTime",
+                                   "bAlwaysEncroachCheck bForceNetUpdate bStationary bProjTarget bCollideComplex bMoveIgnoresDestruction bForceOctreeSNFilter bComponentOutsideWorld bIgnoreRigidBodyPawns bTearOff bCanStepUpOn BlockRigidBody bBounce "
+                                   "name: BaseBoneName Rotator: Rotation RelativeRotation RotationRate byte: Physics RemoteRole Role CollisionType ReplicatedCollisionType real: DrawScale LastRenderTime",
                                    { hears("Touch", "one: Other OtherComp Vector: HitLocation HitNormal"), hears("UnTouch", "one: Other"), hears("Bump", "one: Other OtherComp Vector: HitNormal"), hears("RanInto", "one: Other"),
                                      hears("HitWall", "Vector: HitNormal one: Wall WallComp"), hears("Attach", "one: Other"), hears("Detach", "one: Other"), hears("BaseChange", ""), hears("PhysicsVolumeChange", "one: NewVolume"),
                                      hears("PostTouch", "one: Other"), hears("FellOutOfWorld", "one: DamageType"), hears("OutsideWorldBounds", ""), hears("CollisionChanged", ""), hears("PhysicsChangedFor", "one: Other"), hears("PawnEnteredVolume", "one: Other"),
                                      hears("PawnLeavingVolume", "one: Other"), hears("Falling", ""), hears("Landed", "Vector: HitNormal one: FloorActor"), hears("StuckOnPawn", "one: Other"), hears("HeadVolumeChange", "one: NewVolume"),
                                      hears("EncroachingOn", "one: Other", kNo), hears("EncroachedBy", "one: Other"), hears("UpdatePawnRotation", "Rotator: To") });
-        cls("WorldInfo", actor, "byte: NetMode real: TimeSeconds WorldGravityZ GlobalGravityZ DefaultGravityZ KillZ SoftKill TerminalVelocity FluidFriction flag: bBegunPlay bSoftKillZ bWaterVolume one: KillZDamageType Vector: ZoneVelocity things: StreamingLevels");
+        cls("WorldInfo", actor, "byte: NetMode real: TimeSeconds WorldGravityZ GlobalGravityZ DefaultGravityZ KillZ SoftKill TerminalVelocity FluidFriction flag: bBegunPlay bSoftKillZ bWaterVolume one: KillZDamageType Vector: ZoneVelocity things: StreamingLevels real: GroundFriction whole: Priority");
+        cls("PhysicsVolume", cls("Volume", actor, ""), "flag: bWaterVolume bPhysicsOnContact Vector: ZoneVelocity real: FluidFriction GroundFriction TerminalVelocity whole: Priority");
         cls("PortalTeleporter", actor, "");
         cls("Pawn", actor, "one: Controller Mesh CylinderComponent HeadVolume PhysicsPushBody real: BaseEyeHeight MaxStepHeight WalkableFloorZ LedgeCheckThreshold UncrouchTime CrouchHeight CrouchRadius AvgPhysicsTime GroundSpeed AccelRate JumpZ WaterSpeed AirSpeed Buoyancy MovementSpeedModifier DesiredSpeed WalkingPct CrouchedPct "
                            "AirControl flag: bForceFloorCheck bCrawler bIsCrouched bIsWalking bForceMaxAccel bWantsToCrouch bCanCrouch bTryToUncrouch bSimulateGravity bLimitFallAccel bForceRMVelocity bForceRegularVelocity bDirectHitWall byte: WalkingPhysics whole: Health "
@@ -93,6 +94,15 @@ namespace
         return m.Finish();
     }
 
+    std::vector<uint8_t> Title()
+    {
+        Maker m;
+        Builder build{ m };
+        Types t{ m, build, m.Import("Engine", "Object") };
+        t.Class("SHPawnMinerBase", m.Import("Engine", "Pawn"), Words{ t, {} }(""));
+        return m.Finish();
+    }
+
     bool Near(float a, float b, float by = 0.02f) { return std::fabs(a - b) < by; }
     bool Near(const Vector& a, const Vector& b, float by = 0.1f) { return Near(a.x, b.x, by) && Near(a.y, b.y, by) && Near(a.z, b.z, by); }
 }
@@ -101,11 +111,14 @@ int main()
 {
     std::string error;
     ScriptProgram program;
-    auto package = Package::Parse(Engine(), error);
-    if (!package || !program.Add(u"Engine", std::move(*package), error))
+    for (const auto& [name, data] : { std::pair{ u"Engine", Engine() }, std::pair{ +u"SHGame", Title() } })
     {
-        std::printf("FAIL: %s\n", error.c_str());
-        return 1;
+        auto package = Package::Parse(data, error);
+        if (!package || !program.Add(name, std::move(*package), error))
+        {
+            std::printf("FAIL: %s\n", error.c_str());
+            return 1;
+        }
     }
     try
     {
@@ -367,6 +380,90 @@ int main()
             yes(info, u"bWaterVolume") = false, fall(*p, 0.1f);
             Expect(Near(at(man).x, 18.8277f) && Near(vector(man, u"Velocity").x, 92.2368f) && byte(man, u"Physics") == 2, "out of the water they fall");
         }
+        // Out of a pool: 300 wide, up to a height of 1300
+        {
+            auto p = falls({ 250, 0, 1200 }, { 500, 0, 0 });
+            ScriptObject &man = *p->man, &pool = thing(*p, u"Engine.PhysicsVolume", { 0, 0, 1200 }, 300, 100);
+            yes(pool, u"bWaterVolume") = yes(pool, u"bPhysicsOnContact") = true, yes(pool, u"bBlockActors") = false, Field<int32_t>(machine, pool, u"Priority") = 1, in(pool, u"PhysicsVolume") = &pool;
+            byte(man, u"Physics") = 3, real(man, u"WaterSpeed") = 1000, real(man, u"MovementSpeedModifier") = real(man, u"DesiredSpeed") = 1;
+            in(man, u"PhysicsVolume") = nullptr;
+            const auto volume = [&]() -> ScriptObject& { return VolumeOfActor(machine, p->state, man, at(man)); };
+            const bool starts = &volume() == &pool;
+            put(man, u"Touching", pool), put(pool, u"Touching", man), fall(*p, 0.05f);
+            const bool stays = byte(man, u"Physics") == 3 && Near(at(man).x, 275, 0.5f) && in(man, u"PhysicsVolume") == &pool;
+            for (int i = 0; i < 4; i++)
+                fall(*p, 0.05f);
+            Expect(starts && stays && byte(man, u"Physics") == 2 && at(man).x > 300 && at(man).z < 1200 && in(man, u"PhysicsVolume") == p->info, "who swims out of a pool falls");
+        }
+        // A miner along the ceiling
+        {
+            auto p = place();
+            ScriptObject& miner = thing(*p, u"SHGame.SHPawnMinerBase", { 0, 0, 150 }, 20, 40);
+            wall(*p, 0, 0, 1000, 200, 300);
+            p->man = &miner, in(miner, u"Mesh") = p->mesh, in(miner, u"Controller") = p->mind, in(*p->mind, u"Pawn") = &miner;
+            byte(miner, u"Physics") = 8, real(miner, u"MaxStepHeight") = 35, vector(miner, u"Floor") = { 0, 0, -1 }, real(miner, u"GroundSpeed") = 100, real(miner, u"AccelRate") = 1000;
+            real(miner, u"MovementSpeedModifier") = real(miner, u"DesiredSpeed") = 1, real(*p->info, u"GroundFriction") = 8;
+            walk(*p, { 30, 0, 0 });
+            Expect(at(miner).x > 20 && at(miner).x < 31 && Near(at(miner).z, 139, 0.5f) && byte(miner, u"Physics") == 8 && Near(vector(miner, u"Floor"), { 0, 0, -1 }, 0.001f), "a miner goes along the ceiling"); // far lines end a little early: this one is 20000 long, so 21 units
+            wall(*p, 140, 0, 50, 150, 200), PutActor(machine, p->state, miner, { 40, 0, 156 }, false, true);
+            walk(*p, { 30, 0, 0 });
+            Expect(Near(at(miner).z, 109, 0.5f) && Near(vector(miner, u"Floor"), { 0, 0, -1 }, 0.001f), "and lower, where something hangs from it in front of him");
+
+            // Under his own power
+            byte(*p->mesh, u"RootMotionMode") = 0, PutActor(machine, p->state, miner, { -500, 0, 156 }, false, true), vector(miner, u"Velocity") = { 100, 0, 0 }, vector(miner, u"Acceleration") = {};
+            fall(*p, 0.05f);
+            const float slower = vector(miner, u"Velocity").x; // twice, of the two parts of a frame: 0.03 and 0.02
+            const float first = 1 - 2 * 0.03f * 8, sum = (first * 0.03f + first * (1 - 2 * 0.02f * 8) * 0.02f) / 0.05f;
+            for (int i = 0; i < 6; i++)
+                fall(*p, 0.05f);
+            Expect(Near(slower, 100 * sum, 0.01f) && vector(miner, u"Velocity") == Vector{}, "who does not want to go on comes to a stop");
+            const float stood = at(miner).x;
+            vector(miner, u"Acceleration") = { 5000, 0, 0 }, fall(*p, 0.05f);
+            const bool limited = Near(vector(miner, u"Acceleration").x, 1000) && Near(vector(miner, u"Velocity").x, 50);
+            fall(*p, 0.05f), fall(*p, 0.05f), fall(*p, 0.05f);
+            Expect(limited && at(miner).x > stood && Near(vector(miner, u"Velocity").x, 100), "who wants to gets faster, up to what he can");
+            yes(miner, u"bForceMaxAccel") = true, vector(miner, u"Acceleration") = { 0, 1, 0 }, fall(*p, 0.01f);
+            const bool at_once = Near(vector(miner, u"Acceleration"), { 0, 1000, 0 });
+            vector(miner, u"Acceleration") = {}, vector(miner, u"Velocity") = { 0, 0, 30 }, fall(*p, 0.01f);
+            const bool onward = Near(vector(miner, u"Acceleration"), { 0, 0, 1000 });
+            vector(miner, u"Acceleration") = vector(miner, u"Velocity") = {}, Field<Rotator>(machine, miner, u"Rotation") = { 0, 16384, 0 }, fall(*p, 0.01f);
+            Expect(at_once && onward && Near(vector(miner, u"Acceleration"), { 0, 1000, 0 }, 0.5f), "always as fast as they can: where they want to, where they go, or where they look");
+            yes(miner, u"bForceMaxAccel") = false, byte(*p->mesh, u"RootMotionMode") = 1, byte(*p->mesh, u"PreviousRMM") = 1, vector(miner, u"Velocity") = {}, vector(miner, u"Acceleration") = { 7, 0, 0 };
+            walk(*p, { 1, 0, 0 }, 0.1f);
+            Expect(Near(vector(miner, u"Acceleration").x, 100) && Near(vector(miner, u"Velocity").x, 10), "or as the animations push them");
+            yes(miner, u"bForceRMVelocity") = true, vector(miner, u"RMVelocity") = { 1, 2, 3 }, walk(*p, {});
+            const bool kept = vector(miner, u"Velocity") == Vector{ 1, 2, 3 };
+            yes(miner, u"bForceRMVelocity") = false, byte(*p->mesh, u"RootMotionMode") = 0, yes(*p->mind, u"bPreciseDestination") = true;
+            Expect(kept && fails([&] { fall(*p, 0.1f); }, "to an exact place"), "or as before");
+            in(miner, u"Controller") = nullptr;
+            const Vector before = at(miner);
+            fall(*p, 0.1f);
+            const bool idle = at(miner) == before;
+            byte(*in(*place()->man, u"Mesh"), u"RootMotionMode") = 0;
+            auto other = place();
+            byte(*other->man, u"Physics") = 8;
+            Expect(idle && fails([&] { PerformPawnPhysics(machine, other->state, *other->man, 0.1f); }, "climbs on walls"), "only a miner does it, and only with a mind");
+        }
+        // Things that are nobody
+        {
+            auto p = place();
+            const auto slide = [&](const Vector& from, const Vector& way) -> Vector {
+                ScriptObject& box = thing(*p, u"Engine.Actor", from, 20, 20);
+                heard.clear(), SlideActor(machine, p->state, box, way);
+                const Vector to = at(box);
+                DetachComponent(machine, p->state, *in(box, u"CollisionComponent"));
+                return to;
+            };
+            wall(*p, 300, 0, 100, 0, 30), wall(*p, 300, 600, 100, 0, 200);
+            Expect(Near(slide({ 150, 0, 23 }, { 100, 0, 0 }), { 250, 0, 52 }, 2.5f) && quiet(), "a thing goes up a step of 35");
+            const Vector stopped = slide({ 150, 600, 23 }, { 100, 0, 0 });
+            Expect(stopped.x < 180.5f && stopped.x > 175 && told(u"HitWall") >= 1 && Near(normal_of(u"HitWall"), { -1, 0, 0 }), "but not up a wall, which it hears");
+            const Vector slid = slide({ 180, 660, 23 }, { 100, 0, 0 });
+            Expect(slid.x > 185 && slid.y > 665 && std::hypot(slid.x - 300, slid.y - 600) > 119, "it goes along it");
+            ScriptObject& box = thing(*p, u"Engine.Actor", { -60, 0, 42 }, 20, 20);
+            heard.clear(), SlideActor(machine, p->state, box, { 100, 0, 0 });
+            Expect(at(box).x < -38 && told(u"HitWall") == 0, "somebody in its way is no wall");
+        }
         // Flying
         {
             auto p = falls({ 0, 0, 1200 }, { 100, 0, 0 });
@@ -547,6 +644,47 @@ int main()
             Expect(slope && reach, "also if it lies askew");
             in(water, u"PhysMaterialOverride") = nullptr;
             Expect(line({ 40, 10, 100 }, { 40, 10, -100 }) && !hit.phys_material, "of nothing in particular");
+        }
+
+        // Things that fly and turn by themselves
+        {
+            auto p = place();
+            at(*p->man) = { 0, 800, kStands };
+            ScriptObject &ball = thing(*p, u"Engine.Actor", { 0, 0, 100 }, 10, 10), &pin = thing(*p, u"Engine.Actor", { 0, 500, 100 }, 10, 10);
+            constexpr uint8_t kRotating = 5, kProjectile = 6;
+            byte(ball, u"Physics") = kProjectile, vector(ball, u"Velocity") = { 100, 0, 50 };
+            const auto flies = [&](float seconds) { heard.clear(), PerformPhysics(machine, p->state, ball, seconds); };
+            yes(ball, u"bJustTeleported") = true, flies(0.5f);
+            Expect(Near(at(ball), { 50, 0, 125 }) && !yes(ball, u"bJustTeleported") && heard.empty(), "something that flies goes straight ahead");
+            vector(ball, u"Acceleration") = { 0, 0, -100 }, at(ball) = { 0, 0, 100 }, flies(0.5f);
+            const bool pulled = Near(vector(ball, u"Velocity"), { 100, 0, 0 }, 0.01f) && Near(at(ball), { 50, 0, 100 }, 0.01f);
+            vector(ball, u"Velocity") = { 300, 0, 0 }, vector(ball, u"Acceleration") = { 40, 0, 0 }, at(ball) = { 0, 0, 100 }, flies(0.5f);
+            Expect(pulled && Near(vector(ball, u"Velocity"), { 40, 0, 0 }, 0.01f) && Near(at(ball), { 20, 0, 100 }, 0.01f), "is pulled, but never faster than that");
+
+            // Into a wall
+            const auto starts = [&] { at(ball) = { 100, 0, 100 }, AttachToActor(machine, p->state, ball, in(ball, u"CollisionComponent")); };
+            wall(*p, 200, 0, 50, 0, 300);
+            vector(ball, u"Acceleration") = {}, vector(ball, u"Velocity") = { 200, 0, 0 }, starts(), flies(1);
+            const float stopped = at(ball).x;
+            Expect(stopped > 130 && stopped < 140.5f && told(u"HitWall") == 1 && Near(normal_of(u"HitWall"), { -1, 0, 0 }, 0.01f), "until it hits something");
+            yes(ball, u"bBounce") = true, starts(), flies(1);
+            Expect(told(u"HitWall") == 3 && at(ball).x < 140.5f, "what bounces tries again, three times at most");
+
+            // Turning
+            Field<Rotator>(machine, pin, u"RotationRate") = { 0, 8192, -4096 }, byte(pin, u"Physics") = kRotating, PerformPhysics(machine, p->state, pin, 0.5f);
+            const Rotator turned = Field<Rotator>(machine, pin, u"Rotation");
+            Expect(turned.yaw == 4096 && turned.roll == -2048 && Near(at(pin), { 0, 500, 100 }) && std::fabs(vector(pin, u"AngularVelocity").z) > 0.5f, "something turns by itself");
+            byte(pin, u"Physics") = 0, PerformPhysics(machine, p->state, pin, 0.5f);
+            Expect(Field<Rotator>(machine, pin, u"Rotation").yaw == 4096, "but not without physics");
+            byte(pin, u"Physics") = 9;
+            Expect(fails([&] { PerformPhysics(machine, p->state, pin, 0.5f); }, "physics of kind 9"), "other ways to move are not written");
+
+            // Whoever was touched hears of it afterwards, one each time
+            ScriptObject &first = make(u"Engine.Actor"), &next = make(u"Engine.Actor");
+            byte(pin, u"Physics") = kRotating, in(pin, u"PendingTouch") = &first, in(first, u"PendingTouch") = &next, heard.clear(), PerformPhysics(machine, p->state, pin, 0.5f);
+            const bool one = told(u"PostTouch") == 1 && by(u"PostTouch") == &first && in(pin, u"PendingTouch") == &next && !in(first, u"PendingTouch");
+            PerformPhysics(machine, p->state, pin, 0.5f);
+            Expect(one && told(u"PostTouch") == 2 && by(u"PostTouch") == &next && !in(pin, u"PendingTouch"), "what was touched hears of it afterwards");
         }
     }
     catch (const std::exception& e)

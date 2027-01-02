@@ -3,6 +3,7 @@
 
 #include "doors.h"
 #include "level_steps.h"
+#include "offers.h"
 #include "map_marks.h"
 #include "sequences.h"
 #include "test_types.h"
@@ -51,7 +52,7 @@ namespace
                                                          { "bStatic", "bTickIsDisabled", "bDeleteMe" }, { "DrawScale" }));
         t.Class("WorldInfo", actor, { Flag("bBegunPlay"), Byte("NetMode"), One("Game", root), One("ControllerList", root), Real("TimeSeconds"), One("PawnList", root) });
         t.Class("GameEngine", root, { Flag("bUseSound"), t.Things("GamePlayers") });
-        t.Class("Pawn", actor, { One("NextPawn", root), Whole("Health") }), t.Class("PlayerController", t.Class("Controller", actor, { One("Pawn", root), One("NextController", root), Flag("bIsPlayer") }), {});
+        t.Class("Pawn", actor, { One("NextPawn", root), Whole("Health"), Real("EyeHeight") }), t.Class("PlayerController", t.Class("Controller", actor, { One("Pawn", root), One("NextController", root), Flag("bIsPlayer") }), {});
 
         const std::vector<Member> in_world = with({ One("Owner", root), Whole("Scene") }, { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform" });
         const int32_t component = t.Class("ActorComponent", root, in_world);
@@ -95,13 +96,16 @@ namespace
         Types t{ m, build, anything };
         const int32_t place = t.Structure("Vector", { Real("X"), Real("Y"), Real("Z") }), colour = t.Structure("Color", { Byte("B"), Byte("G"), Byte("R"), Byte("A") }), two = t.Structure("Vector2D", { Real("X"), Real("Y") });
         const int32_t guid = t.Structure("Guid", { Whole("A"), Whole("B"), Whole("C"), Whole("D") });
-        t.Class("SHPawn", m.Import("Engine", "Pawn"), {}), t.Class("SHInteraction", anything, { One("m_Instigator", anything) });
+        t.Class("SHPawn", m.Import("Engine", "Pawn"), { Byte("m_PawnType") });
+        t.Class("SHInteraction", anything, { One("m_Instigator", anything), One("m_Target", anything), One("m_ExecDesc", anything), One("m_Data", anything), Byte("m_ID"), Byte("m_Execution"), Byte("m_Type"), Named("m_Hint"), t.List("m_TargetPoints", "StructProperty", place) });
+        t.Class("SHInteractionExecDesc", anything, { t.List("m_Points", "StructProperty", t.Structure("Start", { Of("Position", place), Of("Direction", place) })) });
+        t.Class("SHInteractionData_DoorOpen", anything, { Byte("DoorOpenType"), Of("CameraPosition", place), Of("CameraRotation", t.Structure("Rotator", { Whole("Pitch"), Whole("Yaw"), Whole("Roll") })) });
         const int32_t speeds = t.Structure("SqueakEffectDefinition", { Real("MinSpeed"), Real("MinVolume"), Real("MinPitch"), Real("MaxSpeed"), Real("MaxVolume"), Real("maxPitch") });
         t.Class("SfxDoorSqueakEffect", anything, { Of("HighSpeedDefinition", speeds), Of("LowSpeedDefinition", speeds), One("HighSpeedSound", anything), One("LowSpeedSound", anything), One("HighSpeedSoundCue", anything), One("LowSpeedSoundCue", anything), One("Owner", anything),
                                                   Real("CurrentSpeed"), Real("DesiredSpeed"), Byte("CurrentState"), Byte("DesiredState"), Real("StopTimeInterval"), Real("StopTimer"), Real("ReverseDirPitch") });
 
-        std::vector<Member> own{ One("m_CurrInteraction", anything), Byte("WingState"), Byte("LockState"), One("SkeletalMeshComponent", anything), One("SoundEffectDoorPeek", anything), Named("NodeName"), Of("DirCenter", place), Of("DirNormal", place), Whole("DoorBoneIndex") };
-        for (const char* n : { "AllowCheck", "AllowPeek", "AllowOpen", "AllowClose", "AllowLock", "AllowUnlock", "WasChecked", "PlayerInteracted", "OpenToMin", "UsedByPlayer", "PeekingForward", "IsPeeking", "Autoclose" })
+        std::vector<Member> own{ One("m_CurrInteraction", anything), Byte("WingState"), Byte("LockState"), Byte("m_CloseDefinition"), One("m_MapComponent", anything), Real("MonsterTooCloseForClosing"), One("SkeletalMeshComponent", anything), One("SoundEffectDoorPeek", anything), Named("NodeName"), Of("DirCenter", place), Of("DirNormal", place), Whole("DoorBoneIndex") };
+        for (const char* n : { "AllowCheck", "AllowPeek", "AllowOpen", "AllowClose", "AllowLock", "AllowUnlock", "WasChecked", "PlayerInteracted", "OpenToMin", "UsedByPlayer", "PeekingForward", "IsPeeking", "Autoclose", "m_IsEnabled" })
             own.push_back(Flag(n));
         for (const char* n : { "AudioComponent", "AudioComponentClose", "AudioComponentLatch", "AudioComponentRelease", "SoundLatch", "SoundRelease", "SoundClose", "SoundLock", "SoundUnlock" })
             own.push_back(One(n, anything));
@@ -122,7 +126,7 @@ namespace
         add("SetAnimationProgress", { given(Real("Progress")), given(Flag("Now")), given(Flag("Notifies")) }), add("GetAnimationProgress", { result(Real("ReturnValue")) });
         for (const char* n : { "Save", "Load", "OnAudioFinished" })
             add(n, { given(One("What", anything)) });
-        m.PutName(m.Data(build.AddClass("Door", actor, own, functions, 0, "None", door).defaults), "None");
+        m.PutName(m.Data(build.AddClass("Door", t.Class("EntityBaseInteractions", actor, {}), own, functions, 0, "None", door).defaults), "None");
         std::vector<Member> saved{ Byte("LockState"), Byte("WingState") };
         for (const char* n : { "UsedByPlayer", "AllowCheck", "AllowPeek", "AllowOpen", "AllowClose", "AllowLock", "AllowUnlock", "OpenToMin" })
             saved.push_back(Flag(n));
@@ -137,7 +141,7 @@ namespace
         t.Class("SHAudioComponent", m.Import("Engine", "AudioComponent"), {});
         const int32_t info = t.Structure("SHMapComponentInfo", { Of("ComponentID", guid), Byte("DisplayIn"), Of("Location", place), One("Resource", anything), Of("Scale", two), Byte("ZOrder"), Real("Rotation"), Of("Color", colour), Flag("bExplored"), Flag("bHidden"), Flag("bNeedsSave") });
         t.Class("SHMapWorker", anything, { Of("Components", t.Structure("SHMapComponents", { t.List("Infos", "StructProperty", info), t.Things("Registered"), Flag("bDirty") })), Flag("bForceUpdate") });
-        t.Class("SHGameInfo", actor, { One("MapWorker", anything) });
+        t.Class("SHGameInfo", actor, { One("MapWorker", anything), t.List("m_InteractionRangeDesc", "StructProperty", t.Structure("Range", { Real("m_1stDistXY"), Real("m_1stDefAngle"), Real("m_2ndDistXY"), Real("m_2ndDefAngle"), Real("m_MaxDistZ") })) });
         return m.Finish();
     }
 }
@@ -623,6 +627,103 @@ int main()
         const bool four = machine.Warnings().size() == 4;
         Expect(four && picture() == 0 && warned() && entry().Get<float>(u"Rotation") == 0.0f && near(entry().Get<Vector>(u"Location"), at(person, u"Location")), "a mark for a door on something else");
         (void)empty;
+
+        // What it lets somebody do who stands before it
+        {
+            ScriptObject &hands = make(u"Engine.Object"), &monster = actor(u"SHGame.SHPawn"), &game = *in(info, u"Game");
+            state.transient = &hands, machine.ClearWarnings();
+            for (int32_t i = 0; i < 4; i++)
+            {
+                const Members range = more(game, u"m_InteractionRangeDesc");
+                range.Get<float>(u"m_1stDistXY") = range.Get<float>(u"m_2ndDistXY") = i == 3 ? 150.0f : 1.0f, range.Get<float>(u"m_1stDefAngle") = range.Get<float>(u"m_2ndDefAngle") = 90, range.Get<float>(u"m_MaxDistZ") = 200;
+            }
+            ScriptObject &front = point(u"DoorSocketFront", { 30, 50, 0 }), &back = point(u"DoorSocketBack", { -30, 50, 0 }), &peek = point(u"PeekCameraFront", { 5, 50, 60 });
+            Field<Rotator>(machine, peek, u"RelativeRotation") = { 0, 16384, 0 };
+            put(skin, u"Sockets", { &middle, &handle, &front, &back, &peek }), whole(door, u"DoorBoneIndex") = 1;
+            in(door, u"m_CurrInteraction") = nullptr, in(door, u"m_MapComponent") = nullptr, at(door, u"DirNormal") = { 1, 0, 0 }, Field<Rotator>(machine, door, u"Rotation") = {};
+            at(person, u"Location") = { -60, 50, 10 }, in(info, u"PawnList") = &person, in(person, u"NextPawn") = &monster, at(monster, u"Location") = { 2000, 0, 0 }, real(door, u"MonsterTooCloseForClosing") = 120;
+            const auto offers = [&] {
+                std::vector<ScriptObject*> found;
+                OffersOf(machine, state, door, person, found);
+                return found;
+            };
+            const auto only = [&](uint8_t what) {
+                const auto all = offers();
+                return all.size() == 1 && byte(*all[0], u"m_ID") == what;
+            };
+            const auto starts = [&](ScriptObject& offer) { return InList(machine, *in(offer, u"m_ExecDesc"), u"m_Points", list(*in(offer, u"m_ExecDesc"), u"m_Points"), 0); };
+
+            wing = kClosed, lock = 1, may({ u"AllowOpen", u"AllowClose", u"AllowLock", u"AllowUnlock" }), yes(door, u"m_IsEnabled") = false;
+            const bool off_now = offers().empty();
+            yes(door, u"m_IsEnabled") = true;
+            const auto shut_now = offers();
+            Expect(off_now && shut_now.size() == 2 && byte(*shut_now[0], u"m_ID") == 10 && byte(*shut_now[1], u"m_ID") == 12 && in(*shut_now[0], u"m_Target") == &door && in(*shut_now[0], u"m_Instigator") == &person && named(*shut_now[0], u"m_Hint") == name(u"Open"), "a closed door can be opened, or locked");
+            const Members first = starts(*shut_now[0]);
+            ScriptObject& how = *in(*shut_now[0], u"m_Data");
+            Expect(near(first.Get<Vector>(u"Position"), { 40, 50, 7 }) && near(first.Get<Vector>(u"Direction"), { 1, 0, 0 }) && byte(how, u"DoorOpenType") == 2 && near(at(how, u"CameraPosition"), { 15, 50, 67 }) && std::abs(Field<Rotator>(machine, how, u"CameraRotation").yaw - 16384) < 2, "from where one stands before it, with a place to look from");
+            Expect(near(reinterpret_cast<Vector*>(list(*shut_now[0], u"m_TargetPoints").data)[0], { 10, 50, 10 }), "one takes it in its middle");
+            at(person, u"Location") = { 80, 50, 10 }, Field<Rotator>(machine, person, u"Rotation") = { 0, 32768, 0 };
+            const auto other_side = offers();
+            Expect(other_side.size() == 2 && near(starts(*other_side[0]).Get<Vector>(u"Position"), { -20, 50, 7 }) && near(starts(*other_side[0]).Get<Vector>(u"Direction"), { -1, 0, 0 }) && byte(*in(*other_side[0], u"m_Data"), u"DoorOpenType") == 1 && near(at(*in(*other_side[0], u"m_Data"), u"CameraPosition"), {}), "the same from the other side");
+            Field<Rotator>(machine, person, u"Rotation") = {};
+            const bool turned_away = offers().empty();
+            at(person, u"Location") = { -600, 50, 10 };
+            const bool far_off = offers().empty();
+            at(person, u"Location") = { -60, 50, 10 }, lock = 2;
+            const bool broken = offers().empty();
+            lock = 1, in(door, u"m_CurrInteraction") = &use;
+            Expect(turned_away && far_off && broken && offers().empty(), "not if one looks away or is far off, if its lock is broken or if somebody uses it"), in(door, u"m_CurrInteraction") = nullptr;
+
+            lock = 0, may({ u"AllowOpen" });
+            const bool tries = only(8);
+            may({ u"AllowOpen", u"UsedByPlayer" });
+            const bool known = only(26);
+            may({ u"AllowUnlock" });
+            Expect(tries && known && only(13), "a locked one can be tried, and unlocked");
+            wing = kAjar, lock = 1, may({ u"AllowOpen", u"AllowLock" });
+            const auto ajar = offers();
+            const bool both = ajar.size() == 2 && byte(*ajar[0], u"m_ID") == 10 && byte(*ajar[1], u"m_ID") == 11 && byte(*in(*ajar[0], u"m_Data"), u"DoorOpenType") == 2 && byte(*in(*ajar[1], u"m_Data"), u"DoorOpenType") == 1;
+            may({});
+            Expect(both && only(11), "one that is ajar can be opened or closed");
+
+            // An open one, from near its handle
+            wing = kMin, may({ u"AllowClose", u"OpenToMin" }), at(person, u"Location").y = -20, Field<Rotator>(machine, person, u"Rotation") = { 0, 8192, 0 };
+            const auto open_now = offers();
+            at(monster, u"Location") = { 10, 100, 0 };
+            const auto crowded = offers();
+            real(door, u"MonsterTooCloseForClosing") = -1, at(monster, u"Location").x = 2000;
+            const auto anywhere = offers();
+            Expect(open_now.size() == 1 && byte(*open_now[0], u"m_ID") == 11 && byte(*open_now[0], u"m_Type") == 0 && crowded.size() == 1 && byte(*crowded[0], u"m_Type") == 2 && anywhere.size() == 1 && byte(*anywhere[0], u"m_Type") == 2, "an open one can be closed, in another way if somebody is close to it, or anywhere");
+            at(person, u"Location").y = 50;
+            Expect(offers().empty(), "but only from near its handle"), Field<Rotator>(machine, person, u"Rotation") = {};
+
+            // On the map
+            ScriptObject& seen = make(u"SHGame.SHMapComponent_Door");
+            in(door, u"m_MapComponent") = &seen, yes(door, u"m_IsEnabled") = false, offers();
+            const bool not_yet = !yes(seen, u"bIsExplored");
+            yes(door, u"m_IsEnabled") = true, offers();
+            Expect(not_yet && yes(seen, u"bIsExplored"), "who stands there knows of it on the map");
+
+            // Whether it could ever be used so
+            const auto ever = [&](std::initializer_list<uint8_t> ways) {
+                uint32_t which = 0, wanted = 0;
+                for (uint8_t i = 0; i < 27; i++)
+                    which |= uint32_t(MayOffer(machine, door, i, &person)) << i;
+                for (const uint8_t way : ways)
+                    wanted |= 1u << way;
+                return which == wanted;
+            };
+            may({}), wing = kClosed, lock = 1;
+            const bool closed_one = ever({ 8, 9, 10 });
+            lock = 0;
+            const bool never_used = ever({ 8, 10, 13 });
+            yes(door, u"UsedByPlayer") = true;
+            const bool locked_one = ever({ 8, 13 });
+            wing = kMax, lock = 1;
+            const bool open_one = ever({ 11, 12 });
+            lock = 2;
+            Expect(closed_one && never_used && locked_one && open_one && ever({}), "each state of a door has its ways to use it");
+        }
     }
     catch (const std::exception& e)
     {

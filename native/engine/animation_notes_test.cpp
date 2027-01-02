@@ -1,14 +1,14 @@
 // What notes in animations do, with people made here (no game data). The comparison with the original is native/parity/script_test.cpp.
 
-#include "character_states_people.h"
+#include "solid_people.h"
 
 #include "animation_notes.h"
 
 namespace
 {
-    struct Notes : People
+    struct Notes : Solids
     {
-        using People::People;
+        using Solids::Solids;
 
         using Texts = std::initializer_list<const char16_t*>;
 
@@ -385,6 +385,75 @@ namespace
             Expect(toggle(false, 0, u"LeftHandIK", false, false) == Four{ 1, 0.5f, 0.5f, 7 } && toggle(false, 0, u"Elbow", true, false) == Four{ 0.5f, 1, 1, 7 }, "but not on other meshes");
         }
 
+        // ---- What an animation does to people and things ----
+
+        void Harm()
+        {
+            Hearer h = hearer(u"SHGame.AnimStateDrop", u"Item", { u"Hurts" }, u"SHGame.PawnActionAttackStandard");
+            Person& p = h.p();
+            with_bones(p);
+            ScriptObject &note = make(u"SHGame.SHPawnDamageAnimNotify"), &weapon = make(u"SHGame.ThingDefinition"), &spot = make(u"Engine.SkeletalMeshSocket"), &enemy = thing(p, u"SHGame.SHPawn", { 50, 0, 42.19f }, 20, 40);
+            put(*in(*p.mesh, u"SkeletalMesh"), u"Sockets", &spot), named(spot, u"SocketName") = name(u"chest"), yes(*in(*p.mesh, u"SkeletalMesh"), u"bUseSimpleLineCollision") = yes(hips_setup, u"bBlockZeroExtent") = yes(head_setup, u"bBlockZeroExtent") = true, named(spot, u"BoneName") = name(u"Hips"), vector(spot, u"RelativeScale") = { 1, 1, 1 };
+            named(note, u"m_Socket") = name(u"chest"), count(note, u"m_DmgValue") = 12, in(note, u"m_DmgType") = kind(u"SHGame.SHDamageType"), byte(note, u"m_WpnChar") = 3, in(note, u"m_WpnDef") = nullptr;
+            const auto hurts = [&](ScriptObject& whom) { // what they hear of: the only one
+                ScriptObject& ears = told_of_harm(p);
+                in(*p.person, u"Controller") = nullptr, in(whom, u"Controller") = p.mind;
+                hears(h, note);
+                const int32_t all = list(ears, u"m_OtherRequests").count;
+                in(whom, u"Controller") = nullptr;
+                return all == 1 ? std::optional(harm_in(ears, 0)) : std::nullopt;
+            };
+            const auto own = hurts(*p.person);
+            Expect(own && own->Get<int32_t>(u"m_Damage") == 12 && own->Get<ScriptObject*>(u"m_Instigator") == p.person && own->Get<uint8_t>(u"m_WpnCharacter") == 3 && own->Get<ScriptName>(u"m_BoneName") == name(u"Hips") && own->Get<ScriptObject*>(u"m_Component") == p.mesh &&
+                       own->Get<bool>(u"m_WithoutImpactSound") && own->Get<ScriptObject*>(u"m_DamageType") == kind(u"SHGame.SHDamageType"),
+                   "an animation may hurt whoever plays it");
+
+            // Whom they strike, or hold on to
+            yes(note, u"m_ForEnemy") = yes(note, u"m_ImpactSfx") = true;
+            Expect(!hurts(enemy) && machine.Warnings().size() == 1, "an enemy has to be there"), machine.ClearWarnings();
+            in(enemy, u"Mesh") = p.mesh, in(*h.of, u"m_Target") = &enemy, real(*h.of, u"m_PowerAttackCharge") = 0.5f;
+            const auto struck = hurts(enemy);
+            in(*h.of, u"m_Target") = nullptr, (&Field<ScriptObject*>(machine, *p.person, u"m_PawnStateData"))[3] = &enemy;
+            const auto held = hurts(enemy);
+            Expect(struck && struck->Get<float>(u"m_PowerAttackCharge") == 0.5f && struck->Get<ScriptObject*>(u"m_Instigator") == p.person && !struck->Get<bool>(u"m_WithoutImpactSound") && held && held->Get<float>(u"m_PowerAttackCharge") == 0, "or whom they strike or hold");
+            in(note, u"m_WpnDef") = &weapon;
+            Expect(fails([&] { hurts(enemy); }, ""), "a weapon has to say how much it hurts");
+            in(note, u"m_WpnDef") = nullptr, real(h.node(), u"NodeTotalWeight") = 0.05f;
+            Expect(!hurts(enemy) && machine.Warnings().empty(), "but not if it is hardly seen");
+            real(h.node(), u"NodeTotalWeight") = 1, named(note, u"m_Socket") = name(u"tail");
+            Expect(!hurts(enemy) && machine.Warnings().size() == 1, "nor at a place that they do not have"), machine.ClearWarnings();
+            named(note, u"m_Socket") = name(u"chest"), vector(spot, u"RelativeLocation") = { 0, 500, 0 };
+            Expect(!hurts(enemy) && machine.Warnings().size() == 1, "nor beside them"), machine.ClearWarnings();
+            in(enemy, u"Mesh") = nullptr;
+            Expect(fails([&] { hurts(enemy); }, "without a body"), "and a body they must have");
+        }
+
+        void Links()
+        {
+            Hearer h = hearer(u"SHGame.AnimStateDrop", u"Item", { u"Takes" });
+            Person& p = h.p();
+            ScriptObject &mesh = *p.mesh, &person = *p.person, &skin = make(u"Engine.SkeletalMesh"), &crank = thing(p, u"Engine.Actor", { 100, 0, 0 }, 10, 10), &shape = make(u"Engine.StaticMeshComponent"), &second = make(u"Engine.StaticMeshComponent");
+            ScriptObject &own = *(in(person, u"LightEnvironment") = &make(u"Engine.DynamicLightEnvironmentComponent")), &its = make(u"Engine.DynamicLightEnvironmentComponent");
+            in(mesh, u"SkeletalMesh") = &skin, p.state.skeletons[&skin].bones = { name(u"root"), name(u"hand") }, p.state.skeletons[&skin].parents = { 0, 0 }, p.state.skeletons[&skin].rest = { {}, {} };
+            put(crank, u"Components", &its);
+            for (ScriptObject* one : { &shape, &second })
+                put(crank, u"Components", one), put(its, u"AffectedComponents", one), in(*one, u"Owner") = &crank, vector(*one, u"Scale3D") = { 1, 1, 1 }, real(*one, u"Scale") = 1;
+            const Members known = more(person, u"m_AnimLinkActors");
+            known.Get<ScriptObject*>(u"m_Actor") = &crank, known.Get<ScriptName>(u"m_ActorNameId") = name(u"Crank");
+            ScriptObject &link = called_note(u"SHGame.AnimNotifyActionPointLink", u"ActorNameId", u"Lever"), &ends = called_note(u"SHGame.AnimNotifyActionPointLink", u"ActorNameId", u"Crank");
+            named(link, u"BoneName") = name(u"hand"), vector(link, u"RelativeLocation") = { 1, 2, 3 }, yes(ends, u"bUnlink") = yes(ends, u"bKeepTransformationOnUnlink") = true;
+            hears(h, link);
+            const bool nothing = !list(mesh, u"Attachments").count;
+            named(link, u"ActorNameId") = name(u"Crank"), hears(h, link);
+            const auto hangs = [&] { return std::array{ list(mesh, u"Attachments").count, list(mesh, u"ActionPointAttachments").count, list(its, u"AffectedComponents").count }; };
+            Expect(nothing && hangs() == std::array{ 2, 2, 0 } && at(mesh, u"Attachments", 0).Get<ScriptName>(u"BoneName") == name(u"hand") && at(mesh, u"Attachments", 0).Get<Vector>(u"RelativeLocation") == Vector{ 1, 2, 3 } && in(shape, u"LightEnvironment") == &own,
+                   "what somebody turns hangs on their hand for a while, in their light");
+            Field<Matrix>(machine, shape, u"LocalToWorld") = Matrix::FromRotationAndOrigin({ 0, 16384, 0 }, { 110, 20, 0 }), hears(h, ends);
+            Expect(hangs()[1] == 1 && hangs()[2] == 1 && Near(vector(shape, u"Translation"), { 10, 20, 0 }, 0.01f) && std::abs(Field<Rotator>(machine, shape, u"Rotation").yaw - 16384) < 2 && !in(shape, u"LightEnvironment"), "then it is the thing's again, where it was last");
+            hears(h, ends);
+            Expect(hangs()[1] == 0 && hangs()[2] == 2, "as in the original, a second part needs a second note");
+        }
+
         // ---- The level ----
 
         auto event_of(ScriptObject& who, const char16_t* cls, const char16_t* field, const char16_t* what) -> ScriptObject&
@@ -684,7 +753,7 @@ namespace
 
         void Run()
         {
-            Turning(), Fighting(), Falling(), Using(), Swapping(), Things(), Joints(), Scripts(), Used(), Doors(), Holsters(), Sounds(), SoundsEnd();
+            Turning(), Fighting(), Falling(), Using(), Swapping(), Things(), Joints(), Harm(), Links(), Scripts(), Used(), Doors(), Holsters(), Sounds(), SoundsEnd();
         }
     };
 }

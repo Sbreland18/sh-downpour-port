@@ -460,6 +460,114 @@ namespace
             Expect(fails([&] { begins(usual); }, "without the game"), "they need the game around them");
         }
 
+        // Rarer things that begin with their level
+        void OthersBegin()
+        {
+            Person& p = world();
+            const Around_ around = surroundings(p);
+            ScriptObject& game = *(in(*p.info, u"Game") = &make(u"SHGame.SHGameInfo"));
+            const auto begins = [&](ScriptObject& one) -> ScriptObject& { return BeginPlay(machine, p.state, one), one; };
+            const auto saved = [&](ScriptObject& one, const char16_t* as) {
+                for (int32_t i = 0; i < list(*around.saves, u"RegistredEntries").count; i++)
+                    if (const Members entry = at(*around.saves, u"RegistredEntries", i); entry.Get<ScriptObject*>(u"Registrator") == &one)
+                        return entry.Get<ScriptObject*>(u"Container") == kind(as);
+                return false;
+            };
+
+            // A place that needs something, and one to hide in
+            const auto place = [&](const char16_t* cls, const char16_t* part) -> ScriptObject& {
+                ScriptObject& one = make(cls);
+                return in(one, u"m_Entry") = &make(u"SHGame.ActionPoint2Entry_None"), put(one, u"m_CompList", &make(part)), one;
+            };
+            const auto needs = [&](std::initializer_list<const char16_t*> items) {
+                ScriptObject& one = place(u"SHGame.ActionPoint2", u"SHGame.ActionPoint2Component_UseItem");
+                const Members set = more(*nth(one, u"m_CompList", 0), u"m_ItemSets");
+                ScriptArray& all = set.Get<ScriptArray>(u"m_Items");
+                InsertInArray(set.ElementOf(u"m_Items"), all, 0, int32_t(items.size()));
+                std::copy(items.begin(), items.end(), reinterpret_cast<std::u16string*>(all.data));
+                return yes(begins(one), u"m_Valid");
+            };
+            Expect(needs({ u"KEY", u"AXE" }) && !needs({}) && !needs({ u"KEY", u"" }), "a place that needs something says what");
+            const auto hides = [&](bool whole, bool pulls) {
+                ScriptObject& one = place(u"SHGame.ActionPoint2_HideSpot", u"SHGame.ActionPoint2Component_HideSpot");
+                const Members way = more(one, u"m_DataHide");
+                for (const char16_t* each : { u"m_AnimEnter", u"m_AnimIdle", u"m_AnimLeave", u"m_AnimTakeOut" })
+                    way.Get<ScriptName>(each) = name(u"usual");
+                if (!whole)
+                    way.Get<ScriptName>(u"m_AnimLeave") = {};
+                const Members out = more(one, u"m_DataPull");
+                if (pulls)
+                    out.Get<ScriptName>(u"m_AnimTakeOut") = name(u"usual");
+                return yes(begins(one), u"m_Valid");
+            };
+            machine.ClearWarnings();
+            Expect(hides(true, true) && machine.Warnings().empty() && !hides(false, true) && !hides(true, false) && machine.Warnings().size() == 2, "a place to hide needs all of its animations"), machine.ClearWarnings();
+
+            // The older kind of place
+            ScriptObject &old = make(u"SHGame.ActionPoint"), &cupboard = make(u"SHGame.Hidespot"), &rail = make(u"SHGame.ActionPointMoveOnTrajectory");
+            ScriptObject &looks = make(u"SHGame.OfferExamine"), &opens = make(u"SHGame.OfferInventoryOpen"), &hides_in = make(u"SHGame.OfferInteractionHidespot"), &balances = make(u"SHGame.OfferTrajectory");
+            in(cupboard, u"m_InteractionEntry") = in(rail, u"m_InteractionEntry") = &old, in(cupboard, u"Intruder") = &old;
+            for (ScriptObject* one : { &looks, &hides_in, &balances, &opens, static_cast<ScriptObject*>(nullptr) })
+                for (ScriptObject* where : { &old, &cupboard, &rail })
+                    put(*where, u"m_OfferInteractions", one);
+            put(old, u"InteractionPoints", nullptr), put(old, u"InteractionPoints", &rail), begins(old);
+            Expect(machine.Warnings().size() == 1 && saved(old, u"SHGame.ActionPointSaveData") && list(old, u"m_OfferInteractions").count == 2 && nth(old, u"m_OfferInteractions", 0) == &looks && in(opens, u"m_ActionPoint") == &old && list(old, u"InteractionPoints").count == 1,
+                   "an older place keeps what one can do there"), machine.ClearWarnings();
+            begins(cupboard);
+            const bool there = in(hides_in, u"HSpot") == &cupboard;
+            begins(rail);
+            Expect(list(cupboard, u"m_OfferInteractions").count == 3 && there && !in(cupboard, u"Intruder") && list(rail, u"m_OfferInteractions").count == 3 && in(balances, u"m_Trajectory") == &rail && machine.Warnings().empty(), "also to hide, or to balance");
+            ScriptObject &lamp = make(u"Engine.Actor"), &bulb = make(u"Engine.SkeletalMeshComponent");
+            put(lamp, u"Components", &bulb), put(rail, u"m_XActors", &lamp), begins(rail);
+            Expect(yes(rail, u"m_Reg4Effects") && at(*around.glows, u"m_Actors", 0).Get<ScriptObject*>(u"m_Actor") == &rail, "and something glows there");
+            p.state.touched = nullptr;
+            Expect(fails([&] { begins(rail); }, "what makes it glow"), "with what makes it glow"), p.state.touched = around.glows;
+
+            // Glass
+            const auto shape = [&]() -> ScriptObject* { ScriptObject& one = make(u"Engine.StaticMesh"); return p.state.meshes[&one].can_be_drawn = true, &one; };
+            const auto pane = [&](int32_t holds) -> ScriptObject& {
+                ScriptObject& one = make(u"SHGame.BreakableGlass");
+                count(one, u"m_Durability") = holds, Inside(machine, one, u"m_Assets").Get<ScriptObject*>(u"m_MeshNormal") = shape();
+                return one;
+            };
+            ScriptObject& broken = begins(pane(-1));
+            Expect(saved(broken, u"SHGame.BreakableGlassSaveData") && !in(broken, u"m_Mesh"), "glass may be broken already");
+            Inside(machine, broken, u"m_Assets").Get<ScriptObject*>(u"m_MeshBroken") = shape(), ShowGlass(machine, p.state, broken);
+            Expect(in(broken, u"m_Mesh") && in(*in(broken, u"m_Mesh"), u"StaticMesh") == Inside(machine, broken, u"m_Assets").Get<ScriptObject*>(u"m_MeshBroken") && byte(broken, u"CollisionType") == 0, "then its pieces are seen");
+
+            // A plane of fog
+            ScriptObject &fog = make(u"SHGame.PlaneVolumeFogActor"), &plane = *(in(fog, u"FogPlane") = &make(u"Engine.StaticMeshComponent")), &material = make(u"Engine.Material");
+            put(plane, u"Materials", &material), vector(fog, u"FogColor") = { 0.1f, 0.2f, 0.3f }, real(fog, u"DepthBlend") = 7, real(fog, u"FogStrength") = 3, begins(fog);
+            ScriptObject* const own = nth(plane, u"Materials", 0);
+            Expect(own != &material && in(*own, u"Parent") == &material && list(*own, u"ScalarParameterValues").count == 3 && at(*own, u"ScalarParameterValues", 1).Get<float>(u"ParameterValue") == -7 && list(*own, u"VectorParameterValues").count == 1, "a plane of fog has a material of its own");
+            real(fog, u"DepthBlend") = 9, begins(fog);
+            Expect(nth(plane, u"Materials", 0) == own && at(*own, u"ScalarParameterValues", 1).Get<float>(u"ParameterValue") == -9 && list(*own, u"ScalarParameterValues").count == 3, "once");
+
+            // Goals
+            ScriptObject &goal = make(u"SHGame.SHObjective"), &shelf = *(in(game, u"BookCase") = &make(u"SHGame.Shelf")), &diary = make(u"SHGame.DiaryBook"), &page = make(u"SHGame.Objectives");
+            in(goal, u"m_MapComponent") = &make(u"Engine.StaticMeshComponent"), Inside(machine, goal, u"Record").Get<ScriptName>(u"TitleId") = name(u"Escape");
+            begins(goal);
+            Expect(list(page, u"Objectives").count == 0, "a goal needs the diary");
+            put(shelf, u"Books", &diary), named(diary, u"Identifier") = name(u"Diary"), put(diary, u"Contents", &page), named(page, u"Identifier") = name(u"Objectives");
+            for (const auto& [which, how] : { std::pair{ u"Other.", 2 }, std::pair{ u"Escape", 1 } })
+            {
+                const Members known = more(page, u"Records");
+                known.Get<ScriptName>(u"TitleId") = name(which), known.Get<uint8_t>(u"State") = uint8_t(how);
+            }
+            begins(goal), begins(goal);
+            const auto state = [&]() -> uint8_t& { return Inside(machine, goal, u"Record").Get<uint8_t>(u"State"); };
+            const bool as_known = state() == 1;
+            at(page, u"Records", 1).Get<uint8_t>(u"State") = 3, begins(goal);
+            Expect(list(page, u"Objectives").count == 1 && nth(page, u"Objectives", 0) == &goal && as_known && state() == 1, "which knows how far one is");
+
+            ScriptObject &radio = begins(make(u"SHGame.Radio")), &button = make(u"SHGame.SHTrigger");
+            yes(button, u"m_OfferUse") = true, begins(button);
+            bool offered = false;
+            for (int32_t i = 0; i < list(*around.lists, u"m_Interactions").count; i++)
+                offered |= nth(*around.lists, u"m_Interactions", i) == &button;
+            Expect(saved(radio, u"SHGame.RadioSaveData") && offered, "a radio, and something to touch");
+        }
+
         void Steps_()
         {
             Person& p = world();
@@ -495,7 +603,7 @@ namespace
             }
         }
 
-        void Run() { Volumes(), Ways(), Comes(), Slowly(), Asked(), Refuses(), Begins(), Steps_(), Forgotten(); }
+        void Run() { Volumes(), Ways(), Comes(), Slowly(), Asked(), Refuses(), Begins(), OthersBegin(), Steps_(), Forgotten(); }
     };
 }
 

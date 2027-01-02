@@ -54,7 +54,7 @@ namespace
                                                               "PreviousLightEnvironment ShadowParent BodyInstance PhysMaterialOverride");
         cls("WorldInfo", actor, "one: Game ControllerList PawnList real: TimeSeconds byte: NetMode flag: bBegunPlay");
         cls("GameEngine", root, "things: GamePlayers"), cls("LocalPlayer", root, "one: Actor");
-        cls("Pawn", actor, "one: Controller NextPawn real: BaseEyeHeight EyeHeight one: CylinderComponent"), cls("CylinderComponent", shape, "real: CollisionRadius CollisionHeight");
+        cls("Pawn", actor, "whole: Health one: Controller NextPawn real: BaseEyeHeight EyeHeight one: CylinderComponent"), cls("CylinderComponent", shape, "real: CollisionRadius CollisionHeight");
         cls("PlayerController", cls("Controller", actor, "one: Pawn NextController"), "one: PlayerInput flag: bCinematicMode");
         return m.Finish();
     }
@@ -139,7 +139,7 @@ namespace
         const int32_t entity = cls("EntityBaseInteractions", actor, "flag: m_IsEnabled one: m_CurrInteraction m_MapComponent");
         words.Structure("Tweaks", "flag: m_Snap m_Teleport real: m_ApproachSpeed");
         words.Structure("HideUser", "byte: m_PawnType");
-        cls("ActionPoint2", entity, "one: m_Entry things: m_CompList m_InteractionPoints whole: m_ActiveCompIndex Tweaks: m_Tweaks flag: m_Valid one: m_HiddenPawn list-HideUser: m_DataPull m_DataHide");
+        cls("ActionPoint2", entity, "one: m_Entry things: m_CompList m_InteractionPoints whole: m_ActiveCompIndex Tweaks: m_Tweaks flag: m_Valid one: m_HiddenPawn list-HideUser: m_DataPull m_DataHide m_UserData");
         const int32_t entry = cls("ActionPoint2Entry", anything, "one: m_ActionPoint");
         cls("ActionPoint2Entry_None", entry, ""), cls("ActionPoint2Entry_Point", entry, "real: m_Distance flag: m_FromIP m_ForcePos m_ForceDir m_CheckEntry");
         cls("ActionPoint2Entry_Line", entry, "things: m_Nodes real: m_Distance byte: m_EntryPos m_EntryDir flag: m_CheckEntry");
@@ -157,8 +157,8 @@ namespace
         cls("ActionPoint2Component_Use", part, "list-User: m_AllowedUsers"), cls("ActionPoint2Component_UseItem", part, "list-User: m_AllowedUsers things: m_ItemSets flag: m_OnlyOnce m_Used");
         cls("ActionPoint2Component_Examine", part, "whole: m_ExecutionsNum First: m_FirstExecution Next: m_NextExecutions"), cls("ActionPoint2Component_BriefInfo", part, "whole: m_NextMax m_ExecNum");
         const int32_t old = cls("OfferInteraction", anything, "one: m_ActionPoint");
-        cls("OfferOther", old, ""), cls("OfferSimpleActionPointUse", old, ""), cls("OfferExamine", old, "whole: m_ExecutionsNum First: m_FirstExecution Next: m_NextExecutions");
-        words.Structure("OwnUser", "byte: m_PawnType name: m_AnimAction"), words.Structure("Pointer", "whole: Dummy"), cls("SHInteractionData_CustomAction", anything, "Pointer: m_Data"), cls("ActionPoint2Component_CustomAction", part, "one: m_CurrentUser list-OwnUser: m_AllowedUsers"), cls("ActionPoint2Component_HideSpot", part, ""), words.Structure("PlaceToHold", "Vector: m_Pos m_Dir"), cls("PushableObject", entity, "one: m_Manipulator flag: m_OfferHack byte: m_InteractionType list-PlaceToHold: m_EntryPoints"), cls("SHTriggerVolume", actor, "flag: m_OfferUse"), cls("EdgeActor", entity, "");
+        cls("OfferOther", old, ""), cls("OfferTrajectory", old, ""), cls("OfferInventoryOpen", old, ""), cls("OfferInteractionHidespot", old, ""), cls("ActionPoint2Component_Trajectory", part, ""), cls("OfferSimpleActionPointUse", old, ""), cls("OfferExamine", old, "whole: m_ExecutionsNum First: m_FirstExecution Next: m_NextExecutions");
+        words.Structure("OwnUser", "byte: m_PawnType name: m_AnimAction"), words.Structure("Pointer", "whole: Dummy"), cls("SHInteractionData_CustomAction", anything, "Pointer: m_Data"), cls("ActionPoint2Component_CustomAction", part, "one: m_CurrentUser list-OwnUser: m_AllowedUsers"), cls("ActionPoint2Component_HideSpot", part, ""), words.Structure("PlaceToHold", "Vector: m_Pos m_Dir"), cls("SmashableActor", entity, ""), cls("PushableObject", entity, "one: m_Manipulator flag: m_OfferHack byte: m_InteractionType list-PlaceToHold: m_EntryPoints"), cls("SHTriggerVolume", actor, "flag: m_OfferUse"), cls("EdgeActor", entity, "");
         return m.Finish();
     }
 
@@ -853,6 +853,113 @@ int main()
             const bool nobody = what() == 0;
             more(place, u"m_DataPull").Get<uint8_t>(u"m_PawnType") = 2;
             Expect(not_for_all && enters && leaves && nobody && what() == 42, "a place to hide: to go in, to come out, or to pull somebody out"), whole(place, u"m_ActiveCompIndex") = 0;
+        }
+
+        // In which ways each could ever be used, and by whom
+        {
+            ScriptObject &spot = make(u"SHGame.ActionPoint2"), &other = make(u"SHGame.SHPawn");
+            byte(other, u"m_PawnType") = 7;
+            ScriptObject* asks = &body;
+            const auto ever = [&](ScriptObject& what, std::initializer_list<uint8_t> ways) {
+                uint32_t which = 0, wanted = 0;
+                for (uint8_t i = 0; i < 27; i++)
+                    which |= uint32_t(MayOffer(machine, what, i, asks)) << i;
+                for (const uint8_t way : ways)
+                    wanted |= 1u << way;
+                return which == wanted;
+            };
+            const auto only = [&](const char16_t* kind) -> ScriptObject& {
+                ScriptObject& part = make(kind);
+                clear(spot, u"m_CompList"), put(spot, u"m_CompList", &part), in(part, u"m_Owner") = &spot;
+                return part;
+            };
+            ScriptObject& used = only(u"SHGame.ActionPoint2Component_Use");
+            const bool no_one = ever(spot, {});
+            more(used, u"m_AllowedUsers").Get<uint8_t>(u"m_PawnType") = 2;
+            const bool known = ever(spot, { 1 });
+            ScriptObject& with_item = only(u"SHGame.ActionPoint2Component_UseItem");
+            const bool none_yet = ever(spot, {}) && !DataOfItem(machine, state, with_item, body);
+            more(with_item, u"m_AllowedUsers").Get<uint8_t>(u"m_PawnType") = 2;
+            put(spot, u"m_CompList", &used);
+            Expect(no_one && known && none_yet && ever(spot, { 1, 17 }) && DataOfItem(machine, state, with_item, body), "what a place for actions could be used for");
+            asks = &other;
+            const bool strangers = ever(spot, {});
+            asks = nullptr;
+            Expect(strangers && ever(spot, {}), "by those it knows"), asks = &body;
+            only(u"SHGame.ActionPoint2Component_Examine");
+            const bool examined = ever(spot, { 14 });
+            only(u"SHGame.ActionPoint2Component_BriefInfo");
+            const bool read = ever(spot, { 15 });
+            only(u"SHGame.ActionPoint2Component_Trajectory");
+            const bool no_walker = ever(spot, {});
+            more(spot, u"m_UserData").Get<uint8_t>(u"m_PawnType") = 2;
+            Expect(examined && read && no_walker && ever(spot, { 5 }), "to look at, to read or to walk along");
+            only(u"SHGame.ActionPoint2Component_HideSpot");
+            const bool not_here = ever(spot, {});
+            more(spot, u"m_DataPull").Get<uint8_t>(u"m_PawnType") = 2;
+            const bool pulls = ever(spot, { 4 });
+            more(spot, u"m_DataHide").Get<uint8_t>(u"m_PawnType") = 2;
+            const bool hides = ever(spot, { 2 });
+            in(spot, u"m_HiddenPawn") = &body;
+            Expect(not_here && pulls && hides && ever(spot, { 2, 3 }), "to hide in, or to pull somebody out");
+
+            // An action of its own kind, which one begins and ends
+            ScriptObject& own = only(u"SHGame.ActionPoint2Component_CustomAction");
+            in(own, u"m_Owner") = &place, byte(own, u"m_Xecution") = 2;
+            put(place, u"m_CompList", &own), whole(place, u"m_ActiveCompIndex") = 2;
+            const int32_t here = Field<ScriptArray>(machine, place, u"m_CompList").count - 1;
+            whole(place, u"m_ActiveCompIndex") = here;
+            const auto now = [&] {
+                const auto ways = offers(place);
+                return ways.empty() ? 0 : int(byte(*ways[0], u"m_ID"));
+            };
+            const bool nobody = now() == 0 && ever(spot, {});
+            more(own, u"m_AllowedUsers").Get<uint8_t>(u"m_PawnType") = 9, more(own, u"m_AllowedUsers").Get<uint8_t>(u"m_PawnType") = 2;
+            const bool nothing = now() == 0 && ever(spot, {});
+            at(own, u"m_AllowedUsers", 1).Get<ScriptName>(u"m_AnimAction") = nameof(u"Crank");
+            const auto begins = offers(place);
+            const int32_t number = begins.empty() ? 0 : Inside(machine, *in(*begins[0], u"m_Data"), u"m_Data").Get<int32_t>(u"Dummy");
+            Expect(nobody && nothing && now() == 21 && ever(spot, { 21 }) && number == NumberOfUser(here, 1) && UserOfPlace(machine, place, number).Get<ScriptName>(u"m_AnimAction") == nameof(u"Crank"), "an action of its own kind, for those who know how");
+            in(own, u"m_CurrentUser") = &body, whole(body, u"Health") = 50;
+            const bool ends = now() == 22 && ever(spot, { 22 });
+            in(own, u"m_CurrentUser") = &other, whole(other, u"Health") = 50;
+            const bool taken = now() == 0 && ever(spot, {});
+            whole(other, u"Health") = 0;
+            Expect(ends && taken && now() == 21 && ever(spot, { 21 }), "one at a time, as long as they live");
+            Expect(fails([&] { UserOfPlace(machine, place, NumberOfUser(here, 2)); }, "does not have") && fails([&] { UserOfPlace(machine, place, NumberOfUser(0, 0)); }, "does not have") && fails([&] { UserOfPlace(machine, place, 0); }, "does not have"), "others are an error");
+
+            ScriptObject& text = make(u"SHGame.ActionPoint2Component_BriefInfo");
+            put(place, u"m_CompList", &text), in(text, u"m_Owner") = &place, byte(text, u"m_Xecution") = 2, whole(place, u"m_ActiveCompIndex") = here + 1;
+            const bool once = now() == 15;
+            whole(text, u"m_ExecNum") = 1;
+            const bool enough = now() == 0;
+            whole(text, u"m_NextMax") = -1;
+            Expect(once && enough && now() == 15, "a short text to read, as often as it may be"), whole(place, u"m_ActiveCompIndex") = 0;
+
+            // The older places, and the rest
+            ScriptObject& old = make(u"SHGame.ActionPoint");
+            put(old, u"m_OfferInteractions", &make(u"SHGame.OfferSimpleActionPointUse"));
+            const bool unknown_user = ever(old, {});
+            more(old, u"Entries").Get<uint8_t>(u"pawn_type") = 2;
+            const bool simple = ever(old, { 1 });
+            for (const char16_t* way : { u"SHGame.OfferOther", u"SHGame.OfferExamine", u"SHGame.OfferInventoryOpen", u"SHGame.OfferTrajectory", u"SHGame.OfferInteractionHidespot" })
+                put(old, u"m_OfferInteractions", &make(way));
+            Expect(unknown_user && simple && ever(old, { 1, 2, 3, 4, 5, 14, 17 }), "an older place has a part for each way");
+            ScriptObject &heap = make(u"SHGame.SHPickupStack"), &ring = make(u"SHGame.SHTrigger");
+            const bool no_heap = ever(heap, {}) && ever(ring, {});
+            yes(heap, u"m_Valid") = yes(ring, u"m_OfferUse") = true;
+            Expect(no_heap && ever(heap, { 7 }) && ever(ring, { 16 }) && ever(make(u"SHGame.SHPickup"), { 7 }) && ever(make(u"SHGame.SHPickupFactory"), { 7 }) && ever(make(u"SHGame.SmashableActor"), {}), "things to pick up, and to touch");
+
+            // How each is used now
+            ScriptObject &lies = make(u"SHGame.SHPickup"), &way = make(u"SHGame.SHInteraction");
+            in(lies, u"m_Interaction") = in(old, u"m_CurrInteraction") = &way;
+            Expect(UseOf(machine, lies) == &way && UseOf(machine, old) == &way && !UseOf(machine, ring) && !UseOf(machine, spot), "each knows how it is used");
+            ScriptObject &crate = make(u"SHGame.SmashableActor"), &cart = make(u"SHGame.PushableObject");
+            const bool dark = !GlowsNearby(machine, crate) && !GlowsNearby(machine, cart);
+            yes(crate, u"m_IsEnabled") = yes(cart, u"m_IsEnabled") = true;
+            const bool glows = GlowsNearby(machine, crate) && GlowsNearby(machine, cart);
+            in(cart, u"m_Manipulator") = &body;
+            Expect(dark && glows && !GlowsNearby(machine, cart), "crates and carts glow while they can be used");
         }
 
         // Things in the way
