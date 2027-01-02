@@ -2113,7 +2113,35 @@ functions = [
     "82C2C5C8", # how far a person has faded
     "82C2CA98",
 ]
-# Partly: a camera that takes the player's controls (82C0A798) and one with its own effects on the picture stop.
+
+[[subsystem]]
+name = "Cameras of a level that take the controls"
+state = "verified"
+files = ["engine/static_cameras.cpp", "engine/notices.cpp"]
+test = "native_mind_kinds"
+functions = [
+    "82C0A798", # the controls, the layer of rules and the hints
+    "82C0AB68", # which rules, keys and actions
+    "82C0B040", # the name of a key for a hint
+    "82C0AFC8",
+    "82C0AA58",
+    "82C0AAB0",
+    "82C0AB08", # whether the player can leave
+]
+
+[[subsystem]]
+# Written after random players met them; with tests here, not yet compared with the original.
+name = "Flying, and what single monsters hear from their animations"
+state = "written"
+files = ["engine/pawn_moves.cpp", "engine/animation_notes.cpp", "engine/gadgets.cpp"]
+test = "native_pawn_moves"
+functions = [
+    "82692758", # a pawn that flies
+    "82C27598", # notes of the miner
+    "82C2C1B0", # notes of the great Wheelman
+    "82C29488", # a list of things is switched
+    "82B02140", # a lamp during a film
+]
 
 [[subsystem]]
 name = "Solid bodies"
@@ -6016,4 +6044,36 @@ functions = [
     "827127E8", # GetSocketWorldLocationAndRotation
     "82B887A8", # GetTargetPosition
     "82CDF3D8", # a service learns other settings
+]
+
+[[subsystem]]
+# The group "boss" of the comparison.
+name = "The big Wheelman and his lightning"
+state = "verified"
+files = ["engine/wheelman.cpp", "engine/lethal_lightning.cpp"]
+test = "native_wheelman"
+functions = [
+    "82C29D00", "82C2A3F8", "82C2B038", "82C29638", "82C2B4C8", "82C2AE68", "82C2AF40", "82C37448", "82C417A0", "82C415A8",
+    "82C41860", "82C41EC8", "82C41BF0", "82C41CF0", "82C4AEB8",
+]
+
+[[subsystem]]
+# The groups "particles:new" and "beams drawn" of the comparison.
+name = "The older trails of particles"
+state = "verified"
+files = ["engine/particle_trails.cpp", "engine/particle_emitters.cpp"]
+test = "native_particles"
+functions = [
+    "8288D088", "8288D488", "8288D4C0", "8288DAB8", "8288E158", "8288E350", "8288E898", "828DD090", "8288E9D0", "828D5290",
+]
+
+[[subsystem]]
+# Not yet compared with the original one by one.
+name = "What random players met"
+state = "written"
+files = ["engine/actions.cpp", "engine/bone_meshes.cpp", "engine/solid_bodies.cpp", "engine/sequences.cpp", "engine/player_keys.cpp", "engine/platform.cpp", "engine/player_figure.cpp", "engine/animations.cpp"]
+test = "native_mind_acts"
+functions = [
+    "82B8CEE8", "8276AD50", "82B84778", "8288E590", "8288ED68", "828D4E30", "828DD4D0", "82BF9CD0", "825AB268", "82520658", "8269FD88", "825421D8",
+    "829E2810", "8295E530", "82C755B8", "827984D8", "82798680", "827172F8", "8277D2E8",
 ]

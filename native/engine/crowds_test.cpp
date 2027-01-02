@@ -10,6 +10,7 @@
 #include "thinking.h"
 
 #include <functional>
+#include <utility>
 
 namespace
 {
@@ -135,6 +136,10 @@ namespace
             Byte(like, u"Role") = 3, state.levels[0].object = state.current = &Make(u"Engine.Object");
             const Members known = More(*manager, u"m_AgentsForClasses");
             known.Get<ScriptObject*>(u"m_ObjectClass") = Class(u"SHGame.SHPawn"), known.Get<ScriptObject*>(u"m_AgentClass") = Class(u"SHGameAI.AIAgentPawn");
+            ScriptObject* const body = std::exchange(In(*me, u"m_WrappedObject"), nullptr);
+            BringCrowd(machine, state, crowd);
+            Expect(!possessed && Names().size() == 2, "nobody comes while the player has no body");
+            In(*me, u"m_WrappedObject") = body;
             turn();
             Expect(possessed && Way(*possessed, u"Location") == Way(good, u"Location") && Names().size() == 1, "one of them appears at a point of the area that the player does not see");
             static_cast<void>(outside);

@@ -64,7 +64,7 @@ namespace Native
             return first && m.AskWith(*who, u"IsPlayerSignedIn", Field<int32_t>(m, *first, u"ControllerId"));
         }
 
-        void LoadMap(ScriptMachine& m, EngineState& state, ScriptObject& client, const std::u16string& address) // 82AB7100
+        bool LoadMap(ScriptMachine& m, EngineState& state, ScriptObject& client, const std::u16string& address) // 82AB7100, function 344; false without a player
         {
             ForgetChapterInAddress(m, state);
             state.game_was_loaded = false;
@@ -72,11 +72,12 @@ namespace Native
             ScriptObject* const manager = screen ? As(m, Field<ScriptObject*>(m, *screen, u"Outer"), u"OurGameGFx.OurGFxGuiManager") : nullptr;
             ScriptObject* const local = manager ? Field<ScriptObject*>(m, *manager, u"LocalPlayer") : nullptr;
             if (!local || !Field<ScriptObject*>(m, *local, u"Actor"))
-                return;
+                return false;
             StopRumble(m, state);
             if (!state.saved.go_to)
                 throw NotWritten("another map");
             state.saved.go_to(address); // the player's command "LocalTravel"
+            return true;
         }
 
         // 82AC42B8, 82C64DC8: the saved game that was chosen; whether it is on its way
@@ -209,6 +210,7 @@ namespace Native
                 s.menu_choice.clear();
             });
         };
+        machine.Register(u"SHGame.GuiClientSH.LoadMap", [&state](C& call) { call.Return(LoadMap(call.machine, state, *call.self, call.Get<std::u16string>(0))); }); // 82B84778
         menu(u"GotoMainMenu", [](C& call, M& m, S& s, O& client) { AskToLeave(m, s, client, call.Get(0, false)); });
         menu(u"GotoMainMenuCallback", [](C& call, M& m, S& s, O& client) {
             if (call.Get<int32_t>(0) == kYes)

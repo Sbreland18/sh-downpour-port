@@ -420,7 +420,7 @@ namespace
         {
             ScriptObject &wanted = Make(u"SHGameAI.SHAIServiceRequestSetInputRules"), &odd = Make(u"SHGameAI.AIRequestPath"), &layers = *In(*keys, u"Layers"), &rules = Make(u"OurGameInput.InputLayer_Rules"), &rule = Make(u"OurGameInput.InputRule");
             const auto ask = [&](uint8_t how) { Byte(wanted, u"m_Operation") = how, Answer(wanted) = kWaits, Put(*input, u"m_OtherRequests", { &odd, &wanted }), Late(input); };
-            Put(wanted, u"m_Rules", { &rule });
+            Put(wanted, u"m_Rules", { nullptr, &rule });
             More(wanted, u"m_CustomBinding").Get<ScriptName>(u"Name") = Name(u"KeyA");
             ask(1);
             Expect(Answer(wanted) == kFailed && Count(*input, u"m_OtherRequests") == 0, "without a layer for rules nothing happens");

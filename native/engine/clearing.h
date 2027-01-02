@@ -16,4 +16,7 @@ namespace Native
     // 823788C8: all that nobody needs goes, and its memory is free again. EngineState::always says what stays anyway. The original gives the memory back
     // bit by bit in later frames unless `whole`; here nothing depends on when, so it is always done at once.
     void Clear(ScriptMachine& m, EngineState& state);
+    // Something else may still know a part of a level that went away: a shake of the camera, for example, knows the script that it belongs to. That part
+    // stays then, without whatever it knew. Of `all`, what has gone in this way, and what is inside of it, is taken away here, so that it can be read again.
+    void TakeLeftOvers(ScriptMachine& m, EngineState& state, const std::vector<ScriptObject*>& all);
 }

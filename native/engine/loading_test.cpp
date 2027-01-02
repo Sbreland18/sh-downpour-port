@@ -4,6 +4,7 @@
 
 #include "loading.h"
 #include "loading_game.h"
+#include "platform.h"
 #include "player_settings.h"
 #include "radios.h"
 #include "reach.h"
@@ -55,7 +56,7 @@ namespace
         cls("Pawn", actor, "one: Controller"), cls("LevelStreamingVolume", actor, "flag: bDisabled");
         cls("PlayerController", cls("Controller", actor, "one: Pawn NextController"), "one: Player ProfileSettings");
         cls("LevelStreaming", root, "name: PackageName one: LoadedLevel flag: bShouldBeVisible bShouldBeLoaded bIsVisible bHasBeenAddedToWorld bHasUnloadRequestPending");
-        cls("GameEngine", root, "real: TimeBetweenPurgingPendingKillObjects things: GamePlayers URL: LastURL names: LevelsToLoadForPendingMapChange things: LoadedLevelsForPendingMapChange text: PendingMapChangeFailureDescription flag: bShouldCommitPendingMapChange");
+        cls("GameEngine", root, "one: OnlineSubsystem real: TimeBetweenPurgingPendingKillObjects things: GamePlayers URL: LastURL names: LevelsToLoadForPendingMapChange things: LoadedLevelsForPendingMapChange text: PendingMapChangeFailureDescription flag: bShouldCommitPendingMapChange");
         cls("LocalPlayer", root, "one: Actor whole: ControllerId");
         words.Structure("SeqOpOutputLink", "flag: bHasImpulse bDisabled"), words.Structure("SeqVarLink", "things: LinkedVariables");
         const int32_t op = cls("SequenceOp", root, "list-SeqOpOutputLink: OutputLinks list-SeqVarLink: VariableLinks"), variable = cls("SequenceVariable", root, "");
@@ -497,6 +498,14 @@ namespace
             Expect(!yes(*manager, u"LoadInProgress") && turns == 3 && list(*manager, u"StreamingLevels").count == 0 && !state.saved.game, "three turns later");
             Expect(whole(all, u"Number") == 3 && whole(tree, u"Number") == 4 && told.size() == 2, "all things are told");
             Expect(!yes(area, u"bDisabled") && yes(second, u"bDisabled") && state.saved.areas.empty(), "and the areas are as they were");
+            whole(all, u"Number") = 8, ReadGameAgain(machine, state, *manager);
+            const bool again = whole(all, u"Number") == 3;
+            for (auto& part : state.saved.parts)
+                if (part.name == u"T_TRANSIENT")
+                    part.bytes.clear();
+            whole(all, u"Number") = 8, ReadGameAgain(machine, state, *manager);
+            Expect(again && whole(all, u"Number") == 8, "a player who died gets them again, if the game was saved with a player");
+            whole(all, u"Number") = 3;
             Expect(byte(*game, u"SHGameDifficulty") == 2 && byte(*game, u"SHAdventureDifficulty") == 1 && switched == std::vector<int>{ 1 } && real(*info, u"TimeSeconds") == 77.5f && state.saved.check_achievements && heard + yes(*game, u"bConfigChanged") == 1, "the game goes on as difficult as before");
             Expect(list(*numbers, u"Keys").count == 4 && WholeStatistic(machine, *numbers, name(u"some.count")) == 12 && NumberOf(machine, *numbers, name(u"some.part")) == 0.25f && entry(*numbers, u"Values", 2).Get<std::u16string>(u"String") == u"abc" && entry(*numbers, u"Values", 3).Get<int32_t>(u"Int") == 0, "with all that was counted");
             put(of(details), u"gamestats_keys", std::u16string(u"x"));
@@ -772,7 +781,12 @@ namespace
             }
             cache.Get<ScriptObject*>(u"Profile") = nullptr, reads(profile), cache.Get<ScriptObject*>(u"Profile") = nullptr;
             const size_t before = told_done.size();
-            FinishReadingSettings(machine, state, online);
+            GivePlatformItsTurn(machine, state); // there is none yet
+            Expect(told_done.size() == before, "nobody hears of it before the platform has its turn");
+            Field<ScriptObject*>(machine, *state.engine, u"OnlineSubsystem") = &online;
+            online.pending_kill = true, GivePlatformItsTurn(machine, state), online.pending_kill = false;
+            Expect(told_done.size() == before, "a platform that goes has no turn");
+            GivePlatformItsTurn(machine, state);
             Expect(told_done.size() == before + 1, "whoever waits hears of it even if they are not wanted any more"), state.load_settings = nullptr;
         }
 

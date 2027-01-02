@@ -310,7 +310,7 @@ namespace Native
                     velocity = { velocity.x * speed, velocity.y * speed, velocity.z * speed };
                 }
             const float speed = length();
-            if (!body.player || !(speed > kNone))
+            if (!body.of_player || !body.player || !(speed > kNone)) // whoever is played with a mind that is not a player's goes as anybody does
                 return;
             const bool runs = Field<bool>(m, body.Part(u"m_Running"), u"m_Act");
             const float how = AlongCurve(Inside(m, body.service, runs ? u"m_InputSpeedToVelocityMappingRun" : u"m_InputSpeedToVelocityMappingWalk"), speed / SpeedOf(m, body.service)), by = 1.0f / speed;

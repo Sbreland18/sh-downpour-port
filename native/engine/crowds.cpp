@@ -246,6 +246,8 @@ namespace Native
             if (at < 0)
                 return;
             ScriptObject& player = The(m, PlayerKnown(m, state, service));
+            if (!As(m, Field<ScriptObject*>(m, player, u"m_WrappedObject"), u"SHGame.SHPawn"))
+                return; // 82CF7C80 reads through a null pointer here. Nobody comes until the player has a body again (docs/phase8-baseline.md)
             const Sight sight = SightOf(m, player, InList(m, service, kSettings, settings, at));
 
             std::vector<ScriptObject*> areas;

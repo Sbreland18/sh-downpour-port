@@ -20,7 +20,7 @@ namespace Native
         constexpr float kSameScale = 0x1.a36e2ep-14f;             // 0.0001
 
         int32_t& Handle(ScriptMachine& m, ScriptObject& c) { return Inside(m, c, u"ClothSim").Get<int32_t>(u"Dummy"); }
-        ScriptObject* MeshOf(ScriptMachine& m, ScriptObject& c) { return Field<ScriptObject*>(m, c, u"SkeletalMesh"); }
+        ScriptObject* MeshOf(ScriptMachine& m, ScriptObject& c) { return m.Use(Field<ScriptObject*>(m, c, u"SkeletalMesh")); }
         SolidWorld& WorldOf(const EngineState& state)
         {
             if (!state.solid)

@@ -1000,6 +1000,30 @@ namespace Native
         });
     }
 
+    void EaseBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptName bone)
+    {
+        ScriptObject* const look = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh"));
+        if (!look)
+            return;
+        const Skeleton& skeleton = SkeletonOf(state, look);
+        const auto place = [&](ScriptName name) { return int32_t(std::ranges::find(skeleton.bones, name) - skeleton.bones.begin()); };
+        const int32_t count = int32_t(skeleton.bones.size()), first = place(bone);
+        if (first == count)
+            return;
+        EachBody(m, mesh, [&](ScriptObject& one, ScriptObject& setup) {
+            int32_t at = place(Field<ScriptName>(m, setup, u"BoneName"));
+            if (at == count)
+                return;
+            while (at > first) // 8273A580: whoever carries a bone comes before it
+                at = skeleton.parents.at(size_t(at));
+            if (at != first)
+                return;
+            if (const SolidWorld::Id id = BodyOf(m, state, &one); id && !BodiesIn(state).world.IsGhost(id))
+                BodiesIn(state).world.SetGhost(id, true);
+            Field<bool>(m, one, u"bEnableCollisionResponse") = false;
+        });
+    }
+
     void DampBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, float linear, float angular)
     {
         EachBody(m, mesh, [&](ScriptObject& one, ScriptObject&) {

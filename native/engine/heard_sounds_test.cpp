@@ -385,6 +385,21 @@ int main()
             FindSoundModes(m, state);
             Expect(state.mixer.classes.size() == 1 && state.mixer.classes[m.NameFrom(u"Master")] == &all && state.mixer.modes.size() == 1 && state.mixer.modes[m.NameFrom(u"Default")] == &usual && state.mixer.now[m.NameFrom(u"Master")].volume == 0.5f
                        && Field<ScriptName>(m, device, u"BaseSoundModeName") == m.NameFrom(u"Default"), "the classes and modes that there are");
+            {
+                // On the way from one mode to another
+                const SoundMixer kept = state.mixer;
+                const double from = MomentOf(m, device, u"SoundModeFadeInStartTime"), to = MomentOf(m, device, u"SoundModeFadeInEndTime"), start = MomentOf(m, device, u"SoundModeStartTime");
+                const ScriptName master = m.NameFrom(u"Master");
+                state.mixer.before[master].volume = 1, state.mixer.before[master].pitch = 2, state.mixer.aimed[master].volume = 0.5f, state.mixer.aimed[master].pitch = 1;
+                SetMoment(m, device, u"SoundModeStartTime", 10), SetMoment(m, device, u"SoundModeFadeInStartTime", 12), SetMoment(m, device, u"SoundModeFadeInEndTime", 16);
+                const auto at = [&](double clock) { return state.mixer.clock = clock, PassMixing(m, state), state.mixer.now[master]; };
+                const ClassSound waits = at(11), goes = at(13), there = at(16);
+                Expect(waits.volume == 1 && waits.pitch == 2 && Close(goes.volume, 0.875f) && Close(goes.pitch, 1.75f) && there.volume == 0.5f && there.pitch == 1, "it waits, goes over bit by bit, and is there");
+                state.mixer.eq_before.time = 10, state.mixer.eq_aimed.time = 14, state.mixer.eq_before.settings.fill(1), state.mixer.eq_aimed.settings.fill(3);
+                const auto tone = [&](double clock) { return state.mixer.clock = clock, PassEqualiser(state.mixer), state.mixer.eq_now; };
+                Expect(tone(9).settings[0] == 1 && Close(tone(11).settings[0], 1.5f) && tone(11).time == 11 && tone(14).settings[0] == 3, "and so does the equaliser");
+                state.mixer = kept, SetMoment(m, device, u"SoundModeStartTime", start), SetMoment(m, device, u"SoundModeFadeInStartTime", from), SetMoment(m, device, u"SoundModeFadeInEndTime", to);
+            }
             ScriptObject &file = wave(), &sound = sound_of(file);
             Field<ScriptName>(m, *in(sound, u"SoundCue"), u"SoundClass") = m.NameFrom(u"Master"), turn();
             const Told::One& one = *voices.Of(file);

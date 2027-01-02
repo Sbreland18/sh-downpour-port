@@ -70,7 +70,8 @@ namespace
                                       { "GetVisibleFrameRect", "real: A B C D", "" }, { "SetViewScaleMode", "byte: Mode", "" }, { "SetAlignment", "byte: Mode", "" },
                                       { "OnClose", "", "", false, says("HeardOnClose") }, { "HeardOnClose", "", "" }, { "OnCleanup", "", "", false, says("HeardOnCleanup") }, { "HeardOnCleanup", "", "" }, { "ConditionalClearPause", "", "", false, says("HeardConditionalClearPause") }, { "HeardConditionalClearPause", "", "" }, { "PostWidgetInit", "", "", false, says("HeardPostWidgetInit") }, { "HeardPostWidgetInit", "", "" }, { "OnFocusLost", "whole: Which", "" }, { "OnFocusGained", "whole: Which", "" }, { "ApplyPriorityEffect", "flag: Blur Hide", "" },
                                       { "WidgetInitialized", "name: Name Path one: Widget", "flag: ReturnValue" }, { "WidgetUnloaded", "name: Name Path one: Widget", "flag: ReturnValue" }, { "Advanced", "real: Seconds", "" } });
-        With(m, build, words, "GFxMovie", player, "byte: ScaleMode Align DepthPriorityGroup", { { "Start", "flag: StartPaused", "flag: ReturnValue" }, { "SetPriority", "byte: Priority", "" }, { "SetVisible", "flag: V", "" }, { "IsVisible", "", "flag: ReturnValue" }, { "IsLoaded", "", "flag: ReturnValue" }, { "HasFocus", "", "flag: ReturnValue" } });
+        With(m, build, words, "GFxFSCmdHandler", t.anything, "", { { "FSCommand", "one: Film Event text: Command Values", "flag: ReturnValue" } }), t.Class("GFxEvent_FSCommand", t.anything, words("one: Movie"));
+        With(m, build, words, "GFxMovie", player, "one: FSCmdHandler byte: ScaleMode Align DepthPriorityGroup", { { "Start", "flag: StartPaused", "flag: ReturnValue" }, { "SetPriority", "byte: Priority", "" }, { "SetVisible", "flag: V", "" }, { "IsVisible", "", "flag: ReturnValue" }, { "IsLoaded", "", "flag: ReturnValue" }, { "HasFocus", "", "flag: ReturnValue" } });
         const int32_t step = m.Import("Engine", "SequenceOp");
         t.Class("GFxAction_OpenMovie", step, words("one: Movie MoviePlayerClass MoviePlayer RenderTexture byte: RenderTextureMode flag: bTakeFocus bCaptureInput bStartPaused bEnableGammaCorrection bDisplayWithHudOff bClearBeforeRendering names: CaptureKeys FocusIgnoreKeys"));
         t.Class("GFxAction_CloseMovie", step, words("one: Movie flag: bUnload"));
@@ -300,6 +301,20 @@ int main()
             Expect(!film(one) && all.loaded.empty() && all.closed.size() == 1 && one.pending_kill && !list(one, u"ObjectValues").count && !all.closed[0]->owner, "or it goes for good");
             TickFilms(machine, state), CloseMovie(machine, state, one, true);
             Expect(all.closed.empty() && heard(one, "OnClose") == 2, "with the next frame");
+        }
+
+        // What a film asks for by a name
+        {
+            ScriptObject &one = player(u"GFxUI.GFxMovie", file, 5), &hears = make(u"GFxUI.GFxFSCmdHandler");
+            std::u16string asked;
+            machine.Register(u"GFxUI.GFxFSCmdHandler.FSCommand", [&](NativeCall& c) { asked = (c.Get<ScriptObject*>(0) == &one ? u"" : u"?") + c.Get<std::u16string>(2) + u"=" + c.Get<std::u16string>(3), c.Return(true); });
+            call(one, u"Start", false);
+            auto& plays = PlaybackOf(machine, state, film(one));
+            plays.GetUrl(u"FSCommand:lost", u"1"), in(one, u"FSCmdHandler") = &hears, plays.GetUrl(u"http:page", u""), plays.GetUrl(u"fscommand:Use", u"7");
+            Expect(asked == u"Use=7", "its screen hears what a film asks for, if it has one");
+            in(one, u"FSCmdHandler") = nullptr, in(make(u"GFxUI.GFxEvent_FSCommand"), u"Movie") = &first_file, plays.GetUrl(u"fscommand:Use", u"7");
+            in(make(u"GFxUI.GFxEvent_FSCommand"), u"Movie") = &file;
+            Expect(throws([&] { plays.GetUrl(u"fscommand:Use", u"7"); }, "level's script"), "the script of a level can't yet, and it says so"), CloseMovie(machine, state, one, true);
         }
 
         // Several: which lies over which

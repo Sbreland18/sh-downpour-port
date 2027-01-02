@@ -1,4 +1,5 @@
 #include "world_checks.h"
+#include "bone_meshes.h"
 #include "light_environments.h"
 
 #include "components.h"
@@ -948,9 +949,16 @@ namespace Native
                 return MadeOf(m, hit.material);
             if (hit.component && Is(m, *hit.component, u"Engine.MeshComponent"))
             {
-                if (!Is(m, *hit.component, u"Engine.StaticMeshComponent")) // functions 512 and 632 are 82745830 and 82745858 for all kinds of these
+                if (Is(m, *hit.component, u"Engine.SkeletalMeshComponent")) // functions 512 and 632: 82709600, 82709620
+                {
+                    for (int32_t i = 0; i < MaterialCount(m, *hit.component); i++)
+                        if (ScriptObject* material = Native::MaterialOf(m, *hit.component, i))
+                            if (ScriptObject* made_of = MadeOf(m, material))
+                                return made_of;
+                }
+                else if (!Is(m, *hit.component, u"Engine.StaticMeshComponent")) // 82745830 and 82745858 for all kinds of these
                     throw NotWritten("what a special mesh is made of");
-                if (const MeshShape* shape = MeshOf(m, state, *hit.component))
+                else if (const MeshShape* shape = MeshOf(m, state, *hit.component))
                     for (int32_t i = 0; i < int32_t(shape->parts.size()); i++)
                         if (ScriptObject* material = MaterialOf(m, *shape, *hit.component, i))
                             if (ScriptObject* made_of = MadeOf(m, material))

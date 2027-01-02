@@ -387,6 +387,13 @@ int main()
             commands.InList(u"m_Commands", i).Inside(u"m_Command").Get<uint8_t>(u"m_Status") = uint8_t(3 + i);
         think();
         Expect(list(memory, u"m_SynchroRequest").count == 0 && byte(both, u"m_Status") == 1, "commands of several characters are over once the last one is");
+        ScriptObject &last = request(u"SHAIServiceRequestSynchronizedCommands"), &nobody = make(u"SHGameAI.AIAgentActor");
+        const Members orders = Inside(machine, last, u"m_Commands");
+        ResizeArray(orders.ElementOf(u"m_Commands"), orders.Get<ScriptArray>(u"m_Commands"), 1);
+        orders.InList(u"m_Commands", 0).Get<ScriptObject*>(u"m_Target") = &nobody;
+        put(memory, u"m_NewRequests", { &last });
+        think();
+        Expect(list(memory, u"m_SynchroRequest").count == 0 && byte(last, u"m_Status") == 1, "a command for somebody who is gone is over at once");
         put(memory, u"m_SynchroRequest", {}), put(memory, u"m_NewRequests", { &open });
         think();
         Expect(byte(open, u"m_Status") == 2 && list(memory, u"m_NewRequests").count == 0, "what it does not understand it refuses");

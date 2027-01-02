@@ -483,6 +483,69 @@ namespace Native::Scene
         return strips;
     }
 
+    Strips CornersOfOlderTrail(const std::vector<Particle>& particles, const OlderTrailLook& look, const Onlooker& eye)
+    {
+        std::unordered_map<int32_t, const Particle*> numbers;
+        for (const Particle& p : particles)
+            if (p.trail)
+                numbers[p.trail->number] = &p;
+        const float step = 1.0f / float(int32_t(particles.size()) * look.steps + 1), strength = float(look.strength);
+        Strips strips;
+        for (const Particle& start : particles)
+        {
+            if (!start.trail || start.trail->part != ParticleTrail::Start)
+                continue;
+            const size_t before = strips.corners.size();
+            float u = 0;
+            ParticleCorner corner;
+            const auto pair = [&](const Vector& place, Vector way, float width) { // `way`: from here to the place before
+                Shorten(way, Order::Yxz);
+                Vector side = Across(way, place - eye.place);
+                if (!Shorten(side, Order::Yxz))
+                    side = eye.beside;
+                corner.old_place = place, corner.size = { width, width, width };
+                PutPair(strips, corner, place, side * width, u);
+            };
+            const Particle* p = &start;
+            float width = p->size.x * look.width;
+            corner.turned = p->turned, corner.color = p->colour;
+            if (!look.begins_at_start)
+            {
+                Vector ahead = look.ahead;
+                Shorten(ahead, Order::Zxy);
+                const Vector there = Native::Between<Vector>({ 0, look.from, {}, ahead * strength, 1 }, { 1, p->place, p->trail->slope * strength, {}, 1 }, 1, true, 1);
+                pair(look.from, look.from - there, width);
+                u += step;
+                pair(there, look.from - there, width);
+                u += step;
+            }
+            while (p->trail->next >= 0)
+            {
+                const auto it = numbers.find(p->trail->next);
+                if (it == numbers.end())
+                    throw ScriptError("a trail has a hole");
+                const Particle& older = *it->second;
+                Vector last = p->place;
+                width = older.size.x * look.width, corner.turned = older.turned;
+                for (int32_t i = 1; i <= look.steps; i++)
+                {
+                    const float t = float(i) * (1.0f / float(look.steps));
+                    const Vector there = Native::Between<Vector>({ 0, p->place, {}, p->trail->slope * strength, 1 }, { 1, older.place, older.trail->slope * strength, {}, 1 }, 1, true, t);
+                    for (size_t k = 0; k < 4; k++)
+                        corner.color[k] = (older.colour[k] - p->colour[k]) * t + p->colour[k];
+                    pair(there, last - there, width);
+                    u += step, last = there;
+                }
+                p = &older;
+            }
+            if (strips.corners.size() < before + 4) // one place alone
+                strips.corners.resize(before);
+            else
+                strips.End();
+        }
+        return strips;
+    }
+
     std::vector<uint16_t> TrianglesOf(const Strips& strips)
     {
         if (strips.corners.size() > 65536)
@@ -514,7 +577,20 @@ namespace Native::Scene
         drawn.world = Matrix::FromRotationAndOrigin({}, {});
         drawn.strips = true;
         drawn.stand.shape = Field<uint8_t>(m, *m.Use(Field<ScriptObject*>(m, *emitter.detail, u"RequiredModule")), u"ScreenAlignment");
-        if (ScriptObject* const form = emitter.trail.type)
+        if (ScriptObject* const older = emitter.trail.older ? emitter.trail.type : nullptr)
+        {
+            if (Field<int32_t>(m, *older, u"Sheets") > 1)
+                throw NotWritten("a trail of the older kind with more than one sheet"); // which no effect has
+            const Matrix& place = Field<Matrix>(m, effect, u"LocalToWorld");
+            if (Field<bool>(m, *m.Use(Field<ScriptObject*>(m, *ObjectIn(m, *emitter.rules, u"LODLevels", 0), u"RequiredModule")), u"bUseLocalSpace"))
+                drawn.world = place;
+            OlderTrailLook look;
+            look.width = width, look.steps = std::max(Field<int32_t>(m, *older, u"TessellationFactor"), 1), look.strength = WholeNumber(Field<float>(m, *older, u"TessellationStrength"));
+            look.begins_at_start = Field<bool>(m, *older, u"bClipSourceSegement");
+            look.from = emitter.trail.from, look.ahead = { place.m[0][0], place.m[0][1], place.m[0][2] };
+            strips = CornersOfOlderTrail(emitter.particles, look, eye);
+        }
+        else if (ScriptObject* const form = emitter.trail.type)
         {
             if (!Field<bool>(m, *form, u"bRenderGeometry"))
                 return drawn;

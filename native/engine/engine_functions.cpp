@@ -9,6 +9,7 @@
 #include "scenery.h"
 #include "shadow_people.h"
 #include "gadgets.h"
+#include "static_cameras.h"
 #include "input_sets.h"
 #include "level_steps.h"
 #include "loading.h"
@@ -64,6 +65,7 @@
 #include "game_begins.h"
 #include "game_window.h"
 #include "platform.h"
+#include "player_keys.h"
 #include "surfaces.h"
 #include "world_loading.h"
 
@@ -494,6 +496,12 @@ namespace Native
             machine.Register(u"Engine.Pawn.SetDesiredRotation", [](NativeCall& call) { call.Return(SetDesiredRotation(call)); }); // 82596E78
             machine.Register(u"Engine.Pawn.ClearPathStep", [](NativeCall&) {}); // VERIFIED_NOOP: 825984C0 calls function 1020, 82A0BD40, which only returns
             machine.Register(u"Engine.SequenceOp.LinkedVariables", LoopLinked);
+            machine.Register(u"SHGame.SeqAct_StaticCamera.OnBackPressed", [](NativeCall& call) { // 82B54108
+                ScriptObject* const rule = call.Get<ScriptObject*>(0);
+                if (!rule)
+                    throw ScriptError("a camera hears of a key, but of no rule");
+                CameraHearsBack(call.machine, *call.self, *rule);
+            });
             machine.Register(u"Engine.SequenceOp.ActivateOutputLink", [](NativeCall& call) { // 8252E0D8
                 const int32_t i = call.Get<int32_t>(0);
                 const ScriptArray& links = Field<ScriptArray>(call.machine, *call.self, u"OutputLinks");
@@ -573,6 +581,7 @@ namespace Native
                         call.Get<int32_t>(0) = in_hand;
                     call.Return(found);
                 });
+            machine.Register(u"SHGame.SHInventory_GadgetFlashUV.CinematicMode", [&state](NativeCall& call) { LampInFilm(call.machine, state, *call.self, call.Get<bool>(0)); }); // 82B866B8
             machine.Register(u"SHGame.SHPlayerPawn.SwitchFlashLight", [&state](NativeCall& call) { call.Return(SwitchLampOf(call.machine, state, *call.self, call.Get<uint8_t>(0))); }); // 82B88E80
             machine.Register(u"SHGame.SHPlayerPawn.GetLighter", [](NativeCall& call) { // 82C25C80: in the first hand
                 ScriptMachine& m = call.machine;
@@ -701,6 +710,10 @@ namespace Native
                 Steps::AddPlayerToFilm(call.machine, state, *call.self, call.machine.Use(call.Get<ScriptObject*>(0)));
             });
             machine.Register(u"Engine.PlayerController.GetPlayerNetworkAddress", [](NativeCall& call) { call.Return(std::u16string()); }); // 82598B00: only one who plays over a network has one
+            machine.Register(u"Engine.PlayerController.ConsoleCommand", [&state](NativeCall& call) { // 825AB268
+                const std::u16string said = CommandForPlayer(call.machine, state, *call.self, call.Get<std::u16string>(0));
+                call.Return(call.Get(1, true) ? std::u16string() : said); // otherwise it is only for the log
+            });
             machine.Register(u"Engine.PlayerController.SetNetSpeed", [](NativeCall&) {}); // VERIFIED_NOOP: 82598A30 does nothing without a connection to others
             machine.Register(u"OnlineSubsystemLive.OnlineSubsystemLive.GetLoginStatus", [&state](NativeCall& call) { // 829DC8F0, 829E7C48
                 const uint8_t player = call.Get<uint8_t>(0);
@@ -883,6 +896,7 @@ namespace Native
         RegisterWounds(machine, state);
         RegisterEffects(machine, state);
         RegisterLightning(machine, state);
+        RegisterLethalLightning(machine, state);
         RegisterRain(machine, state);
         RegisterDynamicSounds(machine, state);
         RegisterPlayerCamera(machine, state);

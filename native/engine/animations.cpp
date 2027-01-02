@@ -3,6 +3,7 @@
 #include "animation_nodes.h"
 #include "animation_notes.h"
 #include "animation_trees.h"
+#include "character_parts.h"
 #include "character_states.h"
 #include "poses.h"
 #include "sounds.h"
@@ -100,10 +101,13 @@ namespace Native
                         Field<bool>(m, node, u"bForceAnimEndNotify") = true;
                     now = to, earlier = to_earlier;
                 }
-                if (Field<bool>(m, node, u"bExtractSpeedFromRootMotion") && double(Length(m, *sequence)) > kLittle)
-                    throw NotWritten("the speed in an animation's root bone");
                 const ScriptArray& notifies = Field<ScriptArray>(m, *sequence, u"Notifies");
-                for (int32_t i = 0; i < notifies.count; i++)
+                if (const float length = Length(m, *sequence); Field<bool>(m, node, u"bExtractSpeedFromRootMotion") && double(length) > kLittle)
+                {
+                    const Vector way = Persons::RootAt(m, *Field<ScriptObject*>(m, node, u"SkelComponent"), *sequence, length).place;
+                    Field<float>(m, node, u"Speed") = std::sqrt(MulAdd(way.x, way.x, MulAdd(way.y, way.y, way.z * way.z))) / length;
+                }
+                else for (int32_t i = 0; i < notifies.count; i++)
                     if (ScriptObject* one = InList(m, *sequence, u"Notifies", notifies, i).Get<ScriptObject*>(u"Notify"); one && Is(m, *one, u"OurGameAnim.AnimNotifySpeedInfo"))
                         Field<float>(m, node, u"Speed") = Field<float>(m, *one, u"Speed");
                 Field<bool>(m, node, u"bAdditiveSequence") = Field<bool>(m, *sequence, u"bIsAdditive");
@@ -326,19 +330,14 @@ namespace Native
             Field<bool>(m, mesh, kKept) = true;
         }
 
-        // 8271C0C8, 8271BD90
-        void BeginFilm(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* group)
+        // Function 888, 8271BD90: the sets of the films that an actor is in
+        void TakeSetsOfFilms(ScriptMachine& m, EngineState& state, ScriptObject& actor)
         {
-            if (Is(m, actor, u"Engine.Pawn"))
-                throw NotWritten("a film that animates a pawn");
-            const auto groups = [&] { return All(m, actor, u"InterpGroupList"); };
-            if (const auto now = groups(); std::find(now.begin(), now.end(), group) == now.end())
-                Append(m, actor, u"InterpGroupList", group);
             ScriptObject* mesh = MeshOf(m, actor);
             if (!mesh)
                 throw ScriptError("animations of an actor without a mesh");
             KeepOwnSets(m, *mesh);
-            for (ScriptObject* one : groups())
+            for (ScriptObject* one : All(m, actor, u"InterpGroupList"))
                 if (one)
                     for (ScriptObject* set : All(m, *one, u"GroupAnimSets"))
                         if (const auto now = All(m, *mesh, u"AnimSets"); std::find(now.begin(), now.end(), set) == now.end())
@@ -347,6 +346,15 @@ namespace Native
             quiet = true;
             RenewAnimations(m, state, *mesh);
             quiet = false;
+        }
+
+        void BeginFilm(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* group) // 8271C0C8
+        {
+            if (Is(m, actor, u"Engine.Pawn"))
+                throw NotWritten("a film that animates a pawn");
+            if (const auto now = All(m, actor, u"InterpGroupList"); std::find(now.begin(), now.end(), group) == now.end())
+                Append(m, actor, u"InterpGroupList", group);
+            TakeSetsOfFilms(m, state, actor);
         }
 
         std::vector<ScriptObject*> SlotsNamed(ScriptMachine& m, ScriptObject& actor, ScriptName name)
@@ -579,6 +587,7 @@ namespace Native
             if (ScriptObject* const one = As(m, m.Use(InList(m, *call.self, u"Children", children, now).Get<ScriptObject*>(u"Anim")), u"Engine.AnimNodeSequence"))
                 move_root(call, *one, what);
         };
+        machine.Register(u"Engine.SkeletalMeshActor.UpdateAnimSetList", [&state](NativeCall& call) { TakeSetsOfFilms(call.machine, state, *call.self); }); // 825AB088
         machine.Register(u"Engine.AnimNodeSequence.SetRootBoneAxisOption", [move_root](NativeCall& call) { move_root(call, *call.self, u"RootBoneOption"); });          // 825511A8
         machine.Register(u"Engine.AnimNodeSequence.SetRootBoneRotationOption", [move_root](NativeCall& call) { move_root(call, *call.self, u"RootRotationOption"); }); // 825512B0
         machine.Register(u"Engine.AnimNodeSlot.SetRootBoneAxisOption", [move_played](NativeCall& call) { move_played(call, u"RootBoneOption"); });                     // 82552890

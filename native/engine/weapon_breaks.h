@@ -25,7 +25,7 @@ namespace Native
     // 82B00890: true if it breaks.
     bool WearWeapon(ScriptMachine& m, EngineState& state, ScriptObject& weapon, const Wear& wear, Broken& left);
 
-    void BreakThrown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, float amount, const Vector& way); // 82C34430: a pickup that was thrown has met something
+    void BreakThrown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, float amount, const Vector& way, std::vector<ScriptObject*>* out = nullptr); // 82C34430: a pickup that was thrown has met something. `out` gets what came out of it
 
     bool IsWhole(ScriptMachine& m, ScriptObject& definition); // 82AFD088: all is known that a thing for the bag needs
     bool FitsTogether(ScriptMachine& m, ScriptObject& spec);  // 82AFD490: what is known about a weapon makes sense

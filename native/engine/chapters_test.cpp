@@ -221,7 +221,14 @@ namespace
             Expect(!in(graph, u"ParentSequence") && count(main, u"SequenceObjects") == 1 && count(main, u"NestedSequences") == 0, "and neither are its event graphs");
             state.audio = &make(u"Engine.AudioDevice"), put(*info, u"StreamingLevels", &between);
             Expect(prepare(u"01_Bus", u"Between") && yes(here, u"bIsUISound") && yes(own, u"bIsUISound") && !yes(other, u"bIsUISound"), "what is heard there goes on");
-            state.audio = nullptr, state.levels.resize(1), Field<ScriptArray>(machine, *info, u"StreamingLevels").count = 0;
+            state.audio = nullptr, yes(between, u"bIsVisible") = true, state.hidden_levels = { state.levels[1] }, state.levels.resize(1);
+            put(*info, u"StreamingLevels", &between);
+            Expect(prepare(u"01_Bus", u"Between") && next.Get<ScriptObject*>(u"m_EntryLevel") == &level, "one that just went with another part of the world");
+            state.hidden_levels.clear(), yes(between, u"bIsVisible") = true;
+            put(*info, u"StreamingLevels", &between);
+            level.pending_kill = true;
+            Expect(!prepare(u"01_Bus", u"Between"), "but not one that is about to be cleared away");
+            level.pending_kill = false, Field<ScriptArray>(machine, *info, u"StreamingLevels").count = 0;
         }
 
         void Entries()

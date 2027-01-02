@@ -494,16 +494,18 @@ namespace Native
         }
 
         // 8276AD50: what the world has set for all such meshes, or the level that is always there beside it
-        ScriptObject& RulesOf(ScriptMachine& m, ScriptObject& world)
+        ScriptObject& RulesOf(ScriptMachine& m, EngineState& state, ScriptObject& world)
         {
             const ScriptArray& parts = Field<ScriptArray>(m, world, u"StreamingLevels");
             ScriptObject* const first = parts.count > 0 ? m.Use(At(parts, 0)) : nullptr;
             ScriptObject* const level = first ? m.Use(Field<ScriptObject*>(m, *first, u"LoadedLevel")) : nullptr;
             if (!level || !Is(m, *first, u"Engine.LevelStreamingPersistent"))
                 return world;
-            throw NotWritten("how things shatter in a level that is always there");
+            const Level* const known = FindLevel(state, level);
+            ScriptObject* const own = known && !known->actors.empty() ? As(m, known->actors[0], u"Engine.WorldInfo") : nullptr; // 82604A78
+            return own ? *own : throw ScriptError("a level that is always there, without what is known about it");
         }
-        bool MayMakeMore(ScriptMachine& m, ScriptObject& world) { return Field<int32_t>(m, world, u"NumFacturedChunksSpawnedThisFrame") <= Field<int32_t>(m, RulesOf(m, world), u"MaxNumFacturedChunksToSpawnInAFrame"); }
+        bool MayMakeMore(ScriptMachine& m, EngineState& state, ScriptObject& world) { return Field<int32_t>(m, world, u"NumFacturedChunksSpawnedThisFrame") <= Field<int32_t>(m, RulesOf(m, state, world), u"MaxNumFacturedChunksToSpawnInAFrame"); }
 
         float Chance(ScriptMachine& m) { return float(m.random.Next()) * 0x1.0002p-15f; } // 8230EFF8
         int32_t AnyOf(ScriptMachine& m, int32_t count) { return int32_t(float(m.random.Next()) * float(count) * 0x1.0p-15f); } // 82343E20
@@ -570,7 +572,7 @@ namespace Native
             if (!stock)
                 return nullptr;
             ScriptObject& world = *WorldInfo(state);
-            ScriptObject& rules = RulesOf(m, world);
+            ScriptObject& rules = RulesOf(m, state, world);
             float scale = how.scale;
             Vector middle;
             if (pieces.size() == 1)
@@ -674,7 +676,7 @@ namespace Native
                     Flight how;
                     how.spin = Times(Times(Times(AnyWay(m), 0.25f), rule.spin), 0.5f);
                     how.scale = MulAdd(rule.sizes[1] - rule.sizes[0], Chance(m), rule.sizes[0]);
-                    if (!MayMakeMore(m, world))
+                    if (!MayMakeMore(m, state, world))
                         return;
                     const Vector& now = Field<Vector>(m, actor, u"Velocity");
                     how.velocity = { way.x * rule.speed + now.x, way.y * rule.speed + now.y, way.z * rule.speed + now.z };
@@ -700,7 +702,7 @@ namespace Native
         {
             ScriptArray& waiting = Field<ScriptArray>(m, actor, u"DeferredPartsToSpawn");
             int32_t done = 0;
-            for (; done < waiting.count && done < Field<int32_t>(m, actor, u"MaxPartsToSpawnAtOnce") && MayMakeMore(m, *WorldInfo(state)); done++)
+            for (; done < waiting.count && done < Field<int32_t>(m, actor, u"MaxPartsToSpawnAtOnce") && MayMakeMore(m, state, *WorldInfo(state)); done++)
             {
                 const Members one = InList(m, actor, u"DeferredPartsToSpawn", waiting, done);
                 const Flight how{ one.Get<Vector>(u"InitialVel"), one.Get<Vector>(u"InitialAngVel"), one.Get<float>(u"RelativeScale"), one.Get<bool>(u"bExplosion") };
@@ -747,7 +749,7 @@ namespace Native
             std::vector<uint8_t> there(ThereIn(m, *c).begin(), ThereIn(m, *c).end());
             if (rule.broken_material && size_t(std::ranges::count_if(there, [](uint8_t one) { return one != 0; })) == there.size()) // function 704
                 m.Event(actor, u"SetLoseChunkReplacementMaterial");
-            ScriptObject& rules = RulesOf(m, world);
+            ScriptObject& rules = RulesOf(m, state, world);
             const float by_world = Field<float>(m, rules, u"FractureExplosionVelScale");
             std::vector<int32_t> gone;
             std::vector<ScriptObject*> parts;
@@ -785,7 +787,7 @@ namespace Native
                 }
                 how.scale = MulAdd(Chance(m), rule.blast_sizes[1] - rule.blast_sizes[0], rule.blast_sizes[0]);
                 how.spin = Times(AnyWay(m), rule.spin);
-                if (int32_t(parts.size()) < Field<int32_t>(m, actor, u"MaxPartsToSpawnAtOnce") && MayMakeMore(m, world))
+                if (int32_t(parts.size()) < Field<int32_t>(m, actor, u"MaxPartsToSpawnAtOnce") && MayMakeMore(m, state, world))
                 {
                     ScriptObject* const part = LetFly(m, state, actor, { i }, how);
                     if (!part)
@@ -1196,10 +1198,10 @@ namespace Native
         });
         machine.Register(u"Engine.FracturedStaticMeshPart.Initialize", [&state](NativeCall& call) { BeginFragment(call.machine, state, *call.self); }); // 82B59568
         machine.Register(u"Engine.StaticMeshComponent.DisableRBCollisionWithSMC", [&state](NativeCall& call) { IgnoreEachOther(call.machine, state, *call.self, call.Get<ScriptObject*>(0), call.Get<bool>(1)); }); // 82799230
-        machine.Register(u"Engine.WorldInfo.GetWorldFractureSettings", [](NativeCall& call) { // 825A9540
+        machine.Register(u"Engine.WorldInfo.GetWorldFractureSettings", [&state](NativeCall& call) { // 825A9540
             if (!call.Result())
                 return;
-            ScriptObject& rules = RulesOf(call.machine, *call.self);
+            ScriptObject& rules = RulesOf(call.machine, state, *call.self);
             const Members to(call.machine, *call.function.result->structure, call.Result());
             for (const char16_t* const name : { u"ChanceOfPhysicsChunkOverride", u"MaxExplosionChunkSize", u"MaxDamageChunkSize", u"FractureExplosionVelScale" })
                 to.Get<float>(name) = Field<float>(call.machine, rules, name);

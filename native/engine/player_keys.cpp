@@ -1,9 +1,12 @@
 #include "player_keys.h"
+#include "engine_turn.h"
 #include "films.h"
 
 #include "input_rules.h"
 #include "input_sets.h"
 #include "level_steps.h"
+#include "map_address.h"
+#include "map_changes.h"
 #include "sequences.h"
 #include "text.h"
 #include "value_text.h"
@@ -573,6 +576,24 @@ namespace Native
         {
             if (Line line(command); line.Takes(u"CancelMatinee"))
                 return Steps::LeaveOutFilms(m, state, controller, ParseFloat(line.Rest())), true;
+            if (Line line(command); line.Takes(u"OPEN")) // 825C0078
+                return TravelTo(m, state, line.Rest(), Travel::Partial), true;
+            if (Line line(command); line.Takes(u"GAMMA")) // 82520658
+            {
+                const std::u16string amount = line.Word();
+                state.gamma = amount.empty() ? std::nullopt : std::optional(std::clamp(ParseFloat(amount), 0.5f, 5.0f)); // without a number as at first
+                return true;
+            }
+            if (Line line(command); line.Takes(u"DISCONNECT"))
+            {
+                const Members last = Inside(m, *m.Use(state.engine), u"LastURL");
+                MapAddress address = AddressIn(last);
+                std::erase_if(address.options, [](const std::u16string& one) { return Folded(one) == u"listen" || Folded(one) == u"lan"; }); // 8275E138
+                KeepAddress(last, address);
+                if (!line.Takes(u"LOCAL")) // then only a connection to others would end, and there is none
+                    TravelTo(m, state, u"?closed", Travel::Absolute);
+                return true;
+            }
             ScriptObject* const body = Field<ScriptObject*>(m, controller, u"Pawn");
             std::vector<ScriptObject*> all{ Field<ScriptObject*>(m, controller, u"PlayerInput"), &controller, body };
             if (body)
@@ -665,6 +686,25 @@ namespace Native
             m.Call(object, *f, values.data(), nullptr, left_out);
         DestroyValues(*f->type, values.data());
         return true;
+    }
+
+    std::u16string CommandForPlayer(ScriptMachine& m, EngineState& state, ScriptObject& controller, const std::u16string& text)
+    {
+        std::u16string said;
+        if (!Field<ScriptObject*>(m, controller, u"Player"))
+            return said;
+        ScriptObject* const window = m.Use(Field<ScriptObject*>(m, *m.Use(state.engine), u"GameViewport"));
+        ScriptObject* const console = window ? Field<ScriptObject*>(m, *window, u"ViewportConsole") : nullptr;
+        for (const std::u16string& one : CommandsOf(text))
+            if (Field<ScriptObject*>(m, controller, u"Player") && !PlayersCommand(m, state, controller, one)) // a command before may have ended the player
+            {
+                const std::u16string unknown = u"Command not recognized";
+                m.Warn("a command that nobody knows");
+                said += unknown + u"\n";
+                if (console) // 8269FD88
+                    m.Tell(*m.Use(console), u"OutputText", unknown);
+            }
+        return said;
     }
 
     void RunCommand(ScriptMachine& m, EngineState& state, ScriptObject& input, const std::u16string& command)

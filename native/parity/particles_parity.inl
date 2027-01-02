@@ -55,12 +55,13 @@
                         return int32_t(Read32(Read32(map) + 16 * i + 4));
                 return -1;
             };
-            if (const uint32_t kind = Read32(at); kind != 0x8218D3C8 && kind != 0x8218D498 && kind != 0x8218D568 && kind != 0x8218D638 && kind != 0x8218EEE0)
+            if (const uint32_t kind = Read32(at); kind != 0x8218D3C8 && kind != 0x8218D498 && kind != 0x8218D568 && kind != 0x8218D638 && kind != 0x8218EEE0 && kind != 0x8218E798)
                 throw Native::NotWritten("trails that follow an animation");
             auto made = std::make_unique<Native::Emitter>();
             Native::Emitter& e = *made;
             e.rules = ObjectFrom(at + 4), e.effect = ObjectFrom(at + 8), e.detail = ObjectFrom(at + 16), e.detail_level = int32_t(Read32(at + 12));
             const bool is_mesh = Read32(at) == 0x8218D568, is_beam = Read32(at) == 0x8218D638, is_trail = Read32(at) == 0x8218EEE0;
+            const bool is_older = Read32(at) == 0x8218E798;
             if (is_mesh)
                 e.mesh = ObjectFrom(at + 332), e.mesh_turns = Read32(at + 340) != 0;
             const bool rests = !e.rules; // after an effect has ended (828AB9F8)
@@ -109,6 +110,12 @@
                 };
                 point(t.now, 428), point(t.before, 488);
             }
+            if (is_older)
+            {
+                Native::EmitterTrail& t = e.trail;
+                t.type = ObjectFrom(at + 332), t.source = ObjectFrom(at + 336), t.older = true, t.flat = (Read32(at + 360) & 0x40000000) != 0;
+                t.from = vector(Read32(at + 424)), t.travelled = real(Read32(at + 484));
+            }
             const uint32_t flags = Read32(at + 56);
             e.ends_when_stopped = flags >> 31, e.ends_when_done = flags >> 30 & 1, e.halted = (flags & 0x10000000) != 0;
             e.has_images = Read32(at + 28) != 0;
@@ -145,7 +152,7 @@
                 if (is_mesh)
                     if (const uint32_t turns = p + Read32(at + 344))
                         q.mesh_turned = vector(turns), q.mesh_spin = vector(turns + 12), q.mesh_start_spin = vector(turns + 24);
-                if (is_trail)
+                if (is_trail || is_older)
                 {
                     using Part = Native::ParticleTrail;
                     const uint32_t there = p + Read32(at + 20), links = Read32(there), kind = links >> 28;
@@ -153,8 +160,12 @@
                     t.part = kind == 8 ? Part::End : kind == 4 ? Part::Start : kind == 2 ? Part::Middle : kind == 1 ? Part::Dead : Part::Loose;
                     const auto neighbour = [](uint32_t n) { return n == 16383 ? -1 : int32_t(n); };
                     t.number = GuestMemory::Read16(Read32(at + 68) + 2 * i), t.previous = neighbour(links >> 14 & 16383), t.next = neighbour(links & 16383);
-                    t.triangles = int32_t(Read32(there + 8)), t.time = real(there + 12), t.back = real(there + 16), t.tile = real(there + 20), t.between = Read32(there + 32) >> 31;
-                    t.slope = vector(there + 36), t.up = vector(there + 48);
+                    if (is_older)
+                        t.slope = vector(there + 24);
+                    else
+                        t.triangles = int32_t(Read32(there + 8)), t.time = real(there + 12), t.back = real(there + 16), t.tile = real(there + 20), t.between = Read32(there + 32) >> 31;
+                    if (is_trail)
+                        t.slope = vector(there + 36), t.up = vector(there + 48);
                 }
                 if (is_beam)
                     q.beam = BeamFrom(p + Read32(at + 20), at, p, e);
@@ -245,6 +256,7 @@
                     vector(what + "place", v.place, w.place), vector(what + "up", v.up, w.up), vector(what + "way", v.way, w.way), real(what + "strength", v.strength, w.strength);
                     four(what + "turn", { v.turn.x, v.turn.y, v.turn.z, v.turn.w }, { w.turn.x, w.turn.y, w.turn.z, w.turn.w });
                 };
+                whole("trail is older", x.older, y.older), whole("trail is flat", x.flat, y.flat), vector("trail drawn last", x.from, y.from), real("way since", x.travelled, y.travelled);
                 point("trail now: ", x.now, y.now), point("trail before: ", x.before, y.before);
             }
             whole("mesh turns", a.mesh_turns, b.mesh_turns), whole("meshes", a.meshes, b.meshes), whole("mesh materials", a.mesh_materials == b.mesh_materials, true);
@@ -277,7 +289,7 @@
                         whole(n + "newer", at(a, x.previous), at(b, y.previous)), whole(n + "older", at(a, x.next), at(b, y.next));
                     real(n + "made", x.time, y.time), real(n + "back", x.back, y.back), real(n + "tile", x.tile, y.tile), whole(n + "between", x.between, y.between), whole(n + "trail's triangles", x.triangles, y.triangles);
                     vector(n + "slope", x.slope, y.slope), vector(n + "up", x.up, y.up);
-                    m_points_compared++;
+                    (a.trail.older ? m_older_points : m_points_compared)++;
                 }
                 whole(n + "is a beam", p.beam.has_value(), q.beam.has_value());
                 if (p.beam && q.beam)
@@ -482,6 +494,7 @@
                         return nullptr;
                     };
                     static ScriptObject* const ribbon = pattern(u"Engine.Default__ParticleModuleTypeDataRibbon");
+                    static ScriptObject* const older = pattern(u"Engine.Default__ParticleModuleTypeDataTrail2");
                     static ScriptObject* const drawn_by = pattern(u"Engine.Default__ParticleModuleTrailSource");
                     const int32_t last_rule = finest ? Native::Field<Native::ScriptArray>(m_machine, *finest, u"Modules").count - 1 : -1;
                     const bool is_trail = way == kNew && !type && last_rule >= 0 && ribbon && drawn_by && Pick(4) == 0 && [&] {
@@ -495,13 +508,16 @@
                             puts.push_back({ &o, &v, std::make_unique<Block>(v) });
                             As<decltype(value)>(puts.back().value->data) = value;
                         };
-                        set(*finest, u"TypeDataModule", ribbon);
+                        const bool is_older = older && Pick(2);
+                        set(*finest, u"TypeDataModule", is_older ? older : ribbon);
+                        if (is_older)
+                            set(*older, u"MaxParticleInTrailCount", int32_t(Pick(2) ? Pick(12) : 40)), set(*older, u"MaxTrailCount", int32_t(Pick(3))), set(*older, u"bClearTangents", Pick(4) == 0);
                         set(*ribbon, u"SheetsPerTrail", int32_t(Pick(2))), set(*ribbon, u"MaxTrailCount", int32_t(Pick(3)));
                         set(*ribbon, u"MaxParticleInTrailCount", int32_t(Pick(2) ? Pick(12) : 500));
                         set(*ribbon, u"RenderAxis", uint8_t(1 + Pick(2))); // 0 gives points whatever the original had on its stack
                         set(*ribbon, u"TilingDistance", Pick(2) ? float(Pick(300)) : 0.0f);
                         set(*ribbon, u"bDeadTrailsOnDeactivate", Pick(3) != 0), set(*ribbon, u"bEnablePreviousTangentRecalculation", Pick(3) != 0);
-                        set(*drawn_by, u"SourceMethod", uint8_t(Pick(3))), set(*drawn_by, u"SelectionMethod", uint8_t(Pick(2)));
+                        set(*drawn_by, u"SourceMethod", uint8_t(is_older ? 0 : Pick(3))), set(*drawn_by, u"SelectionMethod", uint8_t(Pick(2)));
                         std::vector<ScriptName> names;
                         for (const auto& one : Native::ParticlesOf(m_engine).emitters[effect])
                             if (one && one->rules)
@@ -664,7 +680,7 @@
                     if (outcome < 0)
                         reasons[way][why]++;
                 }
-            std::printf("%llu points of trails\n", static_cast<unsigned long long>(m_points_compared));
+            std::printf("%llu points of trails, %llu of the older kind\n", static_cast<unsigned long long>(m_points_compared), static_cast<unsigned long long>(m_older_points));
             std::printf("%llu beams\n", static_cast<unsigned long long>(m_beams_compared));
             std::printf("%zu emitters, %zu effects, %zu live emitters; %llu particles compared, %llu of them meshes\n", rules.size(), effects.size(), live.size(), static_cast<unsigned long long>(seen), static_cast<unsigned long long>(meshes));
             m_loose_emitters = false;
@@ -731,7 +747,7 @@
                 if (const auto it = m_to_native.find(at); it != m_to_native.end() && it->second->type && m_program.IsA(it->second->type->id, m_program.Find(u"Engine.ParticleSystemComponent")))
                     one(at, it->second);
         }
-        uint64_t m_emitters_compared = 0, m_beams_compared = 0, m_points_compared = 0;
+        uint64_t m_emitters_compared = 0, m_beams_compared = 0, m_points_compared = 0, m_older_points = 0;
 
         // What happens to an effect: several steps, one after another. And a pool that gives effects out.
         void RunEffects(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)

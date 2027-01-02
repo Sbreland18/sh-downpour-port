@@ -179,17 +179,32 @@ namespace Native
         FindSource(m, state, e);
     }
 
+    void PrepareOlderTrail(ScriptMachine& m, Emitter& e) // 8288D088
+    {
+        EmitterTrail& t = e.trail;
+        t.type = Field<ScriptObject*>(m, *ObjectIn(m, *e.rules, u"LODLevels", 0), u"TypeDataModule");
+        t.older = true, t.flat = Field<bool>(m, *t.type, u"bClearTangents");
+        Field<int32_t>(m, *t.type, u"MaxTrailCount") = 1;
+        if (int32_t& most = Field<int32_t>(m, *t.type, u"MaxParticleInTrailCount"); most == 0)
+            most = 1;
+        t.from = {}, t.travelled = 0;
+    }
+
     void FindTrailRules(ScriptMachine& m, Emitter& e) // 828929F8: only of the finest level
     {
         const auto is = [&](ScriptObject& rule, const char16_t* name) { return m.Program().IsA(m.Use(&rule)->type->id, m.Program().Find(name)); };
         ScriptObject& finest = *ObjectIn(m, *e.rules, u"LODLevels", 0);
         for (int32_t i = 0; ScriptObject* rule = ObjectIn(m, finest, u"Modules", i); i++)
         {
-            if (is(*rule, u"Engine.ParticleModuleSpawnPerUnit"))
+            if (e.trail.older && (is(*rule, u"Engine.ParticleModuleTrailSpawn") || is(*rule, u"Engine.ParticleModuleTrailTaper")))
+                throw NotWritten("a trail of the older kind that gets its points by distance, or thinner"); // which no effect uses
+            if (!e.trail.older && is(*rule, u"Engine.ParticleModuleSpawnPerUnit"))
                 throw NotWritten("a trail with points at even distances"); // 828911B8, which no effect uses
             if (!is(*rule, u"Engine.ParticleModuleTrailSource"))
                 continue;
             e.trail.source = rule;
+            if (e.trail.older && (Field<uint8_t>(m, *rule, u"SourceMethod") != kFromEffect || Field<int32_t>(m, *rule, u"SourceOffsetCount") > 0))
+                throw NotWritten("a trail of the older kind that something else than its effect draws"); // which no effect uses either
             ForgetRule(m, finest, u"UpdateModules", rule);
             ForgetRule(m, finest, u"SpawnModules", rule);
         }
@@ -206,14 +221,14 @@ namespace Native
         t.now.way = (now.place - t.before.place) * each;
     }
 
-    void KillTrail(ScriptMachine& m, EngineState& state, Emitter& e) // 8288FDD0
+    void KillTrail(ScriptMachine& m, EngineState& state, Emitter& e) // 8288FDD0, and 8288E158 of the older kind
     {
         ScriptObject* const info = Steps::WorldInfo(state);
         const float now = info ? Field<float>(m, *info, u"TimeSeconds") : 0.0f;
         for (size_t i = e.particles.size(); i-- > 0;)
         {
             const Particle& p = e.particles[i];
-            if (!(p.age > 1.0f) && !(now != 0.0f && now - e.trail.last_turn > 1.0f / p.over_life)) // or nobody has looked for so long
+            if (!(p.age > 1.0f) && (e.trail.older || !(now != 0.0f && now - e.trail.last_turn > 1.0f / p.over_life))) // or nobody has looked for so long
                 continue;
             const ParticleTrail gone = *p.trail;
             switch (gone.part)
@@ -321,6 +336,47 @@ namespace Native
         older->trail->slope = Slope(p, oldest ? *oldest : *older);
     }
 
+    // How far the effect has gone since the last point. In 8288D4C0
+    void FollowEffect(ScriptMachine& m, Emitter& e)
+    {
+        EmitterTrail& t = e.trail;
+        if (std::ranges::none_of(e.particles, [](const Particle& p) { return p.trail->part == ParticleTrail::Start; }))
+            return;
+        const Vector now = Row(PlaceOfEffect(m, e), 3), d = now - t.from;
+        const float way = std::sqrt(MulAdd(d.x, d.x, MulAdd(d.z, d.z, d.y * d.y)));
+        t.travelled += way;
+        if (double(way) > 1.0e-4)
+            t.from = now;
+    }
+
+    // The newest particle becomes the start of the trail. If older ones are left but none of them is a start, it goes away again. In 8288DAB8
+    void TieToOlderTrail(ScriptMachine& m, Emitter& e, bool first)
+    {
+        EmitterTrail& t = e.trail;
+        Particle& p = e.particles.back();
+        ParticleTrail& own = p.trail.emplace();
+        own.number = t.numbers++;
+        t.travelled = 0, t.from = p.place;
+        const Vector way = Row(PlaceOfEffect(m, e), 3) - e.old_place;
+        own.slope = way;
+        if (const float far_away = MulAdd(way.x, way.x, MulAdd(way.z, way.z, way.y * way.y)); far_away > 0x1.5798eep-27f)
+            own.slope = way * float(1.0 / std::sqrt(double(far_away)));
+        if (first)
+            own.part = ParticleTrail::Start;
+        else
+        {
+            const auto start = std::ranges::find_if(e.particles, [&](const Particle& other) { return &other != &p && other.trail->part == ParticleTrail::Start; });
+            if (start == e.particles.end())
+            {
+                e.particles.pop_back();
+                return;
+            }
+            PutBefore(*start, p);
+        }
+        if (t.flat)
+            own.slope = {};
+    }
+
     void MoveTrail(ScriptMachine& m, EngineState& state, Emitter& e, const Vector& scale, float seconds) // 8288F968
     {
         const bool local = Field<bool>(m, *m.Use(Field<ScriptObject*>(m, *ObjectIn(m, *e.rules, u"LODLevels", 0), u"RequiredModule")), u"bUseLocalSpace");
@@ -337,6 +393,8 @@ namespace Native
         }
         if (local)
             e.bounds = e.bounds.In(place);
+        if (e.trail.older)
+            return;
         e.trail.time += seconds;
         ScriptObject* const info = Steps::WorldInfo(state);
         e.trail.last_turn = info ? Field<float>(m, *info, u"TimeSeconds") : 0.0f;
@@ -344,7 +402,7 @@ namespace Native
 
     void EndTrail(ScriptMachine& m, Emitter& e) // 828901B0: what there is stays until it is too old, and what comes later is not tied to it
     {
-        if (e.trail.type && Field<bool>(m, *e.trail.type, u"bDeadTrailsOnDeactivate"))
+        if (e.trail.type && !e.trail.older && Field<bool>(m, *e.trail.type, u"bDeadTrailsOnDeactivate"))
             for (Particle& p : e.particles)
                 if (p.trail->part == ParticleTrail::Start)
                     p.trail->part = ParticleTrail::Dead;

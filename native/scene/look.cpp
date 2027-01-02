@@ -14,6 +14,7 @@
 #include "script.h"
 #include "sequences.h"
 #include "test_device.h"
+#include "level_steps.h"
 #include "value_lines.h"
 
 #include <algorithm>
@@ -47,6 +48,7 @@ int main(int count, char** given)
     };
     std::vector<Lamp> lamps, effects;
     std::vector<std::pair<int, int>> presses;
+    std::vector<std::pair<int, std::u16string>> steps;
     float splash = 0, splash_radius = 0;
     for (int i = 1; i < count; i++)
         if (!std::strcmp(given[i], "--turns") && i + 1 < count)
@@ -78,6 +80,13 @@ int main(int count, char** given)
             Lamp& lamp = to.emplace_back();
             lamp.like.assign(from, numbers);
             std::sscanf(numbers, ",%f,%f,%f,%d,%d", &lamp.place.x, &lamp.place.y, &lamp.place.z, &lamp.turn.pitch, &lamp.turn.yaw);
+        }
+        else if (!std::strcmp(given[i], "--step") && i + 1 < count) // TURN:NAME: a step of a level's script begins
+        {
+            const char* const from = given[++i];
+            const char* const name = from + std::strcspn(from, ":");
+            if (*name)
+                steps.emplace_back(std::atoi(from), std::u16string(name + 1, name + std::strlen(name)));
         }
         else if (!std::strcmp(given[i], "--splash") && i + 1 < count) // strength,radius: something falls into all water, again and again
             std::sscanf(given[++i], "%f,%f", &splash, &splash_radius);
@@ -130,6 +139,14 @@ int main(int count, char** given)
             for (const auto& [from, button] : presses)
                 if (now >= from && now < from + 3)
                     pad.buttons |= uint16_t(button);
+            for (const auto& [when, name] : steps)
+                for (ScriptObject& o : const_cast<std::deque<ScriptObject>&>(m.World().Objects()))
+                    if (when == now && o.type && o.data && o.path.ends_with(name) && m.Program().IsA(o.type->id, m.Program().Find(u"Engine.SequenceOp")))
+                    {
+                        Steps::Input(m, o, 0).Get<bool>(u"bHasImpulse") = true;
+                        Steps::AppendNew(m, *m.Use(Field<ScriptObject*>(m, o, u"ParentSequence")), u"ActiveSequenceOps", &o);
+                        std::printf("turn %d: %s\n", now, PlainText(o.path).c_str());
+                    }
             now++, game.Turn(1.0f / 30);
         };
         for (int i = draws; i < turns; i++)

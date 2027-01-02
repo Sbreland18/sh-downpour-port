@@ -31,7 +31,7 @@ namespace Native
     namespace
     {
         bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
-        ScriptObject* MeshOf(ScriptMachine& m, ScriptObject& c) { return Field<ScriptObject*>(m, c, u"SkeletalMesh"); }
+        ScriptObject* MeshOf(ScriptMachine& m, ScriptObject& c) { return m.Use(Field<ScriptObject*>(m, c, u"SkeletalMesh")); }
         void Resize(ScriptMachine& m, ScriptObject& o, const char16_t* list, size_t count) { ResizeArray(ElementOf(m, o, list), Field<ScriptArray>(m, o, list), int32_t(count)); }
 
         // 82464488
@@ -687,6 +687,47 @@ namespace Native
     void HangOnBone(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject& part, ScriptName bone, const Vector& place, const Rotator& turn, const Vector& scale)
     {
         Hang(m, state, c, part, bone, place, turn, scale);
+    }
+
+    void HideBone(ScriptMachine& m, EngineState& state, ScriptObject& c, int32_t bone)
+    {
+        if (bone < 0)
+            return;
+        ScriptArray &atoms = Field<ScriptArray>(m, c, u"LocalAtoms"), &seen = Field<ScriptArray>(m, c, u"BoneVisibility");
+        if (bone >= atoms.count || bone >= seen.count)
+            throw ScriptError("a bone to be hidden that a mesh has not");
+        reinterpret_cast<BoneAtom*>(atoms.data)[bone].scale = 0.0f;
+        reinterpret_cast<uint8_t*>(seen.data)[bone] = 0;
+        EaseBones(m, state, c, SkeletonOf(state, m.Use(Field<ScriptObject*>(m, c, u"SkeletalMesh"))).bones.at(size_t(bone)));
+    }
+
+    void GiveOwnWeights(ScriptMachine& m, ScriptObject& c, const std::vector<std::array<ScriptName, 2>>& bones)
+    {
+        ScriptArray& now = Field<ScriptArray>(m, c, u"InstanceVertexWeightBones");
+        const auto* const first = reinterpret_cast<const std::array<ScriptName, 2>*>(now.data);
+        if (std::equal(first, first + now.count, bones.begin(), bones.end()))
+            return;
+        ResizeArray(ElementOf(m, c, u"InstanceVertexWeightBones"), now, int32_t(bones.size()));
+        std::ranges::copy(bones, reinterpret_cast<std::array<ScriptName, 2>*>(now.data));
+        const ScriptArray& details = Field<ScriptArray>(m, c, u"LODInfo");
+        for (int32_t i = 0; i < details.count; i++)
+            if (const Members one = InList(m, c, u"LODInfo", details, i); one.Get<uint8_t>(u"InstanceWeightUsage") == 0) // only some corners are exchanged
+                one.Get<bool>(u"bNeedsInstanceWeightUpdate") = true;
+    }
+
+    void UseOwnWeights(ScriptMachine& m, ScriptObject& c)
+    {
+        const ScriptArray& details = Field<ScriptArray>(m, c, u"LODInfo");
+        for (int32_t i = 0; i < details.count; i++)
+        {
+            const Members one = InList(m, c, u"LODInfo", details, i);
+            if (one.Get<bool>(u"bAlwaysUseInstanceWeights"))
+                continue;
+            one.Get<bool>(u"bNeedsInstanceWeightUpdate") = true;
+            if (one.Get<uint8_t>(u"InstanceWeightUsage") == 1) // all of them are
+                Field<int32_t>(m, c, u"bRequiredBonesUpToDate") = 0;
+            one.Get<bool>(u"bAlwaysUseInstanceWeights") = true;
+        }
     }
 
     void HangOnSocket(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject& part, ScriptName socket)

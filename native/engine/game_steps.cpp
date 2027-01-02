@@ -230,7 +230,10 @@ namespace Native
             ScriptObject* const player = As(m, Field<ScriptObject*>(m, op, u"Player"), u"SHGame.SHPlayerController");
             ScriptObject* const camera = player ? Field<ScriptObject*>(m, *player, u"PlayerCamera") : nullptr;
             ScriptObject* const seat = player ? Field<ScriptObject*>(m, *player, u"Player") : nullptr;
-            if (camera && seat && Field<ScriptObject*>(m, *seat, u"Actor") && what)
+            ScriptObject* const body = player ? m.Use(Field<ScriptObject*>(m, *player, u"Pawn")) : nullptr;
+            if (camera && seat && Field<ScriptObject*>(m, *seat, u"Actor") && what && !body)
+                FireNamed(m, op, u"Failed"); // the original doesn't ask whether there is a body, and stops
+            else if (camera && seat && Field<ScriptObject*>(m, *seat, u"Actor") && what)
             {
                 const auto ahead = [&] {
                     Vector way = Persons::Ahead(Field<Rotator>(m, *camera, u"Rotation"));
@@ -240,7 +243,7 @@ namespace Native
                 Vector way = ahead();
                 way.Normalize();
                 const float distance = Field<float>(m, op, u"DistanceFromPlayer");
-                const Vector from = Field<Vector>(m, Needed(Field<ScriptObject*>(m, *player, u"Pawn")), u"Location");
+                const Vector from = Field<Vector>(m, *body, u"Location");
                 const Vector to{ from.x + way.x * distance, from.y + way.y * distance, from.z + distance * way.z + Field<float>(m, op, u"HeightOffset") };
                 const bool fits = PlaceActor(m, state, *what, to);
                 if (fits)

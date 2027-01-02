@@ -143,6 +143,10 @@ int main()
             Pass(world, 1);
             Expect(Near(PlaceOf(world, ignores).z, 10, 1.5f), "it can become another kind");
             Expect(PlaceOf(world, neither).z < -200 && PlaceOf(world, wants).z < -100 && !world.IsSolid(wants), "and lose its firmness");
+            const bool pushed = !world.IsGhost(ignores);
+            world.SetGhost(ignores, true), world.Wake(ignores);
+            Pass(world, 1);
+            Expect(pushed && world.IsGhost(ignores) && PlaceOf(world, ignores).z < -100, "or become a ghost");
         }
         {
             // Every shape rests at its own height, and mass comes from the volume

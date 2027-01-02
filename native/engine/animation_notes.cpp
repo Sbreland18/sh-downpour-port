@@ -20,6 +20,8 @@
 #include "shots.h"
 #include "smashed_things.h"
 #include "sounds.h"
+#include "thinking.h"
+#include "wheelman.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -115,11 +117,6 @@ namespace Native
         }
 
         // ---- SHGame.SHAnimNotify_Pawn, 82C290C0 and 82C1B3F0 ----
-
-        bool IsAnyOf(ScriptMachine& m, ScriptObject& o, std::initializer_list<const char16_t*> classes)
-        {
-            return std::ranges::any_of(classes, [&](const char16_t* cls) { return Is(m, o, cls); });
-        }
 
         // The end of 82C1B3F0, and 82C32E10: SHGame.SHAnimNotify_SocketDataInstance
         void EffectsOfNote(ScriptMachine& m, EngineState& engine, ScriptObject& note, ScriptObject& who)
@@ -256,6 +253,80 @@ namespace Native
             }
         }
 
+        // 82C29488: everything that hangs on the hand of the big Wheelman is switched, from the last one to the first
+        void SwitchAllOf(ScriptMachine& m, EngineState& engine, ScriptObject& boss, const char16_t* list, bool on)
+        {
+            const ScriptName handler = m.NameFrom(u"OnToggle");
+            for (int32_t i = Field<ScriptArray>(m, boss, list).count; i-- > 0;)
+            {
+                ScriptObject* thing = m.Use(At(Field<ScriptArray>(m, boss, list), i));
+                if (!thing)
+                    continue;
+                if (!m.FindFunction(*thing, handler))
+                {
+                    ScriptObject* other = nullptr;
+                    if (Is(m, *thing, u"Engine.Pawn"))
+                        other = Field<ScriptObject*>(m, *thing, u"Controller");
+                    else if (Is(m, *thing, u"Engine.Controller"))
+                        other = Field<ScriptObject*>(m, *thing, u"Pawn");
+                    thing = m.Use(other);
+                    if (!thing || !m.FindFunction(*thing, handler))
+                        continue;
+                }
+                if (IsLeaving(m, *thing))
+                    continue;
+                ScriptObject& step = *m.MakeObject(m.Program().Find(u"Engine.SeqAct_Toggle"), engine.transient, {}, nullptr);
+                InList(m, step, u"InputLinks", Field<ScriptArray>(m, step, u"InputLinks"), on ? 0 : 1).Get<bool>(u"bHasImpulse") = true;
+                m.Event(*thing, u"OnToggle", &step);
+            }
+        }
+
+        // 82C2C1B0
+        void HearNoteOfWheelman(ScriptMachine& m, EngineState& engine, ScriptObject& boss, const ScriptName& id)
+        {
+            const auto is = [&](const char16_t* name) { return id == m.NameFrom(name); };
+            if (is(u"EnableBlocking") || is(u"DisableBlocking"))
+                SwitchAllOf(m, engine, boss, u"m_RHandVolBlock", is(u"EnableBlocking"));
+            else if (is(u"EnableDamage") || is(u"DisableDamage"))
+                SwitchAllOf(m, engine, boss, u"m_RHandVolDamage", is(u"EnableDamage"));
+            else if (is(u"EnableAttackBreak") || is(u"DisableAttackBreak"))
+                Field<bool>(m, boss, u"m_CanBreakAttack") = is(u"EnableAttackBreak");
+        }
+
+        // 82C27598
+        void HearNoteOfMiner(ScriptMachine& m, EngineState& engine, ScriptObject& miner, const ScriptName& id)
+        {
+            constexpr int32_t kHarm = 4, kReaction = 4;
+            if (id == m.NameFrom(u"Landed")) // from the ceiling: it hurts every living enemy around; 82C18B18, 82B93FB0
+            {
+                ScriptObject* const info = WorldInfo(engine);
+                if (!info)
+                    throw ScriptError("a miner lands outside the world");
+                const float radius = Field<float>(m, miner, u"m_LandedDamageRadius");
+                const Vector centre = Field<Vector>(m, miner, u"Location");
+                std::vector<ScriptObject*> hurt;
+                for (ScriptObject* one = Field<ScriptObject*>(m, *info, u"PawnList"); one; one = Field<ScriptObject*>(m, *m.Use(one), u"NextPawn"))
+                {
+                    if (one == &miner)
+                        continue;
+                    const Vector at = Field<Vector>(m, *m.Use(one), u"Location");
+                    const float x = at.x - centre.x, y = at.y - centre.y, z = at.z - centre.z;
+                    if (!(MulAdd(y, y, MulAdd(z, z, x * x)) <= radius * radius) && radius != -1.0f)
+                        continue;
+                    if (Is(m, *one, u"SHGame.SHPawn") && Field<int32_t>(m, *one, u"Health") > 0)
+                        hurt.push_back(one);
+                }
+                std::erase_if(hurt, [&](ScriptObject* one) { return !IsEnemyOf(m, engine, miner, *one); });
+                for (ScriptObject* const one : hurt)
+                    Persons::HurtPerson(m, engine, *one, [&](const Members& news) {
+                        news.Get<ScriptObject*>(u"m_Instigator") = &miner, news.Get<int32_t>(u"m_Damage") = kHarm, news.Get<int32_t>(u"m_Reaction") = kReaction;
+                        news.Get<Vector>(u"m_Location") = Field<Vector>(m, *one, u"Location"), news.Get<Vector>(u"m_Normal") = { 0, 0, 1 };
+                    });
+            }
+            else if (id == m.NameFrom(u"BatsRelease") && Field<ScriptObject*>(m, miner, u"m_BatArchetype") && Field<ScriptObject*>(m, miner, u"m_BatMaterial")) // 82C1BA88; no package gives anybody bats
+                throw NotWritten("bats");
+        }
+
         void HearNoteOfPerson(ScriptMachine& m, EngineState& engine, ScriptObject& note, ScriptObject& node)
         {
             ScriptObject* const person = As(m, OwnerOf(m, node), u"SHGame.SHPawn");
@@ -268,11 +339,23 @@ namespace Native
             }
             const ScriptName id = Field<ScriptName>(m, note, u"m_ID");
             const auto is = [&](const char16_t* name) { return id == m.NameFrom(name); };
-            if (IsAnyOf(m, *person, { u"SHGame.SHPawnBoss_WheelmanBigBase", u"SHGame.SHPawnMinerBase" }))
-                throw NotWritten("what an animation tells a monster of its own kind"); // function 1488: 82C2C1B0, 82C27598
+            if (Is(m, *person, u"SHGame.SHPawnBoss_WheelmanBigBase")) // function 1488
+            {
+                if (is(u"ShiftEnd"))
+                {
+                    Field<bool>(m, *person, u"m_BashAttackCanShift") = false;
+                    return;
+                }
+                HearNoteOfWheelman(m, engine, *person, id);
+            }
+            else if (Is(m, *person, u"SHGame.SHPawnMinerBase"))
+                HearNoteOfMiner(m, engine, *person, id);
             EffectsOfNote(m, engine, note, *person);
             if (is(u"PlayerKilledByShade"))
-                throw NotWritten("the game going slower when a shade kills the player");
+            {
+                Append(m, *person, u"m_NewActions", m.MakeObject(m.Program().Find(u"SHGame.PawnActionSetGameSpeed"), engine.transient, {}, nullptr)); // function 1228
+                return;
+            }
             const bool shows = is(u"ShowHolsteredItems");
             if (!shows && !is(u"HideHolsteredItems"))
                 return;
@@ -654,4 +737,6 @@ namespace Native
                 remove(ElementOf(m, manager, u"m_Records"), records, i);
         }
     }
+
+    void SwitchAll(ScriptMachine& m, EngineState& engine, ScriptObject& boss, const char16_t* list, bool on) { SwitchAllOf(m, engine, boss, list, on); }
 }

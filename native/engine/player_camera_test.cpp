@@ -538,17 +538,7 @@ int main()
             settings(b).Get<Vector>(u"LocationOffset") = { 1, 1, 1 }, settings(b).Get<Rotator>(u"RotationOffset") = { 5, 5, 5 };
             begin(c);
             Expect(state.cameras.front().step == &c, "one that takes the controls goes first");
-            bool refuses = false;
-            try
-            {
-                go_on(c);
-            }
-            catch (const NotWritten&)
-            {
-                refuses = true;
-            }
             EndCamera(machine, state, c);
-            Expect(refuses, "which is not written");
             ScriptObject* const linked = ModeOf(machine, camera, class_of(u"SHGame.CameraModeLinked"));
             go_on(b);
             Expect(now(b) == 3 && byte(b, u"Mode") == 1 && active() == linked && yes(camera, u"bCameraStateFrozen") && in(*linked, u"Actor") == &simple && vector(*linked, u"ActorLocation").y == 8 && turned(*linked, u"ActorRotation").roll == 3 &&

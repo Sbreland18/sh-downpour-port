@@ -419,7 +419,7 @@ namespace Native
         return false;
     }
 
-    void BreakThrown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, float amount, const Vector& way)
+    void BreakThrown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, float amount, const Vector& way, std::vector<ScriptObject*>* out)
     {
         ScriptObject* const item = m.Use(Field<ScriptObject*>(m, pickup, u"m_Item"));
         Broken left;
@@ -435,10 +435,13 @@ namespace Native
                 const Vector spin = Field<Vector>(m, pickup, u"AngularVelocity");
                 LetFall(m, state, *rest, Bounces(Field<Vector>(m, pickup, u"Velocity"), way, 0.3f), { spin.x * 0.3f, spin.y * 0.3f, spin.z * 0.3f }, 2.0f);
                 Pushed(m, state, rest, {});
+                left.pickups.push_back(rest);
             }
         }
         else
             CountForPlayer(m, state, creater, u"items.smashed.weapon");
+        if (out)
+            out->insert(out->end(), left.pickups.begin(), left.pickups.end());
         RemoveActor(m, state, pickup);
     }
 }

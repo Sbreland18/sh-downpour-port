@@ -483,13 +483,28 @@ namespace Native
             return nullptr;
         ScriptObject* const like = version >= kLooks ? m.Use(FindObject(m, Field<std::u16string>(m, data, u"PawnArchetype"), Persons::ClassObject(m, m.Program().Find(u"SHGame.SHPawn")), false)) : nullptr;
         DefinitionId kind = like ? like->type->id : m.Program().Find(Field<std::u16string>(m, data, u"PawnClassName"));
-        if (!kind || !m.Program().IsClass(kind) || !m.Program().IsA(kind, m.Program().Find(u"SHGame.SHPawn")))
+        const auto cleared_away = [&] { // a class whose package is no longer there, such as that of a monster of an earlier chapter
+            const ScriptObject* const usual = m.World().Refer(kind.package, std::get<ClassDefinition>(m.Program().Get(kind).what).default_object);
+            return m.World().is_there && usual && !m.World().is_there(*usual);
+        };
+        if (!kind || !m.Program().IsClass(kind) || !m.Program().IsA(kind, m.Program().Find(u"SHGame.SHPawn")) || (!like && cleared_away()))
         {
             m.Warn("somebody in a saved game of a kind that is not known");
             return nullptr;
         }
-        if (Field<bool>(m, data, u"PlayerPawn"))
-            throw NotWritten("a new body for the player of a saved game");
+        const bool played = Field<bool>(m, data, u"PlayerPawn");
+        if (played) // the body that the player has until then goes
+        {
+            if (ScriptObject* const player = FirstPlayer(m, state))
+            {
+                ScriptObject* const before = m.Use(Field<ScriptObject*>(m, *player, u"Pawn"));
+                m.Tell(*player, u"UnPossess");
+                if (before)
+                    RemoveActor(m, state, *before);
+            }
+            else
+                m.Warn("somebody in a saved game whom no player plays");
+        }
         const Vector at = Field<Vector>(m, data, u"Location");
         const Rotator turn = Field<Rotator>(m, data, u"Rotation");
         ScriptObject* const person = As(m, MakeActor(m, state, Persons::ClassObject(m, kind), nullptr, {}, at, turn, like, true, nullptr), u"SHGame.SHPawn");
@@ -501,7 +516,12 @@ namespace Native
             Field<Vector>(m, *person, one) = { axes.m[0][0], axes.m[0][1], axes.m[0][2] };
         if (version >= kCounts)
             Field<bool>(m, *person, u"m_CountIntoStatistics") = Field<bool>(m, data, u"CountIntoStatistics");
-        if (ScriptObject* const mind = MakeActor(m, state, Persons::ClassObject(m, m.Program().Find(u"SHGame.SHAIController")), nullptr, {}, at, turn, nullptr, false, nullptr))
+        if (played)
+        {
+            if (ScriptObject* const player = FirstPlayer(m, state))
+                m.Tell(*player, u"Possess", person, false);
+        }
+        else if (ScriptObject* const mind = MakeActor(m, state, Persons::ClassObject(m, m.Program().Find(u"SHGame.SHAIController")), nullptr, {}, at, turn, nullptr, false, nullptr))
         {
             m.Tell(*mind, u"SetTeam", kNoTeam);
             m.Tell(*mind, u"Possess", person, false);

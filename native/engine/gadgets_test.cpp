@@ -255,7 +255,11 @@ namespace
             const bool hidden = yes(*in(one, u"m_Mesh"), u"HiddenGame") && !lit(one) && yes(one, u"bShouldBeOn");
             ShowItem(machine, p.state, one, true);
             Expect(hidden && lit(one) && !yes(*in(one, u"m_Mesh"), u"HiddenGame"), "a hidden lamp does not shine, and does again when it is shown");
-            SwitchGadget(machine, p.state, one, false), ShowItem(machine, p.state, one, false), ShowItem(machine, p.state, one, true);
+            LampInFilm(machine, p.state, one, true);
+            const bool out = !lit(one);
+            LampInFilm(machine, p.state, one, false);
+            Expect(out && lit(one), "nor in a film without the player");
+            SwitchGadget(machine, p.state, one, false), LampInFilm(machine, p.state, one, true), LampInFilm(machine, p.state, one, false), ShowItem(machine, p.state, one, false), ShowItem(machine, p.state, one, true);
             const bool stays_off = !lit(one);
             UseGadget(machine, p.state, one);
             const bool used = lit(one);

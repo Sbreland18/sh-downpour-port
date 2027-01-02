@@ -2,6 +2,7 @@
 // The comparison with the original is native/parity/script_test.cpp.
 
 #include "mind_world.h"
+#include "level_streaming.h"
 #include "player_figure.h"
 
 #include <algorithm>
@@ -110,14 +111,37 @@ namespace
             Expect(In(*murphy, u"Mesh") == body && !In(*own, u"Owner") && std::fabs(Way(*murphy, u"Location").x - 100) < 1, "a figure that goes away gives the body back");
             Byte(*murphy, u"Physics") = 10, Begin();
             Expect(Yes(*figure, u"bActive") && In(*murphy, u"Mesh") == body, "not while the player falls over");
+            End();
+            Expect(!Yes(*figure, u"bActive") && In(*murphy, u"Mesh") == body && In(*figure, u"SkeletalMeshComponent") == own, "and nothing is given back then");
+            Byte(*murphy, u"Physics") = 1, Begin();
+            ScriptObject& other = Person(u"SHGame.SHPlayerPawn");
+            In(other, u"WorldInfo") = info, In(other, u"Mesh") = unseen, In(*player, u"Pawn") = &other, In(*figure, u"SkeletalMeshComponent") = nullptr; // whom the body belonged to is gone
+            End();
+            Expect(!Yes(*figure, u"bActive") && In(other, u"Mesh") == unseen && In(*figure, u"SkeletalMeshComponent") == own && In(*own, u"Owner") == figure, "nor when the player has another body by then");
+        }
+
+        void Leaving() // the level with the film goes before the film has ended
+        {
+            Yes(*figure, u"bUseDynamicLightEnvironmentSwitch") = true, Begin();
+            ScriptObject &part = Make(u"Engine.LevelStreamingKismet"), &level = Make(u"Engine.Object");
+            In(part, u"LoadedLevel") = &level, state.levels_to_unload = { &part };
+            state.hidden_levels.emplace_back().object = &level, state.hidden_levels.back().actors = { figure };
+            GiveBackLevels(machine, state);
+            Expect(figure->pending_kill && !own->pending_kill && !body->pending_kill && !light->pending_kill && In(*murphy, u"Mesh") == body && In(*light, u"Owner") == murphy, "the player's body and light do not go with it");
         }
 
         void Nobody()
         {
             In(*player, u"Pawn") = nullptr, Begin(), End();
             const bool nothing = !Yes(*figure, u"bActive") && !Face();
-            In(*info, u"ControllerList") = nullptr;
-            Expect(nothing && Refused([&] { Begin(); }, "who is not there"), "without a player");
+            In(*info, u"ControllerList") = nullptr, Begin();
+            Expect(nothing && !Yes(*figure, u"bActive"), "without a player");
+
+            // The world ends while a film plays
+            In(*info, u"ControllerList") = player, In(*player, u"Pawn") = murphy, Begin();
+            const bool began = Yes(*figure, u"bActive");
+            state.levels.clear(), EndFigure(machine, state, *figure, true);
+            Expect(began && !Yes(*figure, u"bActive") && In(*murphy, u"Mesh") != body, "after the end of the world there is nobody to give the body back to");
         }
 
         void Going() // from one animation to the next
@@ -156,7 +180,7 @@ namespace
 int main()
 {
     int failures = 0;
-    for (void (Test::*const part)() : { &Test::Changes, &Test::Plain, &Test::Nobody, &Test::Going })
+    for (void (Test::*const part)() : { &Test::Changes, &Test::Plain, &Test::Leaving, &Test::Nobody, &Test::Going })
         try
         {
             Test t; // each begins anew

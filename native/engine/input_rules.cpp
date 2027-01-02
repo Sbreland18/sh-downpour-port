@@ -67,10 +67,58 @@ namespace Native
         bool IsSimple(ScriptMachine& m, ScriptObject& rule) { return Is(m, rule, u"OurGameInput.InputRule_SimpleInput"); }
         bool IsSequence(ScriptMachine& m, ScriptObject& rule) { return Is(m, rule, u"OurGameInput.InputRule_SimpleSequence"); }
 
-        void RefuseRoll(ScriptMachine& m, ScriptObject& rule)
+        // ---- A stick that has to be turned around ----
+
+        constexpr uint8_t kNoQuarter = 4;
+        bool IsRoll(ScriptMachine& m, ScriptObject& rule) { return Is(m, rule, u"OurGameInput.InputRule_Roll"); }
+        // The ways of a stick, or of four keys: up, right, down, left. 82A4A8B0 makes these lists in the rule; here nothing reads them.
+        int32_t WayOf(ScriptMachine& m, ScriptObject& rule, ScriptName alias)
         {
-            if (Is(m, rule, u"OurGameInput.InputRule_Roll")) // 82A4D4E0; the game has none
-                throw NotWritten("a stick that has to be turned around");
+            static constexpr const char16_t* kLeft[] = { u"Gamepad_LeftStick_Up", u"Gamepad_LeftStick_Right", u"Gamepad_LeftStick_Down", u"Gamepad_LeftStick_Left", u"W", u"D", u"S", u"A" };
+            static constexpr const char16_t* kRight[] = { u"Gamepad_RightStick_Up", u"Gamepad_RightStick_Right", u"Gamepad_RightStick_Down", u"Gamepad_RightStick_Left", u"Up", u"Right", u"Down", u"Left" };
+            const auto& names = Field<uint8_t>(m, rule, u"Controller") == 0 ? kLeft : kRight;
+            for (int32_t i = 0; i < 8; i++)
+                if (alias == m.NameFrom(names[i]))
+                    return i % 4;
+            return -1;
+        }
+        bool RollInTime(ScriptMachine& m, ScriptObject& rule) // 82A4AC78
+        {
+            const float limit = Field<float>(m, rule, u"TimeOut");
+            return std::fabs(limit) < 1.0e-8f || !(Field<float>(m, rule, u"ElapsedTime") > limit) || Finish(m, rule, kTimedOut);
+        }
+        // 82A4AD00: the quarter that the stick is in now. Whether it goes the right way.
+        bool Roll(ScriptMachine& m, ScriptObject& rule)
+        {
+            const int32_t x = Field<int32_t>(m, rule, u"DeltaX"), y = Field<int32_t>(m, rule, u"DeltaY");
+            if (x == 0 || y == 0)
+                return false;
+            const uint8_t quarter = x > 0 ? (y > 0 ? 0 : 1) : y < 0 ? 2 : 3;
+            uint8_t &first = Field<uint8_t>(m, rule, u"FirstGuad"), &now = Field<uint8_t>(m, rule, u"CurrQuad"), &next = Field<uint8_t>(m, rule, u"NextQuad");
+            if (first == kNoQuarter)
+                first = quarter;
+            else if (quarter == now)
+                return false;
+            else if (quarter != next)
+            {
+                next = now = first = kNoQuarter;
+                return Finish(m, rule, kFailed);
+            }
+            now = quarter;
+            next = uint8_t(Field<uint8_t>(m, rule, u"Direction") == 0 ? (quarter + 1) % 4 : (quarter + 3) % 4);
+            if (next == first)
+                Finish(m, rule, kSucceeded);
+            return true;
+        }
+        bool HearRoll(ScriptMachine& m, ScriptObject& rule, ScriptName alias) // 82A4D4E0
+        {
+            if (!RollInTime(m, rule))
+                return false;
+            const int32_t way = WayOf(m, rule, alias);
+            if (way < 0)
+                return Finish(m, rule, kFailed);
+            (way % 2 == 0 ? Field<int32_t>(m, rule, u"DeltaY") : Field<int32_t>(m, rule, u"DeltaX")) = way < 2 ? 1 : -1;
+            return Roll(m, rule);
         }
 
         // 82A4B200: whether there is still time for the present part of a sequence
@@ -89,7 +137,8 @@ namespace Native
         // Function 336: whether a key is for a rule
         bool WaitsFor(ScriptMachine& m, ScriptObject& rule, const RuleInput& in)
         {
-            RefuseRoll(m, rule);
+            if (IsRoll(m, rule)) // 82A4AAA8
+                return WayOf(m, rule, in.alias) >= 0;
             if (IsSimple(m, rule)) // 82A4AEF8
                 return Inside(m, rule, u"Data").Get<ScriptName>(u"Alias") == in.alias;
             if (IsSequence(m, rule)) // 82A4B130
@@ -115,6 +164,8 @@ namespace Native
                     return false;
                 return Succeed(m, rule);
             }
+            if (IsRoll(m, rule))
+                return HearRoll(m, rule, in.alias);
             if (!IsSequence(m, rule))
                 return false;
             const ScriptArray& parts = Field<ScriptArray>(m, rule, u"Rules"); // 82A4D620
@@ -174,7 +225,6 @@ namespace Native
     // Function 320: 82A4A498, 82A4A748 and 82A4AFE8
     void StartRule(ScriptMachine& m, ScriptObject& rule, ScriptObject* owner)
     {
-        RefuseRoll(m, rule);
         ScriptObject& usual = *m.DefaultObject(m.World().Refer(rule.type->id.package, rule.type->id.object));
         Field<ScriptObject*>(m, rule, u"Owner") = owner;
         Field<uint8_t>(m, rule, u"State") = Field<uint8_t>(m, usual, u"State");
@@ -182,6 +232,14 @@ namespace Native
         Field<float>(m, rule, u"ElapsedTime") = Field<float>(m, usual, u"ElapsedTime");
         if (Is(m, rule, u"OurGameInput.InputRule_Axis"))
             Field<float>(m, rule, u"Value") = Field<float>(m, usual, u"Value");
+        if (IsRoll(m, rule)) // 82A4A8B0
+        {
+            Field<int32_t>(m, rule, u"DeltaX") = Field<int32_t>(m, usual, u"DeltaX");
+            Field<int32_t>(m, rule, u"DeltaY") = Field<int32_t>(m, usual, u"DeltaY");
+            Field<uint8_t>(m, rule, u"FirstGuad") = Field<uint8_t>(m, usual, u"FirstGuad");
+            Field<uint8_t>(m, rule, u"CurrQuad") = Field<uint8_t>(m, usual, u"CurrQuad");
+            Field<uint8_t>(m, rule, u"NextQuad") = Field<uint8_t>(m, usual, u"NextQuad");
+        }
         if (!IsSequence(m, rule))
             return;
         Field<float>(m, rule, u"ElapsedRuleTime") = 0.0f;
@@ -235,7 +293,6 @@ namespace Native
             ScriptObject* const rule = m.Use(At(rules, i));
             if (!rule)
                 continue;
-            RefuseRoll(m, *rule);
             const bool simple = IsSimple(m, *rule);
             const bool again = simple && Field<bool>(m, *rule, u"bCanReactivate");
             if (IsFinished(m, *rule) && !again) // function 332, 82A40630 and 82A401A8
@@ -258,6 +315,8 @@ namespace Native
                 }
                 IsInTime(m, *rule);
             }
+            if (IsRoll(m, *rule)) // 82A4AA48
+                RollInTime(m, *rule);
             if (IsOpaque(m, *rule))
                 break;
         }

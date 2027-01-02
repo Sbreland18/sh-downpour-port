@@ -35,6 +35,8 @@ namespace Native
     // 82912908: which of its layers counts most at a place, seen from the part's corner. Null: none.
     const Ground::Layer* LayerAt(const GroundPart& part, const Vector& place);
 
+    bool LineToBall(const Vector& centre, float radius, const Vector& start, const Vector& end, ShapeHit& hit); // 827829E8, for a line without a width
+
     // 82350D58: a line through a box around the middle, given by half its sizes
     bool LineThroughBox(const Vector& half, const Vector& start, const Vector& end, ShapeHit& hit);
 

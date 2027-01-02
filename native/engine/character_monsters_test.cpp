@@ -2,6 +2,7 @@
 
 #include "solid_people.h"
 
+#include "animations.h"
 #include "shadow_people.h"
 #include "walks.h"
 #include "world_checks.h"
@@ -135,6 +136,12 @@ namespace
             at(*one.b.node, u"Children", 3).Get<ScriptObject*>(u"Anim") = &ways, put(ways, u"ParentNodes", one.b.node);
             ScriptObject &left = animation(*one, 1), &right = animation(*one, 1);
             below(ways, left), below(ways, right), strides(left, { 0, 100, 0 }), strides(right, { 0, -100, 5 });
+            {
+                ScriptObject &fast = animation(*one, 1), &set = set_of({ u"fast" });
+                in(fast, u"AnimSeq") = *reinterpret_cast<ScriptObject**>(list(set, u"Sequences").data), strides(fast, { 30, -40, 0 }), in(fast, u"AnimSeq") = nullptr;
+                put(*one->mesh, u"AnimSets", &set), yes(fast, u"bExtractSpeedFromRootMotion") = true, SetSequence(machine, one->state, fast, name(u"fast"));
+                Expect(in(fast, u"AnimSeq") && real(fast, u"Speed") == 50, "a node that takes its speed from how far its animation goes");
+            }
             ResizeArray(ElementOf(machine, ways, u"TargetWeight"), list(ways, u"TargetWeight"), 2);
             ask(*one, *one.action), tick(*one);
             const ScriptArray& offsets = list(*one.action, u"m_DodgeRequestOffsets");

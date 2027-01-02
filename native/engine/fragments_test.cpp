@@ -407,7 +407,13 @@ namespace
             AllBack();
             ScriptObject &streams = Make(u"Engine.LevelStreamingPersistent"), &always = Make(u"Engine.Object");
             In(streams, u"LoadedLevel") = &always, Put(*info, u"StreamingLevels", { &streams });
-            Expect(Refused([&] { Blow(plank, { 8050, 0, 489 }, 15, 300); }, "always there"), "a level that is always there is not written"), Put(*info, u"StreamingLevels", {});
+            Expect(Refused([&] { Blow(plank, { 8050, 0, 489 }, 15, 300); }, "always there"), "a level that is always there has its own world");
+            ScriptObject& own = Make(u"Engine.WorldInfo");
+            Real(own, u"MaxDamageChunkSize") = 77, state.levels.push_back({ .object = &always, .actors = { &own } });
+            const auto& rules = *machine.FindFunction(*info, Name(u"GetWorldFractureSettings"))->result->structure;
+            float size = 0;
+            Call(*info, u"GetWorldFractureSettings", [&](const std::byte* at) { size = Members(machine, rules, const_cast<std::byte*>(at)).Get<float>(u"MaxDamageChunkSize"); });
+            Expect(size == 77, "whose rules count"), state.levels.pop_back(), Put(*info, u"StreamingLevels", {});
             ScriptObject& nothing = Make(u"Engine.FracturedStaticMeshActor");
             Expect(Refused([&] { machine.Tell(nothing, u"BreakOffPartsInRadius", Vector{}, 1.0f, 1.0f, true); }, "without its mesh"), "what has no mesh cannot break");
             Expect(Refused([&] { machine.Tell(nothing, u"ResetHealth"); }, "without a component"), "nor be mended");

@@ -22,6 +22,10 @@ namespace Native
         bool always_seen;
     };
     void StartLethalLightning(ScriptMachine& m, ScriptObject& effects, const Strikes& how);
+    void StrikeAt(ScriptMachine& m, EngineState& state, ScriptObject& effects, const Vector& at, float radius, float most, float least); // 82C4AEB8: one, where somebody wants it
+    void StrikeDeadly(ScriptMachine& m, EngineState& state, ScriptObject& lightning, const Vector& at, float radius, float most, float least); // its function 284, 82C415A8
+    void TickLethalLightning(ScriptMachine& m, EngineState& state, ScriptObject& lightning);                                            // its function 304, 82C417A0
+    void RegisterLethalLightning(ScriptMachine& machine, EngineState& state);                                                           // lethal_lightning.cpp
     void StopLethalLightning(ScriptMachine& m, EngineState& state, ScriptObject& effects);
 
     void ForceLightning(ScriptMachine& m, ScriptObject& lightning);                                     // function 292: 82C43210

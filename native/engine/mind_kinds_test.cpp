@@ -1,8 +1,11 @@
 // Which people, things and inputs the parts of a mind mean (conditions.h), with made-up ones and no game data. The comparison with the original is
 // native/parity/mind_parity.inl.
 
+#include "animation_notes.h"
 #include "conditions.h"
+#include "level_steps.h"
 #include "mind_world.h"
+#include "static_cameras.h"
 #include "minds.h"
 
 #include <cmath>
@@ -406,6 +409,139 @@ namespace
             Way(monster, u"Location") = { here.x + 101, here.y, here.z }, GoOn(close);
             Expect(alone && there && !IsWanted(machine, close), "wanted only with the enemy near");
         }
+
+        // A camera of the level that takes the player's controls
+        void Cameras()
+        {
+            ScriptObject &op = Make(u"SHGame.SeqAct_StaticCamera"), &eye = Make(u"SHGame.SHCameraActor"), &hud = Make(u"SHGame.SHHudWorker"), &rules = Make(u"OurGameInput.InputLayer_Rules");
+            ScriptObject& layers = *In(*keys, u"Layers");
+            Put(layers, u"Layers", { &rules }), Of<ScriptName>(rules, u"Name") = Name(u"Rules"), In(rules, u"Outer") = &layers, In(*game, u"HUD") = &hud;
+            In(*player, u"PlayerCamera") = nullptr, In(op, u"Observer") = &eye, Yes(op, u"bCaptureInput") = Yes(op, u"bUserCanDeactivate") = true;
+            More(op, u"InputLinks"), More(op, u"InputLinks");
+            const Members set = Inside(machine, op, u"CommandSet");
+            set.Get<ScriptName>(u"Name") = Name(u"Camera"), set.Get<ScriptName>(u"InputAliases") = Name(u"Rules");
+            const Members back = More(op, u"CommonInputActions");
+            back.Get<ScriptName>(u"Ident") = Name(u"Back"), back.Get<ScriptName>(u"Callback") = Name(u"OnBackPressed"), back.Get<ScriptName>(u"KeyAlias") = Name(u"input_ButtonB");
+            More(op, u"Bindings").Get<ScriptName>(u"Name") = Name(u"own");
+            Yes(eye, u"bEnableZoom") = Yes(eye, u"bRotationControlledByPlayerCamera") = true;
+
+            const auto layout = [&] { return Inside(machine, hud, u"LayoutType").Get<int32_t>(u"PendingType"); };
+            const auto shown = [&] { return Inside(machine, hud, u"PendingActions").Get<ScriptArray>(u"Actions").count; };
+            const auto sets = [&] { return Count(rules, u"CommandSets"); };
+            const auto turn = [&] { return KeepCamera(machine, state, op, 0.0f); };
+            const auto pulse = [&](int32_t i, bool on) { InList(machine, op, u"InputLinks", List(op, u"InputLinks"), i).Get<bool>(u"bHasImpulse") = on; };
+            pulse(0, true), AskForCamera(machine, state, op), pulse(0, false);
+            turn(); // enters
+            Expect(Byte(op, u"State") == 3 && Yes(*keys, u"bIgnoreInput") && layout() == 1 && sets() == 0 && shown() == 0, "no key counts while it begins");
+            Byte(op, u"Mode") = 2; // without a player's camera nobody else says so
+            turn(); // shows
+            Expect(Byte(op, u"State") == 2 && !Yes(*keys, u"bIgnoreInput") && sets() == 1 && Count(rules, u"Rules") == 1, "then the camera has keys of its own");
+            const Members given = InList(machine, rules, u"CommandSets", List(rules, u"CommandSets"), 0);
+            const auto key = [&](int32_t i) { return given.InList(u"Bindings", i); };
+            Expect(given.Get<ScriptArray>(u"Bindings").count == 7 && key(0).Get<ScriptName>(u"Name") == Name(u"input_MoveForward") && key(0).Get<std::u16string>(u"Command") == u"cmd_MoveForward" &&
+                       key(5).Get<std::u16string>(u"Command") == u"cmd_LookRight" && key(6).Get<ScriptName>(u"Name") == Name(u"own"),
+                "to look closer, to turn, and what its level wants");
+            const Members actions = Inside(machine, hud, u"PendingActions"), leave = actions.InList(u"Actions", 0);
+            Expect(shown() == 3 && leave.Get<ScriptName>(u"Ident") == Name(u"Back") && leave.Get<ScriptArray>(u"Keys").count == 1 &&
+                       *reinterpret_cast<const ScriptName*>(leave.Get<ScriptArray>(u"Keys").data) == Name(u"Rules:input_ButtonB") && actions.InList(u"Actions", 2).Get<ScriptName>(u"Ident") == Name(u"Look"),
+                "which the screen names");
+
+            // Something else changes the screen, and it takes the controls again
+            Inside(machine, hud, u"LayoutType").Get<int32_t>(u"CurrentType") = 1;
+            ScriptObject* const before = At(rules, u"Rules");
+            turn();
+            const bool stays = At(rules, u"Rules") == before;
+            Inside(machine, hud, u"LayoutType").Get<int32_t>(u"CurrentType") = 2;
+            turn();
+            Expect(stays && At(rules, u"Rules") != before && Count(rules, u"Rules") == 1 && sets() == 1 && shown() == 3, "only if the screen is not its own any more");
+
+            ScriptObject& rule = *At(rules, u"Rules");
+            CameraHearsBack(machine, op, rule);
+            const bool not_yet = Byte(op, u"PendingState") == 2;
+            Byte(rule, u"State") = 1, Byte(rule, u"Result") = 3, CameraHearsBack(machine, op, rule);
+            Expect(not_yet && Byte(op, u"PendingState") == 1, "its key leaves it");
+            turn();
+            Expect(Byte(op, u"State") == 1 && Yes(*keys, u"bIgnoreInput") && sets() == 0 && Count(rules, u"Rules") == 0 && shown() == 0 && layout() == 1, "again no key counts");
+            Expect(turn() && Byte(op, u"State") == 0 && !Yes(*keys, u"bIgnoreInput") && layout() == 2, "and the player has the controls back");
+
+            Yes(op, u"bUserCanDeactivate") = false, Yes(eye, u"bEnableZoom") = false, EndCamera(machine, state, op);
+            pulse(0, true), AskForCamera(machine, state, op), pulse(0, false);
+            turn(), Byte(op, u"Mode") = 2, turn();
+            Expect(Count(rules, u"Rules") == 0 && shown() == 1, "some cameras cannot be left, or do not look closer");
+        }
+
+        // A material that is like another one
+        void Materials()
+        {
+            RegisterMaterials(machine);
+            ScriptObject &one = Make(u"Engine.MaterialInstanceConstant"), &first = Make(u"Engine.MaterialInstanceConstant"), &second = Make(u"Engine.MaterialInstanceConstant");
+            SetMaterialNumber(machine, first, Name(u"Glow"), 1), SetMaterialNumber(machine, second, Name(u"Glow"), 2);
+            machine.Tell(one, u"SetParent", &first);
+            const bool like_first = MaterialNumber(machine, one, Name(u"Glow")) == 1.0f;
+            machine.Tell(one, u"SetParent", &second);
+            Expect(like_first && MaterialNumber(machine, one, Name(u"Glow")) == 2.0f, "a material takes what it does not say from another one");
+        }
+
+        // What an animation tells somebody
+        void Notes()
+        {
+            ScriptObject &note = Make(u"SHGame.SHAnimNotify_Pawn"), &node = Make(u"Engine.AnimNodeSequence"), &its = Make(u"SHGame.SHAnimSkelMeshComponent");
+            In(node, u"SkelComponent") = &its;
+            const auto hears = [&](ScriptObject& who, const char16_t* what) {
+                In(its, u"Owner") = &who, Of<ScriptName>(note, u"m_ID") = Name(what);
+                HearNote(machine, state, note, node);
+            };
+
+            // A miner comes down from the ceiling
+            ScriptObject &miner = Person(u"SHGame.SHPawnMinerBase", { 100, 0, 0 }), &far_one = Person(u"SHGame.SHPawn", { 400, 0, 0 }), &friendly = Person(u"SHGame.SHPawn", { 110, 0, 0 }), &dead = Person(u"SHGame.SHPawn", { 90, 0, 0 });
+            ScriptObject &his = Agent(&far_one), &theirs = Agent(&dead);
+            Agent(&friendly), Whole(dead, u"Health") = 0, Real(miner, u"m_LandedDamageRadius") = 150;
+            In(*murphy, u"NextPawn") = &miner, In(miner, u"NextPawn") = &far_one, In(far_one, u"NextPawn") = &friendly, In(friendly, u"NextPawn") = &dead;
+            for (ScriptObject* one : { &miner, &far_one, &friendly, &dead }) // all of one mind, which hears who was hurt
+            {
+                ScriptObject& thinks = Make(u"SHGame.SHAIController");
+                In(*one, u"Controller") = &thinks, In(thinks, u"Pawn") = one, In(thinks, u"m_BrainWrapper") = mind;
+            }
+            Of<ScriptName>(Default(u"SHGameAI.SHAIServiceRequestDamage"), u"m_ServiceID") = Name(u"Input");
+            Put(*memory, u"m_MyEnemies", { me, &his, &theirs });
+            hears(miner, u"Else");
+            const bool quiet = Count(*input, u"m_OtherRequests") == 0;
+            hears(miner, u"Landed");
+            const bool once = Count(*input, u"m_OtherRequests") == 1;
+            ScriptObject* const hurt = At(*input, u"m_OtherRequests");
+            Expect(quiet && once && IsA(hurt, u"SHGameAI.SHAIServiceRequestDamage"), "a miner who lands hurts an enemy, but nobody far away, no friend and nobody dead");
+            const Members harm = Inside(machine, *In(*hurt, u"m_DamageInfo"), u"m_PawnDamageInfo");
+            Expect(harm.Get<ScriptObject*>(u"m_Instigator") == &miner && harm.Get<int32_t>(u"m_Reaction") == 4 && harm.Get<Vector>(u"m_Normal").z == 1, "and says how");
+            Real(miner, u"m_LandedDamageRadius") = -1, hears(miner, u"Landed");
+            Expect(Count(*input, u"m_OtherRequests") == 3, "without a limit everybody");
+            hears(miner, u"BatsRelease");
+            In(miner, u"m_BatArchetype") = info, In(miner, u"m_BatMaterial") = info;
+            Expect(Refused([&] { hears(miner, u"BatsRelease"); }, "bats"), "nobody in the game has bats");
+
+            // The big Wheelman
+            ScriptObject &boss = Person(u"SHGame.SHPawnBoss_WheelmanBigBase"), &blocks = Make(u"SHGame.SHPawn"), &harms = Make(u"SHGame.SHPawn"), &gone = Make(u"SHGame.SHPawn"), &rider = Make(u"SHGame.SHPawn"), &rides = Make(u"SHGame.SHAIController");
+            std::vector<std::pair<ScriptObject*, int>> switched;
+            machine.Register(u"SHGame.SHPawn.OnToggle", [&](NativeCall& call) {
+                ScriptObject& step = *call.Get<ScriptObject*>(0);
+                const auto pulse = [&](int32_t i) { return InList(machine, step, u"InputLinks", List(step, u"InputLinks"), i).Get<bool>(u"bHasImpulse"); };
+                switched.emplace_back(call.self, pulse(0) ? 1 : pulse(1) ? 0 : 2);
+            });
+            for (int i = 0; i < 3; i++)
+                More(Default(u"Engine.SeqAct_Toggle"), u"InputLinks");
+            In(rides, u"Pawn") = &rider, Yes(gone, u"bDeleteMe") = true;
+            Put(boss, u"m_RHandVolBlock", { &blocks, nullptr, &gone, info, &rides }), Put(boss, u"m_RHandVolDamage", { &harms });
+            Yes(boss, u"m_BashAttackCanShift") = true;
+            hears(boss, u"EnableBlocking"), hears(boss, u"DisableBlocking"), hears(boss, u"EnableDamage"), hears(boss, u"DisableDamage");
+            Expect(switched == std::vector<std::pair<ScriptObject*, int>>{ { &rider, 1 }, { &blocks, 1 }, { &rider, 0 }, { &blocks, 0 }, { &harms, 1 }, { &harms, 0 } }, "what hangs on his hand is switched");
+            hears(boss, u"EnableAttackBreak");
+            const bool breaks = Yes(boss, u"m_CanBreakAttack") && Yes(boss, u"m_BashAttackCanShift");
+            hears(boss, u"DisableAttackBreak"), hears(boss, u"ShiftEnd");
+            Expect(breaks && !Yes(boss, u"m_CanBreakAttack") && !Yes(boss, u"m_BashAttackCanShift"), "and his blow can be broken, or move on, for a time");
+
+            ScriptObject& victim = Person(u"SHGame.SHPawn");
+            hears(victim, u"PlayerKilledByShade");
+            Expect(IsA(At(victim, u"m_NewActions"), u"SHGame.PawnActionSetGameSpeed"), "a shade that kills changes how fast the game goes");
+        }
         void Put(ScriptObject& o, const char16_t* list) { ResizeArray(ElementOf(machine, o, list), List(o, list), 0); }
         using MindWorld::Put;
     };
@@ -413,8 +549,9 @@ namespace
 
 int main()
 {
+    more_tasks = { { "SHPawn", "OnToggle", "one: Action" }, { "MaterialInstance", "SetParent", "one: To", false } };
     int failures = 0;
-    for (void (Test::*const part)() : { &Test::Kinds, &Test::Places, &Test::Things, &Test::Conditions, &Test::Wishes })
+    for (void (Test::*const part)() : { &Test::Kinds, &Test::Places, &Test::Things, &Test::Conditions, &Test::Wishes, &Test::Notes, &Test::Cameras, &Test::Materials })
         try
         {
             Test t; // each begins anew

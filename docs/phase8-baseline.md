@@ -41,3 +41,28 @@ notes of phases 3 to 5. The game's own code is patched for them in `patches/down
 The native game uses Jolt Physics instead of PhysX, so bodies do not fall to the same place to the last digit. A joint whose twist ends
 softly in PhysX, as by a spring, ends hard there. Cloth is a soft body of Jolt's with the
 original's corners, weight, stiffness and number of turns in a step: it hangs and swings in the same way, not to the same place.
+
+A player can lose the body for good when a chapter changes while that player is dying. This takes events in an order that the game's own
+levels do not have. A step that puts something before the player's eyes (SeqAct_TeleportToPlayerView) then reports "Failed"; the original
+reads the place of a body that is not there.
+
+Commands for several characters at once can name one who is gone by then (82CF8688), again only if events come in an order that the levels
+do not have. The original reads through a null pointer; the native game leaves that character out and notes it in the log.
+
+A film whose figure takes the player's place can end when there is nothing to give back: the player was falling over when it began, or the
+person whom the body was taken from is gone. The original reads through a null pointer there (82C73C50). The native game leaves the player
+as they are, and only the figure gets its own body back. If the level with the film goes before the film has ended, the native
+game ends it first; the original would clear the player's body and light away together with the figure.
+
+Characters of a crowd appear where the player does not see them. If the player has just lost the body, the original reads through a null
+pointer there (82CF7C80); in the native game nobody appears until the player has a body again.
+
+Two parts of the world can share the level that lies between two chapters. If it is hidden because it went with the other part, the
+original only puts it back into the list of levels, without its bodies; the native game brings it back as it does any level. If it is
+about to be cleared away, the original goes on without it; the native game notes that in the log and stops this change of chapters.
+
+Something can still know a part of a level that went away, such as a shake of the camera that knows the script it came from. When the
+native game reads that level again, it first takes away what was left of it, so that all of the level is read anew.
+
+The picture for 3D television sets does not exist in the native game. A level script or option that asks for it is noted once in the log,
+and the game goes on with the ordinary picture.

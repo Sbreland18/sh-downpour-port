@@ -1,6 +1,8 @@
 #include "platform.h"
 
+#include "achievements.h"
 #include "engine.h"
+#include "player_settings.h"
 #include "saving.h"
 
 #include <array>
@@ -21,6 +23,15 @@ namespace Native
                 if (ScriptObject& who = one.object ? *m.Use(one.object) : online; one.function != ScriptName{} && !who.pending_kill)
                     m.Tell(who, m.World().Names().Text(one.function.index), game, done);
         }
+    }
+
+    void GivePlatformItsTurn(ScriptMachine& m, EngineState& state)
+    {
+        ScriptObject* const online = state.engine ? m.Use(Field<ScriptObject*>(m, *state.engine, u"OnlineSubsystem")) : nullptr;
+        if (!online || online->pending_kill) // 8295E530
+            return;
+        FinishReadingSettings(m, state, *online);
+        FinishAchievements(m, state, *online);
     }
 
     // 825C76D8: what stands for the platform, and everything that scripts ask it for. Without a network it is the console with whoever is signed in there.

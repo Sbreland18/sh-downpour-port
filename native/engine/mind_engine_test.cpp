@@ -29,6 +29,15 @@ namespace
             one = &Make(u"Engine.Actor"), In(*one, u"WorldInfo") = info;
         }
 
+        void Cleared() // an object of a level that is no longer there
+        {
+            const Text kind = u"Engine.WorldInfo";
+            const bool known = world.Find(kind);
+            world.is_there = [&](const ScriptObject& o) { return PathOf(machine, &o) != kind; };
+            Expect(known && !world.Find(kind) && world.Find(u"Engine.Actor"), "what was cleared away is not found by its name");
+            world.is_there = {};
+        }
+
         // A function with these values for its parameters, in their order; what it changes comes back in them
         template <typename R = bool, typename... P> R Do(ScriptObject& self, const char16_t* name, P&&... given)
         {
@@ -359,7 +368,7 @@ int main()
         { "SequenceOp", "LinkedVariables", "one: Kind Found text: Link" },
     };
     int failures = 0;
-    for (void (Test::*part)() : { &Test::Loops, &Test::Timers, &Test::Owners, &Test::Looks, &Test::Pull, &Test::Graphs, &Test::Players, &Test::Murphy, &Test::Platform, &Test::Ground })
+    for (void (Test::*part)() : { &Test::Cleared, &Test::Loops, &Test::Timers, &Test::Owners, &Test::Looks, &Test::Pull, &Test::Graphs, &Test::Players, &Test::Murphy, &Test::Platform, &Test::Ground })
         try
         {
             Test t;
