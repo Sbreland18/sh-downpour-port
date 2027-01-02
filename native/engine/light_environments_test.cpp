@@ -381,6 +381,12 @@ namespace
         yes(wall, u"bAcceptsLights") = true;
         const Scene::ShiningLight beam = Scene::ReadShiningLight(machine, torch);
         Expect(std::string(beam.Policy()) == "FSpotLightPolicy" && Near(beam.edge, 0.866025f, 1.0e-5f) && Near(beam.inside, 8.41167f, 0.01f) && Near(beam.axis, { 1, 0, 0 }), "a torch's edge and middle");
+        const bool was_whole = yes(torch, u"bCastCompositeShadow");
+        yes(torch, u"bCastCompositeShadow") = true;
+        const bool first_of_all = Scene::ReadShiningLight(machine, torch).before;
+        yes(torch, u"bCastCompositeShadow") = false, yes(torch, u"bForceDynamicLight") = true;
+        Expect(first_of_all && !Scene::ReadShiningLight(machine, torch).before, "shadows darken the light of what takes part in them, and not that of a lamp which only moves");
+        yes(torch, u"bCastCompositeShadow") = was_whole, yes(torch, u"bForceDynamicLight") = false;
 
         shade(around, u"AmbientGlow", 0.1f);
         yes(around, u"bSynthesizeSHLight") = yes(info, u"bAllowLightEnvSphericalHarmonicLights") = true, at(first, u"Translation") = { 200, 0, 0 }, MoveComponent(machine, state, first), MoveComponent(machine, state, around);
@@ -392,6 +398,8 @@ namespace
         Expect(waving.waves && !waving.sky && (*waving.waves)[0] == Scene::Color{ numbers[0], numbers[12], numbers[24], 0 } && (*waving.waves)[1] == Scene::Color{ numbers[1], numbers[2], numbers[3], numbers[4] } &&
                    (*waving.waves)[4] == Scene::Color{ numbers[17], numbers[18], numbers[19], numbers[20] } && (*waving.waves)[6][3] == numbers[32],
                "light from all around, for the shader");
+        yes(*waves, u"bRenderBeforeModShadows") = true;
+        Expect(!waving.waves_before && falling.On(wall, true).waves_before, "whether shadows darken it");
         in(wall, u"LightEnvironment") = nullptr;
         yes(around, u"bSynthesizeSHLight") = false, shade(around, u"AmbientGlow", 0), MoveComponent(machine, state, around);
 

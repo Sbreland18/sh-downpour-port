@@ -468,6 +468,7 @@ namespace Native
             std::erase_if(s.hidden_levels, [&](const Level& level) { return lost(level.object); });
             std::erase_if(s.texts, [&](const auto& one) { return lost(one.second); });
             std::erase_if(s.cameras, [&](const auto& one) { return lost(one.step); });
+            std::erase_if(s.smeared, [&](const auto& one) { return lost(one.from) || lost(one.to); });
             std::erase_if(s.books.related, [&](const auto& one) { return lost(one.first); });
             std::erase_if(s.setting_texts, [&](const auto& one) { return lost(one.first.first); });
             DropEach(s.levels_to_show, gone);
@@ -483,7 +484,7 @@ namespace Native
             if (s.sound_player)
                 DropKeys(s.sound_player->sounds, gone), DropKeys(s.sound_player->rooms, gone), s.sound_player->out.Forget(gone);
             if (s.films)
-                DropKeys(s.films->movies, gone);
+                DropKeys(s.films->movies, gone), DropKeys(s.films->pictures, gone);
         }
     }
 

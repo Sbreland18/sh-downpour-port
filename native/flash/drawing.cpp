@@ -297,14 +297,14 @@ namespace Native::Flash
                 const float x = box.left + (letter.x - across) * kTwips, y = box.top + (letter.y - up) * kTwips;
                 if (!letter.picture.empty())
                 {
-                    const Origin what = m_play->Exported(field.origin.movie, letter.picture);
-                    if (!what.Get() || !(std::holds_alternative<Picture>(*what.Get()) || std::holds_alternative<PictureCrop>(*what.Get())))
+                    const Origin what = m_play->PictureNamed(field.origin.movie, letter.picture);
+                    if (!what.Get())
                         continue;
                     for (const Part& part : PartsOf(what, 0, ScaleOf(in.place)))
                     {
                         const Point size = part.mesh.points[2];
                         if (size.x > 0 && size.y > 0)
-                            put(part.mesh, part.paint, part.paint_place, { letter.width * kTwips / size.x, 0, 0, letter.height * kTwips / size.y, x, y - letter.height * kTwips });
+                            put(part.mesh, part.paint, part.paint_place, { letter.width * kTwips / size.x, 0, 0, letter.height * kTwips / size.y, x, y + (letter.down - letter.height) * kTwips });
                     }
                 }
                 else if (letter.font.font && letter.glyph >= 0 && size_t(letter.glyph) < letter.font.font->glyphs.size())

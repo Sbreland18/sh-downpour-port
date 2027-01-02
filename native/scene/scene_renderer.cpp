@@ -71,6 +71,13 @@ namespace Native::Scene
             const Loaded* const loaded = PictureOf(&picture);
             return loaded ? Show::FilmRenderer::Found{ loaded->texture.get(), loaded->gamma } : Show::FilmRenderer::Found{};
         }, [this](const std::string& what) { Trouble(what); });
+        // Both wait until a picture is drawn, which may be in another thread's time
+        state.clear_picture = [&state](ScriptObject& picture) {
+            std::erase_if(state.smeared, [&](const auto& one) { return !one.to && one.from == &picture; }), state.smeared.push_back({ &picture, nullptr, 0, 0, 0 });
+        };
+        state.blur_picture = [&state](ScriptObject& from, ScriptObject& to, float blur, float scale, float darkening) {
+            std::erase_if(state.smeared, [&](const auto& one) { return one.to == &to; }), state.smeared.push_back({ &from, &to, blur, scale, darkening });
+        };
         const uint32_t white = 0xFFFFFFFF;
         Rhi::TextureDesc desc;
         desc.name = "White";
@@ -95,7 +102,7 @@ namespace Native::Scene
         m_ones = Make(ones, sizeof(ones), 0, Rhi::Format::R32G32B32A32_FLOAT, "Ones");
         m_nothing = Make(nothing, sizeof(nothing), 0, Rhi::Format::R32G32B32A32_FLOAT, "Nothing");
     }
-    SceneRenderer::~SceneRenderer() = default;
+    SceneRenderer::~SceneRenderer() { m_state.clear_picture = nullptr, m_state.blur_picture = nullptr, m_state.smeared.clear(); }
 
     void SceneRenderer::Trouble(const std::string& what)
     {
@@ -2031,7 +2038,30 @@ namespace Native::Scene
         m_count.left_out += !Piece_(piece, {}, view, there);
     }
 
-    bool SceneRenderer::Draw(const View& view, uint32_t width, uint32_t height, const std::optional<Finish>& finish)
+    bool SceneRenderer::Smear(const EngineState::Smeared& what)
+    {
+        const Loaded *const from = PictureOf(what.from), *const to = what.to ? PictureOf(what.to) : from;
+        if (!from || !to || !to->painted)
+            return true;
+        if (!what.to) // 82C40B28
+        {
+            constexpr float kNothing[4] = { 0, 0, 0, 1 }; // 837375D4
+            m_device.ClearTexture(*to->texture, kNothing);
+            return true;
+        }
+        // 82C41078: lfs f0,16(r31) / lfs f13,12(r31) / fmuls f12,f0,f13 / fdivs f11,f12,f30, and 20(r31) as it is
+        ScreenStep* const step = m_steps.Of("THiSampleBlurFilterVertexShader", "THiSampleBlurFilterPixelShader<64>", m_error);
+        if (!step)
+            return false;
+        const Rhi::ScopedMarker marker(m_device, "Text that is blurred");
+        Constants corners, values;
+        const Color offset{ what.scale * what.blur / float(to->texture->Width()), 0, 0, 0 }, less{ what.darkening, 0, 0, 0 };
+        values.Put(step->pixels->Find("Offset"), offset.data(), sizeof(offset)), values.Put(step->pixels->Find("SampleIntensityDecrease"), less.data(), sizeof(less));
+        m_steps.Draw(*step, { { "FilterTexture", from->texture.get() } }, *to->texture, corners, values);
+        return true;
+    }
+
+    bool SceneRenderer::Draw(const View& given, uint32_t width, uint32_t height, const std::optional<Finish>& finish)
     {
         ScriptMachine& m = m_machine;
         if (!Fit(m_canvas, width, height))
@@ -2045,11 +2075,17 @@ namespace Native::Scene
                 return m_error = "no memory for the picture", false;
         }
         m_count = {};
+        View view = given;
+        if (ScriptObject* const world = Steps::WorldInfo(m_state)) // 82698630: lfs f0,920(r7) / lfs f12,916(r7), of the WorldInfo
+            view.now.time = Field<float>(m, *world, u"TimeSeconds"), view.now.real_time = Field<float>(m, *world, u"RealTimeSeconds");
         m_now_of_films = view.now;
         const auto painted = [&](ScriptObject& picture) -> Rhi::Texture* {
             const Loaded* const on = PictureOf(&picture);
             return on && on->painted ? on->texture.get() : nullptr;
         };
+        for (const EngineState::Smeared& one : std::exchange(m_state.smeared, {}))
+            if (!Smear(one))
+                return false;
         // 826985C0, 823F10E0: what lies under the films comes first, and then the films leave it there
         ScriptObject* const under = m_state.drawn_before_interface.empty() ? nullptr : m.World().Find(u"RenderTargets.UITexture");
         if (Rhi::Texture* const to = under ? painted(*m.Use(under)) : nullptr; to && WholeScreen())
@@ -2339,31 +2375,39 @@ namespace Native::Scene
                     return m_device.PopMarker(), false;
             }
         }
-        if (shown.lights && shown.shadows && !DrawShadows(Shadows(solid, view), view, view_projection))
-            return m_device.PopMarker(), false;
+        // 82840158, 8281DBF0: first the lights that shadows darken, then these shadows, then the lights that shine into them
+        const std::vector<Lamp> lamps = shown.lights ? Lamps(solid, view) : std::vector<Lamp>{};
+        for (const bool before : { true, false })
+        {
+            if (!shown.lights)
+                break;
+            if (!before && shown.shadows && !DrawShadows(Shadows(solid, view), view, view_projection))
+                return m_device.PopMarker(), false;
+            m_device.SetRenderTarget(*m_canvas.color, m_canvas.depth.get());
+            m_device.SetViewport(0, 0, float(width), float(height), 1, 0);
+            m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
+            const Rhi::ScopedMarker marker(m_device, before ? "Lights that shadows darken" : "Lights");
+            for (const Piece& piece : solid)
+            {
+                if (Unlit(m, *piece.material))
+                    continue;
+                if (piece.falls->waves && piece.falls->waves_before == before)
+                    m_count.left_out += !Piece_(piece, { &*piece.falls->waves, nullptr }, view, view_projection);
+                for (const ShiningLight& one : piece.falls->more)
+                {
+                    if (one.before == before && std::ranges::none_of(lamps, [&](const Lamp& lamp) { return lamp.light.of == one.of; }))
+                        m_count.left_out += !Piece_(piece, { nullptr, &one }, view, view_projection);
+                }
+            }
+            for (const Lamp& lamp : lamps)
+            {
+                if (lamp.light.before == before && !DrawLamp(lamp, view, view_projection))
+                    return m_device.PopMarker(), false;
+            }
+        }
         m_device.SetRenderTarget(*m_canvas.color, m_canvas.depth.get());
         m_device.SetViewport(0, 0, float(width), float(height), 1, 0);
         m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
-        const std::vector<Lamp> lamps = shown.lights ? Lamps(solid, view) : std::vector<Lamp>{};
-        m_device.PushMarker("Lights");
-        for (const Piece& piece : solid)
-        {
-            if (!shown.lights || Unlit(m, *piece.material))
-                continue;
-            if (piece.falls->waves)
-                m_count.left_out += !Piece_(piece, { &*piece.falls->waves, nullptr }, view, view_projection);
-            for (const ShiningLight& one : piece.falls->more)
-            {
-                if (std::ranges::none_of(lamps, [&](const Lamp& lamp) { return lamp.light.of == one.of; }))
-                    m_count.left_out += !Piece_(piece, { nullptr, &one }, view, view_projection);
-            }
-        }
-        for (const Lamp& lamp : lamps)
-        {
-            if (!DrawLamp(lamp, view, view_projection))
-                return m_device.PopMarker(), m_device.PopMarker(), false;
-        }
-        m_device.PopMarker();
         m_device.PushMarker("Marks you can see through");
         draw(marks);
         m_device.PopMarker();

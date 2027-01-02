@@ -230,7 +230,37 @@ int main()
             Object* const loader = Of(q, u"_root.loader").AsObject();
             const std::array<Value, 1> empty{ Of(q, u"_root.empty") };
             const double size = q.Scripts().ToNumber(q.Scripts().Get(q.Scripts().RunMethod(loader, u"getProgress", empty), u"bytesTotal"));
-            Expect(size == double(library->bytes.size()) && q.Scripts().ToBool(q.Scripts().RunMethod(loader, u"unloadClip", empty)) && q.Scripts().ToNumber(q.Scripts().Get(q.Scripts().RunMethod(loader, u"getProgress", empty), u"bytesTotal")) == 0, "how much of one there is");
+            Expect(size == double(library->bytes.size()) && q.Scripts().ToBool(q.Scripts().RunMethod(loader, u"unloadClip", empty)) && (q.Advance(0.1), true) && q.Scripts().ToNumber(q.Scripts().Get(q.Scripts().RunMethod(loader, u"getProgress", empty), u"bytesTotal")) == 0, "how much of one there is");
+        }
+
+        // ---- When a film is loaded, and pictures from elsewhere ----
+        {
+            const auto picture = std::make_shared<Movie>();
+            Picture one;
+            one.name = one.file = u"img://A/Disc", one.width = 40, one.height = 30;
+            picture->characters.emplace(uint16_t(1), one), picture->exports.emplace(one.name, uint16_t(1)), picture->timeline.frames.emplace_back();
+            Host host;
+            host.load = [&](const std::u16string& name, const std::shared_ptr<const Movie>&) -> std::shared_ptr<const Movie> { return name == u"img://A/Disc" ? picture : nullptr; };
+            Bytes hears = SetV("heard", K("")) + Do(CallM(V("this"), "createEmptyMovieClip", { K("empty"), K(10) })) + SetV("loader", New("MovieClipLoader"));
+            for (const char* event : { "onLoadStart", "onLoadProgress", "onLoadComplete", "onLoadInit" })
+                hears = hears + SetM(V("loader"), event, Function1("", { "who" }, SetM(V("_root"), "heard", Add(Add(Dot(V("_root"), "heard"), K(event)), K(" ")))));
+            Playback p(ReadMovie(File(Runs(hears + Do(CallM(V("loader"), "loadClip", { K("img://A/Disc"), V("empty") })) + SetV("at_once", V("heard")) +
+                                          Do(CallM(V("this"), "createTextField", { K("field"), K(1), K(0), K(0), K(204), K(154) })) + SetM(V("field"), "html", K(1))) + kShow)), host);
+            p.Advance(0);
+            Expect(Words(p, u"_root.at_once").empty() && Words(p, u"_root.heard") == u"onLoadStart onLoadProgress onLoadComplete onLoadInit ", "a film is loaded after the scripts of the frame, and told of");
+            p.SetVariable(u"_root.heard", u""), p.Load(*dynamic_cast<Clip*>(p.Target(&p.Root(), u"empty")), u"img://A/Disc", Of(p, u"_root.loader").AsObject()), p.Remove(*dynamic_cast<Item*>(p.Target(&p.Root(), u"empty"))), p.Advance(0);
+            Expect(Words(p, u"_root.heard").empty(), "but not into a clip that is gone");
+
+            Field& field = *dynamic_cast<Field*>(p.Target(&p.Root(), u"field"));
+            const auto shown = [&](const char16_t* text) { return p.SetVariable(u"_root.field.htmlText", text), field.Lay(), field.letters.empty() ? PlacedLetter{} : field.letters[0]; };
+            const PlacedLetter own = shown(u"<img src='IMG://A/Disc' width='2.000000em' height='2em' vspace='-0.650000em'>");
+            Expect(own.width == 0, "addresses are exact"); // the host above knows only one
+            const PlacedLetter usual = shown(u"<img src='img://A/Disc' width='2.000000em' height='-4' vspace='-0.650000em'>");
+            Expect(usual.width == 40 && usual.height == 30 && usual.down == 1, "a picture without a size that can be read is as large as it is");
+            const PlacedLetter half = shown(u"<img src='img://A/Disc' width='+20' height='15' vspace='-3'>");
+            Expect(half.width == 20 && half.height == 15 && half.down == 2, "or as large as the text says, and as far below its line");
+            const PlacedLetter none = shown(u"<img src='img://B/Disc' width='20' height='15'>");
+            Expect(none.width == 20 && none.height == 15 && !p.PictureNamed(p.Root().movie, u"img://B/Disc").Get() && !p.PictureNamed(p.Root().movie, u"Disc").Get(), "one that is not there leaves its room");
         }
 
         // ---- What scripts do with places ----

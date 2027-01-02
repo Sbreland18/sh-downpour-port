@@ -110,7 +110,7 @@ namespace Native::Flash
         bool bold = false, italic = false, underlined = false, kerning = false;
         float spacing = 0;
         std::u16string url, picture; // <img src>
-        float picture_width = 0, picture_height = 0, picture_down = 0;
+        float picture_width = 0, picture_height = 0, picture_up = 0; // the last in dots of the picture itself: how much higher than its foot the line is
         bool operator==(const TextLook&) const = default;
     };
     struct ParagraphLook
@@ -145,7 +145,7 @@ namespace Native::Flash
         float x = 0, y = 0, size = 0; // where it stands, in pixels of the field
         Color color;
         std::u16string picture;
-        float width = 0, height = 0;
+        float width = 0, height = 0, down = 0; // of a picture, which reaches `down` below the line
     };
     struct TextLine
     {
@@ -293,6 +293,7 @@ namespace Native::Flash
         // ---- The stage ----
         Origin Resolve(const std::shared_ptr<const Movie>& movie, uint16_t id); // through what is imported
         Origin Exported(const std::shared_ptr<const Movie>& movie, const std::u16string& name);
+        Origin PictureNamed(const std::shared_ptr<const Movie>& movie, const std::u16string& name); // one in a text: of the movie, or from elsewhere ("img://..."). 82F28790
         Item* Create(const Origin& origin, Clip& in, const std::u16string& name, int32_t depth, bool by_timeline);
         Clip* MakeClip(Clip& in, const std::u16string& name, int32_t depth); // an empty one
         Field* MakeField(Clip& in, const std::u16string& name, int32_t depth, const Box& box);
@@ -301,7 +302,7 @@ namespace Native::Flash
         void Swap(Item& item, int32_t depth);
         Clip* Attach(Clip& in, const std::u16string& id, const std::u16string& name, int32_t depth, Object* with);
         void GoTo(Clip& clip, int32_t frame);
-        void Load(Clip& clip, const std::u16string& file); // another movie in its place
+        void Load(Clip& clip, const std::u16string& file, Object* hears = nullptr); // another movie in its place, after the scripts of this frame; empty: none. `hears` is a MovieClipLoader
         void Unload(Clip& clip);
         int32_t NextDepth(const Clip& clip) const;
 
@@ -365,6 +366,9 @@ namespace Native::Flash
         Clip* m_root = nullptr;
         std::array<std::vector<Queued>, kOrders> m_queue;
         std::vector<Timer> m_timers;
+        struct Loading { Clip* clip; std::u16string file; Object* hears; };
+        std::vector<Loading> m_loading; // the first comes first
+        void LoadWaiting();
         std::map<std::u16string, std::pair<Value, Value>> m_offered; // see Offer: on whom, and what
         std::map<std::u16string, std::shared_ptr<const Movie>> m_loaded;
         std::map<std::pair<const Movie*, uint16_t>, bool> m_begun; // whose scripts that run once have run

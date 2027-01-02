@@ -267,7 +267,23 @@ namespace Native::Flash
                 begin();
                 TextLook picture = look;
                 const auto source = tag.with.find(u"src");
-                picture.picture = source == tag.with.end() ? u"" : source->second, picture.picture_width = number(u"width", 0), picture.picture_height = number(u"height", 0), picture.picture_down = number(u"vspace", 0);
+                // 82F93CE8: whole numbers, with nothing behind them. Sizes below zero are none
+                const auto whole = [&](const char16_t* name, bool below) {
+                    const auto one = tag.with.find(name);
+                    if (one == tag.with.end() || one->second.empty())
+                        return 0.0f;
+                    const std::u16string& digits = one->second;
+                    const bool minus = digits[0] == u'-';
+                    int32_t v = 0;
+                    for (size_t k = minus || digits[0] == u'+'; k < digits.size(); k++)
+                    {
+                        if (digits[k] < u'0' || digits[k] > u'9')
+                            return 0.0f;
+                        v = int32_t(uint32_t(v) * 10 + (digits[k] - u'0'));
+                    }
+                    return !minus ? float(v) : below ? -float(v) : 0.0f;
+                };
+                picture.picture = source == tag.with.end() ? u"" : source->second, picture.picture_width = whole(u"width", false), picture.picture_height = whole(u"height", false), picture.picture_up = whole(u"vspace", true);
                 Add(paragraphs.back(), u'\xFFFC', picture);
                 continue;
             }
@@ -463,6 +479,7 @@ namespace Native::Flash
             float advance, size;
             const TextLook* look;
             char16_t code;
+            float high, down; // of a picture
         };
         std::vector<std::pair<uint8_t, float>> taken; // by each line: to which side, and how wide
         const auto lay = [&](float shrink) {
@@ -479,11 +496,22 @@ namespace Native::Flash
                 {
                     const FontUse font = play.FindFont(origin.movie, run.look.font, run.look.bold, run.look.italic);
                     const float size = run.look.size * shrink;
+                    // 82F28790 and 82F8D7D0: as large as the text says, or else as it is. A dot of the picture lies below the line, and less of it if the text lifts the line
+                    float wide = run.look.picture_width, high = run.look.picture_height, down = 0;
+                    if (!run.look.picture.empty())
+                        if (const Character* const what = play.PictureNamed(origin.movie, run.look.picture).Get())
+                        {
+                            const Picture* const whole = std::get_if<Picture>(what);
+                            const Box part = whole ? Box{ 0, 0, float(whole->width), float(whole->height) } : std::get<PictureCrop>(*what).part;
+                            const float tall = part.bottom - part.top;
+                            wide = wide ? wide : part.right - part.left, high = high ? high : tall;
+                            down = tall > 0 ? (1 - run.look.picture_up) * (high / tall) : 0;
+                        }
                     for (const char16_t c : run.text)
                     {
-                        Piece piece{ font, -1, 0, size, &run.look, c };
+                        Piece piece{ font, -1, 0, size, &run.look, c, high, down };
                         if (!run.look.picture.empty())
-                            piece.advance = run.look.picture_width * shrink;
+                            piece.advance = wide;
                         else if (font.font)
                         {
                             piece.glyph = font.font->GlyphOf(password ? u'*' : c);
@@ -542,7 +570,7 @@ namespace Native::Flash
                         if (all[k].look->picture.empty())
                             measure(all[k].font, all[k].size);
                         else
-                            line.ascent = std::max(line.ascent, all[k].look->picture_height * shrink + all[k].look->picture_down);
+                            line.ascent = std::max(line.ascent, all[k].high - all[k].down), line.descent = std::max(line.descent, all[k].down);
                         if (k < shown)
                             wide += all[k].advance;
                     }
@@ -563,7 +591,7 @@ namespace Native::Flash
                         const Piece& piece = all[k];
                         PlacedLetter letter;
                         letter.font = piece.font, letter.glyph = piece.glyph, letter.x = x, letter.y = y + line.ascent, letter.size = piece.size, letter.color = piece.look->color, letter.picture = piece.look->picture;
-                        letter.width = piece.advance, letter.height = piece.look->picture_height * shrink;
+                        letter.width = piece.advance, letter.height = piece.high, letter.down = piece.down;
                         letters.push_back(std::move(letter));
                         x += piece.advance + (IsSpace(piece.code) ? more : 0);
                     }

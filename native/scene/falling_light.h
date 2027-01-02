@@ -20,6 +20,7 @@ namespace Native::Scene
         float by_radius = 0;     // 1 / its radius
         Color color{};           // with its falloff
         ScriptObject* of = nullptr;  // its component
+        bool before = false; // the shadows that darken what is there also darken its light. 8281E5B8
         float edge = 0, inside = 0; // of a spot: the cosine at its edge, and 1 / the difference to where it is brightest. 824817A0
 
         // For the shaders of a material: a part of their names, and "LightDirection" or "LightPositionAndInvRadius" with its value
@@ -32,6 +33,7 @@ namespace Native::Scene
         std::optional<ShiningLight> directional;     // which is drawn together with the thing itself
         std::optional<std::array<Color, 2>> sky;     // from above and from below
         std::optional<std::array<Color, 7>> waves;   // of Engine.SphericalHarmonicLightComponent: what is the same all around in the first, then two for each colour
+        bool waves_before = false;                   // as `before`. 82473080
         std::vector<ShiningLight> more;              // each is added on its own
         bool Any() const { return directional || sky || waves || !more.empty(); }
     };

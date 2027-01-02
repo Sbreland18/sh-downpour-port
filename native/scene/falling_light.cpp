@@ -34,6 +34,7 @@ namespace Native::Scene
     {
         ShiningLight read;
         read.of = &light;
+        read.before = IsStill(m, light) || Field<bool>(m, light, u"bCastCompositeShadow");
         const Matrix &to = Field<Matrix>(m, light, u"WorldToLight"), &at = Field<Matrix>(m, light, u"LightToWorld");
         read.axis = { to.m[0][2], to.m[1][2], to.m[2][2] };
         read.place = { at.m[3][0], at.m[3][1], at.m[3][2] };
@@ -90,6 +91,7 @@ namespace Native::Scene
                 {
                     const auto& numbers = Field<std::array<std::array<float, 12>, 3>>(m, *light, u"WorldSpaceIncidentLighting");
                     std::array<Color, 7>& waves = all.waves.emplace();
+                    all.waves_before = Field<bool>(m, *light, u"bRenderBeforeModShadows");
                     for (size_t color = 0; color < 3; color++)
                     {
                         waves[0][color] = numbers[color][0];

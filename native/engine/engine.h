@@ -443,9 +443,11 @@ namespace Native
         struct Spot { float x, y, width, height; std::array<float, 4> colour; };
         // Paints the wounds of somebody anew: black, and on it these spots, added up. Without it nobody sees them.
         std::function<void(ScriptObject& picture, ScriptObject* spot, const std::vector<Spot>& spots)> paint_wounds;
-        // Makes a picture transparent; and draws one into another, smeared to its sides and darker there. Texts over the screen use them; without them these texts stay as they are.
+        // Makes a picture black; and draws one into another, smeared to its sides and darker there. Texts over the screen use them; without them these texts stay as they are.
         std::function<void(ScriptObject& picture)> clear_picture;                                                                // 82C40B28
         std::function<void(ScriptObject& from, ScriptObject& to, float blur, float scale, float darkening)> blur_picture;      // 82C41078
+        struct Smeared { ScriptObject *from, *to; float blur, scale, darkening; }; // without `to`, `from` becomes black
+        std::vector<Smeared> smeared; // what of this waits for the next picture, as the renderer keeps it
         bool death_is_shown = false; // since the player died, until somebody comes into the world or leaves it. 0x837ABE78
         bool healed = false; // whether the player of the next saved game that is loaded has all of their health, 0x837ABE7C
         std::shared_ptr<InterfaceFilms> films; // those of the interface (interface_films.h), once there are any

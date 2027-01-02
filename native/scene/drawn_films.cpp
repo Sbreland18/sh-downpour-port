@@ -30,6 +30,9 @@ namespace Native::Scene
                       const ScriptObject* const found = m_machine.World().Find(PathOfFilmPicture(info->path, picture.file), u"Texture2D"); // a film may be called the same
                       return found ? m_find(const_cast<ScriptObject&>(*found)) : Show::FilmRenderer::Found{};
                   }
+              for (const auto& [texture, one] : FilmsOf(m_state).pictures)
+                  if (one.get() == &movie)
+                      return m_find(const_cast<ScriptObject&>(*texture));
               return {};
           }),
           m_on(device, [this](const Flash::Movie& movie, const Flash::Picture& picture) { return m_over.Find(movie, picture); })

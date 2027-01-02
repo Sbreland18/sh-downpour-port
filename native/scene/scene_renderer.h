@@ -42,7 +42,7 @@ namespace Native::Scene
         Vector eye;
         Rotator turn;
         float width_angle = 90; // degrees, from the left edge to the right one
-        MaterialMoment now;
+        MaterialMoment now; // Draw takes it from the world
         float farthest = 0; // that things are drawn, or 0: however far
         float times_as_far = 1; // that effects are, when they choose how much detail they have (Engine.PlayerController.LODDistanceFactor)
     };
@@ -248,6 +248,7 @@ namespace Native::Scene
         bool DrawFog();
         bool WholeScreen(); // makes m_whole
         void PaintOn(Rhi::Texture& to, ScriptObject& paint, const std::array<float, 4>& place); // left, top, width and height in dots of it
+        bool Smear(const EngineState::Smeared& what); // false: the reason is in Error()
         MaterialMoment m_now_of_films;
         bool LayOver(const std::vector<ScriptObject*>& materials, const View& view);
         void Particles_(ScriptObject& effect, const View& view, std::deque<FallingLight>& falling, std::vector<Piece>& solid, std::vector<Piece>& clear);

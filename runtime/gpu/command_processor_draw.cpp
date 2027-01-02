@@ -2430,9 +2430,11 @@ uint32_t CommandProcessor::BindTexture(uint32_t n, uint32_t& sampler, uint32_t& 
     // A texture that a resolve wrote holds the render target's colours; a resolve with the
     // red/blue swap stored them swapped in memory.
     // Resolves keep 8_8_8_8 or 16-bit float copies, whatever the destination (Resolve): a fetch
-    // of the resolved address in any of those formats samples that copy.
-    const bool resolved_format = format == 6 || format == 7 || format == 26 || format == 29 || format == 32 || format == 50 ||
-                                 format == 54 || format == 24 || format == 30 || format == 31 || format == 36;
+    // of the resolved address in any of those formats samples that copy. (27, 28 and 29 are 30, 31 and
+    // 32 as textures that can be filtered: this title's water reads the steepness of its fine ripples,
+    // resolved to 0x0E220000 with 0000EF82, as 28.)
+    const bool resolved_format = format == 6 || format == 7 || format == 26 || format == 27 || format == 28 || format == 29 || format == 32 ||
+                                 format == 50 || format == 54 || format == 24 || format == 30 || format == 31 || format == 36;
     const auto resolved = m_resolved.find(base & 0x1FFFFFFF);
     if (resolved != m_resolved.end() && resolved_format && kind == 0)
     {
