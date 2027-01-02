@@ -6,6 +6,8 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace
@@ -138,6 +140,18 @@ namespace
         why.clear();
         Expect(!OpenVideo("game/SHGame/CookedXenon", u"SHGame\\Movies\\none.wmv", nullptr, why) && !why.empty(), "one that isn't there");
         std::printf("      it says: %s\n", why.c_str());
+        const std::filesystem::path game = std::filesystem::temp_directory_path() / "downpour_video_names";
+        std::filesystem::create_directories(game / "SHGame" / "CookedXenon"), std::filesystem::create_directories(game / "SHGame" / "Movies");
+        std::ofstream(game / "SHGame" / "Movies" / "Talk.wmv") << "no video";
+        const auto found = [&](const char* name) {
+            std::string word;
+            std::ifstream(StoredFile(game, std::filesystem::path(name))) >> word;
+            return word;
+        };
+        Expect(found("SHGame/Movies/Talk.wmv") == "no" && found("shgame/MOVIES/talk.WMV") == "no", "upper and lower case don't matter");
+        Expect(found("SHGame/Movies/Talks.wmv").empty() && StoredFile(game, "none/Talk.wmv") == game / "none" / "Talk.wmv", "what isn't there keeps its name");
+        std::error_code trouble;
+        std::filesystem::remove_all(game, trouble);
     }
 }
 

@@ -1,9 +1,7 @@
 // The achievement list's state (see achievement_list.h).
 #include "achievement_list.h"
 
-#include "game_pause.h"
 #include "log.h"
-#include "photo_mode.h"
 
 #include <atomic>
 #include <climits>
@@ -12,28 +10,47 @@ namespace
 {
     std::atomic<bool> g_open{false};
     std::atomic<int> g_selected{0};
+    std::atomic<bool (*)()> g_busy{nullptr};
+    std::atomic<void (*)(bool)> g_stop{nullptr};
+
+    bool Busy()
+    {
+        auto* const busy = g_busy.load();
+        return busy && busy();
+    }
+    void Stop(bool stopped)
+    {
+        if (auto* const stop = g_stop.load())
+            stop(stopped);
+    }
+
     std::atomic<void (*)()> g_on_closed{nullptr}; // set while the title's call has it open
 }
 
 namespace Port::AchievementList
 {
+    void SetWorld(bool (*busy)(), void (*stop)(bool))
+    {
+        g_busy = busy, g_stop = stop;
+    }
+
     void RequestToggle()
     {
         if (!g_open)
         {
-            if (Port::Photo::Active())
+            if (Busy())
             {
                 LOG_PATCH(INFO, "Achievement list: not in Photo Mode");
                 return;
             }
             g_open = true;
-            Kernel::SetClocksStopped(true);
+            Stop(true);
             LOG_PATCH(INFO, "Achievement list: open (world frozen)");
         }
         else
         {
             g_open = false;
-            Kernel::SetClocksStopped(false);
+            Stop(false);
             LOG_PATCH(INFO, "Achievement list: closed");
             if (auto* on_closed = g_on_closed.exchange(nullptr))
                 on_closed();
@@ -42,13 +59,13 @@ namespace Port::AchievementList
 
     bool OpenForTitle(void (*on_closed)())
     {
-        if (Port::Photo::Active())
+        if (Busy())
             return false;
         bool expected = false;
         if (!g_open.compare_exchange_strong(expected, true))
             return false;
         g_on_closed = on_closed;
-        Kernel::SetClocksStopped(true);
+        Stop(true);
         LOG_PATCH(INFO, "Achievement list: opened by the title (world frozen)");
         return true;
     }

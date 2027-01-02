@@ -181,6 +181,13 @@ float4 main(V i) : SV_Target
         return true;
     }
 
+    void Helper::Settle()
+    {
+        std::unique_lock lock(m_lock);
+        m_change.wait(lock, [this] { return !m_busy; });
+        m_trouble = nullptr;
+    }
+
     void Helper::Work()
     {
         for (;;)

@@ -469,6 +469,7 @@ namespace Native
             std::erase_if(s.texts, [&](const auto& one) { return lost(one.second); });
             std::erase_if(s.cameras, [&](const auto& one) { return lost(one.step); });
             std::erase_if(s.smeared, [&](const auto& one) { return lost(one.from) || lost(one.to); });
+            std::erase_if(s.wounded, [&](const auto& one) { return lost(one.picture) || lost(one.spot); });
             std::erase_if(s.books.related, [&](const auto& one) { return lost(one.first); });
             std::erase_if(s.setting_texts, [&](const auto& one) { return lost(one.first.first); });
             DropEach(s.levels_to_show, gone);

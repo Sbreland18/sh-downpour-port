@@ -588,6 +588,7 @@ add_library(${DOWNPOUR_T}Gpu STATIC
     gpu/button_glyphs.cpp
     gpu/perf_overlay.cpp
     gpu/achievement_popup.cpp
+    gpu/pc_settings_panel.cpp
     gpu/graphics_preset.cpp
     gpu/element_masks.cpp
     gpu/presenter.cpp

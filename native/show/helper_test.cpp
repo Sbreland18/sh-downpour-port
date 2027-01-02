@@ -3,6 +3,7 @@
 #include "loading_picture.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -43,9 +44,16 @@ int main()
             why = e.what();
         }
         expect(why == "nothing there" && helper.Done(0), "what went wrong is told once");
+        helper.Begin([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            done++;
+            throw std::runtime_error("nobody listens");
+        });
+        helper.Settle();
+        expect(done == 2 && helper.Done(0), "whoever leaves early waits for it, and hears of no trouble");
         helper.Begin([&] { done++; });
     }
-    expect(done == 2, "it finishes what it has begun");
+    expect(done == 3, "it finishes what it has begun");
     std::printf("%d failures\n", failures);
     return failures != 0;
 }

@@ -1,9 +1,12 @@
 #include "presenter.h"
 
+#include "achievement_list.h"
+#include "game_pause.h"
 #include "graphics_preset.h"
 #include "kernel_video.h"
 #include "log.h"
 #include "pc_settings.h"
+#include "photo_mode.h"
 #include "port_config.h"
 
 #include <SDL3/SDL.h>
@@ -279,6 +282,7 @@ bool Presenter::Init(uint32_t width, uint32_t height, int gpu_validation, bool s
     }
     m_overlay = std::make_unique<PerfOverlay>(*m_device);
     m_achievement_popup = std::make_unique<AchievementPopup>();
+    Port::AchievementList::SetWorld(&Port::Photo::Active, &Kernel::SetClocksStopped);
     m_achievement_list = std::make_unique<AchievementList>(*m_achievement_popup);
     m_overlay->AddPanel(m_achievement_list.get()); // under the pop-up
     m_pc_settings = std::make_unique<PcSettingsPanel>(*m_achievement_popup);

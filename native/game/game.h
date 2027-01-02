@@ -32,6 +32,7 @@ namespace Native
         bool GoToMap(const std::u16string& address, std::u16string& error); // an empty one: the first
         void Turn(float seconds);
         std::map<std::u16string, std::vector<std::byte>> saved_games; // by name; who owns the game keeps them for the next time
+        std::map<int32_t, uint64_t> earned; // achievements by the platform's number, and when, in 100 ns since 1601; kept likewise
         static constexpr const char16_t* kSettings = u"player's settings"; // among them, what the player chose; no saved game has such a name
         std::array<Gamepad, Gamepads::kCount> pads{}; // what the players hold during the next turn
 

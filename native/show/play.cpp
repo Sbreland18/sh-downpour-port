@@ -1,18 +1,25 @@
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS // sscanf
 #endif
-// The game in its window, without the recompiled code: NativePlay FOLDER [--map ADDRESS] [--saves FOLDER] [--bindings FILE] [--audio FILE] [--d3d12 | --vulkan] [--size WIDTHxHEIGHT] [--full] [--no-vsync] [--hidden] [--mute]
-//     [--turns N] [--press TURN:BUTTON]... [--stick FROM:TO:LEFT X:LEFT Y:RIGHT X:RIGHT Y]... [--film TURN:NAME]... [--picture FILE [--each N]] [--colors N] [--sound FILE] [--loud PART] [--times] [--validation]
+// The game in its window, without the recompiled code: NativePlay FOLDER [--map ADDRESS] [--saves FOLDER] [--achievements FILE] [--achievement-data FILE] [--bindings FILE] [--audio FILE] [--d3d12 | --vulkan] [--size WIDTHxHEIGHT] [--full] [--no-vsync] [--hidden] [--mute]
+//     [--turns N] [--press TURN:BUTTON]... [--stick FROM:TO:LEFT X:LEFT Y:RIGHT X:RIGHT Y]... [--film TURN:NAME]... [--earn TURN:NUMBER]... [--key TURN:NUMBER]... [--picture FILE [--each N]] [--present TURN:FILE]... [--colors N] [--sound FILE] [--loud PART] [--times] [--validation]
 // FOLDER is the one with the game's packages (CookedXenon). Alt and Return: the whole screen or a window.
 // With --turns the game goes on by turns of 1/30 s and ends after so many; then only --press presses anything, where BUTTON is the number that the gamepad has for it: 16 is Start, 4096 is A.
 // --film shows one of the films over the whole screen, by the name that the settings have for it ([FullScreenMovie] of the engine).
 // --picture writes what was shown last; --colors: at least so many different ones in it, or it fails. --times tells every few seconds how long a turn and a picture take.
+// --achievements: what the player has earned; without it, achievements.json beside the saved games. The playable port can use the same file. --achievement-data: their names and pictures, which tools/xex_unpack.py --resource takes from the
+// game's program; without it none is shown. F3 shows how fast it goes.
+// F4, or Back and the left stick of a gamepad: the list of achievements. --earn TURN:NUMBER gives the player one; --key TURN:NUMBER is a key of the keyboard, by SDL's number for it (F4 is 61).
+// --present TURN:FILE writes what the window gets then, with what lies over the picture, for tools/bbuf.py.
 // Nothing comes from the speakers with --turns. --sound writes what they would get; --loud: how loud it has to be at least once, where 1 is as loud as it gets, or it fails.
+#include "achievement_popup.h"
 #include "game.h"
 #include "interface_films.h"
+#include "kept_achievements.h"
 #include "loading_picture.h"
 #include "picture_files.h"
 #include "saved_files.h"
+#include "perf_overlay.h"
 #include "scene_renderer.h"
 #include "script.h"
 #include "sequences.h"
@@ -44,7 +51,7 @@ namespace
 {
     struct Wishes
     {
-        std::filesystem::path folder, saves, bindings = "bindings.ini", audio = "audio.ini", sound;
+        std::filesystem::path folder, saves, achievements, achievement_data, bindings = "bindings.ini", audio = "audio.ini", sound;
         std::u16string map;
         std::string picture;
 #ifdef _WIN32
@@ -57,7 +64,8 @@ namespace
         int width = 1280, height = 720, turns = 0;
         size_t least_colors = 0;
         int each = 0; // also a picture after every so many turns
-        std::vector<std::pair<int, int>> presses;
+        std::vector<std::pair<int, int>> presses, earns, keys;
+        std::vector<std::pair<int, std::string>> presents;
         std::vector<std::pair<int, std::u16string>> films;
         struct Stick { int from = 0, to = 0; std::array<float, 4> sticks{}; }; // the left one's sideways and forward, and the right one's
         std::vector<Stick> sticks;
@@ -95,6 +103,17 @@ namespace
                     w.map.assign(next, next + std::strlen(next));
                 else if (one == "--saves")
                     w.saves = next;
+                else if (one == "--achievements")
+                    w.achievements = next;
+                else if (one == "--achievement-data")
+                    w.achievement_data = next;
+                else if (one == "--present")
+                {
+                    const char* const colon = std::strchr(next, ':');
+                    if (!colon)
+                        return std::nullopt;
+                    w.presents.push_back({ std::atoi(next), colon + 1 });
+                }
                 else if (one == "--bindings")
                     w.bindings = next;
                 else if (one == "--audio")
@@ -115,6 +134,16 @@ namespace
                 {
                     auto& [turn, button] = w.presses.emplace_back();
                     if (std::sscanf(next, "%d:%d", &turn, &button) != 2)
+                        return std::nullopt;
+                }
+                else if (one == "--key")
+                {
+                    if (auto& [turn, key] = w.keys.emplace_back(); std::sscanf(next, "%d:%d", &turn, &key) != 2)
+                        return std::nullopt;
+                }
+                else if (one == "--earn")
+                {
+                    if (auto& [turn, id] = w.earns.emplace_back(); std::sscanf(next, "%d:%d", &turn, &id) != 2)
                         return std::nullopt;
                 }
                 else if (one == "--film")
@@ -169,10 +198,14 @@ namespace
     int Play(const Wishes& w)
     {
         const bool by_itself = w.turns > 0;
+        AchievementPopup popup;
+        AchievementList list(popup);
+        std::optional<PerfOverlay> over; // it goes after the window's device, and its parts after it
         // The window comes first, as reading the game takes a while.
         WindowDevice window(w.vulkan ? Rhi::Backend::Vulkan : Rhi::Backend::D3D12, "Silent Hill: Downpour", w.width, w.height, (w.hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE) | (w.full ? SDL_WINDOW_FULLSCREEN : 0), w.validation);
         if (!window.device)
             return std::puts("no graphics card that can do it"), 77;
+        over.emplace(*window.device);
 #ifndef _WIN32 // there the program's own icon is the window's
         {
 #include NATIVE_WINDOW_ICON
@@ -197,6 +230,9 @@ namespace
         if (!w.saves.empty())
             game.saved_games = kept = ReadSavedFiles(w.saves);
         game.Films().open_video = [&](const std::u16string& file, std::string& why) { return OpenVideo(w.folder, file, &mixer, why); };
+        game.earned = Show::KeepAchievements(w.achievements.empty() && !w.saves.empty() ? w.saves / "achievements.json" : w.achievements, w.achievement_data);
+        if (!w.achievement_data.empty())
+            over->AddPanel(&list), over->AddPanel(&popup);
         game.Start();
         ScriptMachine& m = game.Machine();
         Scene::WaitingRipples ripples;
@@ -229,12 +265,16 @@ namespace
         const auto hear = [&] {
             for (SDL_Event event; SDL_PollEvent(&event);)
             {
+                if (!w.achievement_data.empty() && Show::ListHears(window.window, event))
+                    continue;
                 if (event.type == SDL_EVENT_QUIT)
                     leaves = true;
                 if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT) && !event.key.repeat)
                     SDL_SetWindowFullscreen(window.window, !(SDL_GetWindowFlags(window.window) & SDL_WINDOW_FULLSCREEN));
                 if (!by_itself && (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_FOCUS_LOST))
-                    SDL_SetWindowRelativeMouseMode(window.window, event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
+                    SDL_SetWindowRelativeMouseMode(window.window, event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !Show::ListIsOpen());
+                if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_F3 && !event.key.repeat)
+                    over->Toggle();
                 if (speakers && (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_FOCUS_LOST))
                     speakers->SetFocused(event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
                 if (input)
@@ -253,12 +293,21 @@ namespace
                 throw std::runtime_error("the film while loading is not drawn: " + loading.Error());
             return picture;
         };
+        const auto present = [&](Rhi::Texture* picture, bool waits) {
+            over->OnFrame(SDL_GetTicksNS());
+            return window.device->EndFrame(picture, waits ? 1 : 0);
+        };
         // What may take long is done beside the window, which shows the film of it meanwhile and doesn't stop
         Show::Helper helper;
         int meanwhile = 0; // so many pictures
         const auto beside = [&](const std::function<void()>& what) {
             if (by_itself)
                 return what();
+            struct Settled // whoever leaves early takes along what the work still writes to
+            {
+                Show::Helper& helper;
+                ~Settled() { helper.Settle(); }
+            } settled{ helper };
             helper.Begin(what);
             for (const double start = Now(); !helper.Done(0.01f);)
                 if (Now() - start > 0.05)
@@ -267,7 +316,7 @@ namespace
                     if (leaves)
                         SDL_HideWindow(window.window);
                     fit(), film_goes_on();
-                    if (Rhi::Texture* const picture = draw_film(); picture && !window.device->EndFrame(picture, w.waits ? 1 : 0))
+                    if (Rhi::Texture* const picture = draw_film(); picture && !present(picture, w.waits))
                         throw std::runtime_error("the picture could not be shown");
                     else if (picture)
                         meanwhile++;
@@ -287,8 +336,16 @@ namespace
         Rhi::Texture* shown = nullptr;
         Times times;
         double before = Now();
+        bool let_go = true; // what closed the list is not meant for the game
         for (int turn = 0; !by_itself || turn < w.turns; turn++)
         {
+            for (const auto& [when, key] : w.keys)
+                if (when == turn)
+                {
+                    SDL_Event event{};
+                    event.type = SDL_EVENT_KEY_DOWN, event.key.scancode = SDL_Scancode(key), event.key.down = true;
+                    SDL_PushEvent(&event);
+                }
             hear();
             if (leaves)
                 return 0;
@@ -313,8 +370,22 @@ namespace
             {
                 seconds = std::clamp(float(start - before), 0.0005f, 0.1f); // after something that took long, the game does not jump
                 game.pads = input->Held(window.window, float(start - before));
+                const bool holds = std::ranges::any_of(game.pads, [](const Gamepad& pad) { return pad.buttons != 0; });
+                let_go = !Show::ListIsOpen() && (let_go || !holds);
+                if (!let_go)
+                    for (Gamepad& pad : game.pads)
+                        pad = Gamepad{ pad.there, {}, {}, {}, {}, {} };
             }
             before = start;
+            if (shown && Show::ListIsOpen()) // over the last picture, and nothing goes on
+            {
+                for (const auto& [when, file] : w.presents)
+                    if (when == turn)
+                        window.device->CaptureNextPresent(file);
+                if (!present(shown, !by_itself && w.waits))
+                    return std::puts("the picture could not be shown"), 1;
+                continue;
+            }
             for (const auto& [when, name] : w.films)
                 if (when == turn && !game.State().loading_films.play(name, false, 0, false))
                     return std::puts("there is no such film"), 1;
@@ -324,6 +395,10 @@ namespace
                 record.Go(seconds);
             if (!w.saves.empty() && !WriteSavedFiles(w.saves, game.saved_games, kept))
                 std::puts("a saved game could not be written"), std::fflush(stdout);
+            for (const auto& [when, id] : w.earns)
+                if (when == turn)
+                    game.State().achievements.give(0, id);
+            Show::KeepNew(game.earned);
             const double turned = Now();
             if (const auto seen = Scene::ViewOfPlayer(m, game.State())) // otherwise from where it was
                 view = *seen;
@@ -338,7 +413,10 @@ namespace
                 if (std::vector<uint8_t> now; !window.device->ReadTexture(*shown, now) || !WritePicture(w.picture + "." + std::to_string(turn), now, width, height))
                     return std::puts("a picture cannot be written"), 1;
             const double drawn = Now();
-            if (!window.device->EndFrame(shown, !by_itself && w.waits ? 1 : 0))
+            for (const auto& [when, file] : w.presents)
+                if (when == turn)
+                    window.device->CaptureNextPresent(file);
+            if (!present(shown, !by_itself && w.waits))
                 return std::puts("the picture could not be shown"), 1;
             if (w.times)
                 times.Add(turned - start, drawn - turned);
@@ -365,8 +443,8 @@ int main(int count, char** given)
 {
     const std::optional<Wishes> wishes = WishesOf(count, given);
     if (!wishes)
-        return std::fputs("NativePlay FOLDER [--map ADDRESS] [--saves FOLDER] [--bindings FILE] [--audio FILE] [--d3d12 | --vulkan] [--size WIDTHxHEIGHT] [--full] [--no-vsync] [--hidden] [--mute]\n"
-                          "    [--turns N] [--press TURN:BUTTON] [--stick FROM:TO:X:Y:X:Y] [--picture FILE [--each N]] [--colors N] [--sound FILE] [--loud PART] [--times] [--validation]\n", stderr), 1;
+        return std::fputs("NativePlay FOLDER [--map ADDRESS] [--saves FOLDER] [--achievements FILE] [--achievement-data FILE] [--bindings FILE] [--audio FILE] [--d3d12 | --vulkan] [--size WIDTHxHEIGHT] [--full] [--no-vsync] [--hidden] [--mute]\n"
+                          "    [--turns N] [--press TURN:BUTTON] [--stick FROM:TO:X:Y:X:Y] [--picture FILE [--each N]] [--present TURN:FILE]... [--colors N] [--sound FILE] [--loud PART] [--times] [--validation]\n", stderr), 1;
     std::error_code error;
     if (!std::filesystem::is_directory(wishes->folder, error))
         return std::puts("no folder with packages"), 77;
