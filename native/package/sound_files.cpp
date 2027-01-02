@@ -80,24 +80,7 @@ namespace Native
 
     SoundData ReadSound(const Package& package, const PackageExport& object)
     {
-        ByteReader in(package.Data(object));
-        in.U32();
-        const auto name = [&] {
-            PackageName n;
-            n.index = in.U32(), n.number = in.U32();
-            if (n.index >= package.Names().size())
-                throw FormatError("a name that is not there");
-            return package.Text(n);
-        };
-        while (name() != u"None")
-        {
-            const std::u16string type = name();
-            const uint32_t size = in.U32();
-            in.U32(); // its place in a list
-            if (type == u"ByteProperty" || type == u"StructProperty")
-                name(); // of what
-            in.Skip(type == u"BoolProperty" ? 1 : size);
-        }
+        ByteReader in(package.Data(object), package.EndOfValues(object));
         std::span<const uint8_t> kept;
         for (int system = 0; system < 3; system++)
         {

@@ -70,6 +70,8 @@ namespace Native
         // The class's own name, "Class" for a class.
         std::u16string ClassName(const PackageExport& object) const;
         std::span<const uint8_t> Data(const PackageExport& object) const;
+        // Where the values of an object's variables end in Data, which is where its class keeps what is no variable. Throws FormatError.
+        size_t EndOfValues(const PackageExport& object) const;
 
     private:
         void Read();

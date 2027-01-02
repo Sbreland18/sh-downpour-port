@@ -184,6 +184,12 @@ namespace Native
         voice.now = voice.aimed;
     }
 
+    void Mixer::Beside(std::function<void(std::span<float>)> adds)
+    {
+        const std::lock_guard lock(m_busy);
+        m_beside = std::move(adds);
+    }
+
     void Mixer::Render(float* moments, size_t count)
     {
         for (; count >= kBlock; count -= kBlock, moments += kBlock * kSpeakers)
@@ -203,6 +209,8 @@ namespace Native
                 const float left = m_from_room[i * 2], right = m_from_room[i * 2 + 1]; // 829FA058
                 out[0] += left, out[1] += right, out[2] += 0.7f * (left + right), out[4] += left, out[5] += right;
             }
+            if (m_beside)
+                m_beside({ moments, kBlock * kSpeakers });
         }
     }
 }

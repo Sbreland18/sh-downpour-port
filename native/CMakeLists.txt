@@ -53,7 +53,7 @@ add_library(DownpourNative STATIC
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/world_frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/crowds.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/film_steps.cpp engine/screen_texts.cpp engine/screen_steps.cpp engine/sign_in.cpp engine/level_areas.cpp engine/volumes.cpp engine/walls.cpp engine/interface_screens.cpp engine/interface_clients.cpp engine/book_clients.cpp engine/book_contents.cpp engine/books.cpp engine/puzzles.cpp engine/scenery.cpp engine/film_keys.cpp engine/film_values.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/lethal_lightning.cpp engine/wheelman.cpp engine/graded_sounds.cpp engine/radios.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/achievements.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_services.cpp engine/path_following.cpp engine/mind_body.cpp engine/aiming.cpp engine/mind_actions.cpp engine/mind_deeds.cpp engine/mind_deeds_others.cpp engine/mind_deeds_monsters.cpp engine/death_screen.cpp engine/monsters.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/behaviours.cpp engine/contests.cpp engine/player_buttons.cpp engine/scripted_input.cpp engine/mind_troubles.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/loading_hints.cpp engine/full_screen_films.cpp engine/chapters.cpp engine/front_end.cpp engine/main_menu.cpp engine/main_menu_lists.cpp engine/main_menu_games.cpp engine/dialogs.cpp engine/player_change.cpp engine/player_pictures.cpp
+    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/world_frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/crowds.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/film_steps.cpp engine/screen_texts.cpp engine/screen_steps.cpp engine/sign_in.cpp engine/level_areas.cpp engine/volumes.cpp engine/walls.cpp engine/interface_screens.cpp engine/interface_clients.cpp engine/book_clients.cpp engine/book_contents.cpp engine/books.cpp engine/puzzles.cpp engine/scenery.cpp engine/film_keys.cpp engine/film_values.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/lethal_lightning.cpp engine/wheelman.cpp engine/graded_sounds.cpp engine/radios.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/achievements.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_services.cpp engine/path_following.cpp engine/mind_body.cpp engine/aiming.cpp engine/mind_actions.cpp engine/mind_deeds.cpp engine/mind_deeds_others.cpp engine/mind_deeds_monsters.cpp engine/death_screen.cpp engine/monsters.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/behaviours.cpp engine/contests.cpp engine/player_buttons.cpp engine/scripted_input.cpp engine/mind_troubles.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/loading_hints.cpp engine/full_screen_films.cpp engine/video_words.cpp engine/chapters.cpp engine/front_end.cpp engine/main_menu.cpp engine/main_menu_lists.cpp engine/main_menu_games.cpp engine/dialogs.cpp engine/player_change.cpp engine/player_pictures.cpp
     engine/engine_start.cpp engine/game_window.cpp engine/window_keys.cpp engine/platform.cpp engine/notices_film.cpp engine/actions.cpp engine/sight.cpp engine/controller_turn.cpp engine/player_figure.cpp
     engine/walkable.cpp engine/enemy_behaviours.cpp engine/ordered_commands.cpp engine/ways.cpp engine/things_used.cpp engine/foot_steps.cpp
     engine/smashed_things.cpp
@@ -579,7 +579,7 @@ if(NATIVE_GPU)
     set_tests_properties(native_film_renderer_vulkan PROPERTIES SKIP_RETURN_CODE 77)
 
     # The game itself, in its window
-    add_executable(NativePlay show/play.cpp show/sound_output.cpp show/window_input.cpp)
+    add_executable(NativePlay show/play.cpp show/sound_output.cpp show/video_player.cpp show/window_input.cpp)
     target_link_libraries(NativePlay PRIVATE DownpourNativeShow ${NATIVE_GPU} ${NATIVE_INPUT} ${NATIVE_AUDIO} SDL3::SDL3-static)
     target_compile_definitions(NativePlay PRIVATE NATIVE_WINDOW_ICON="window_icon_downpour.inc")
     set_target_properties(NativePlay PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/runtime")
@@ -591,6 +591,9 @@ if(NATIVE_GPU)
     add_executable(NativeHelperTest show/helper_test.cpp)
     target_link_libraries(NativeHelperTest PRIVATE DownpourNativeShow ${NATIVE_GPU})
     add_test(NAME native_helper COMMAND NativeHelperTest)
+    add_executable(NativeVideoPlayerTest show/video_player_test.cpp show/video_player.cpp)
+    target_link_libraries(NativeVideoPlayerTest PRIVATE DownpourNativeShow ${NATIVE_AUDIO})
+    add_test(NAME native_video_player COMMAND NativeVideoPlayerTest)
     add_executable(NativeWindowInputTest show/window_input_test.cpp show/window_input.cpp)
     target_link_libraries(NativeWindowInputTest PRIVATE DownpourNativeShow ${NATIVE_INPUT} SDL3::SDL3-static)
     add_test(NAME native_window_input COMMAND NativeWindowInputTest)
@@ -599,7 +602,9 @@ if(NATIVE_GPU)
             # From the logos past Start and New Game into the first prison, some steps along its corridor
             add_test(NAME native_play_${backend} COMMAND NativePlay "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --hidden --validation --turns 3900 --press 800:16 --press 1100:4096 --press 1400:4096
                      --press 1700:4096 --press 2000:4096 --press 2300:4096 --press 2600:4096 --stick 3700:3900:0:1:0:0 --size 640x360 --colors 3000 --loud 0.02 --${backend})
-            set_tests_properties(native_play_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+            # The video of the prison corridor over the main menu
+            add_test(NAME native_video_${backend} COMMAND NativePlay "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --hidden --validation --turns 1500 --press 800:16 --film 900:cs06 --size 640x360 --colors 5000 --loud 0.1 --${backend})
+            set_tests_properties(native_play_${backend} native_video_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
         endif()
     endforeach()
 endif()

@@ -27,6 +27,9 @@ namespace Audio
         // Appends the next packet's samples (interleaved, Channels() per frame) to `out`.
         // False at the end of the stream. A packet FFmpeg rejects is skipped (logged once).
         bool DecodeNext(std::vector<float>& out);
+        // For a stream that is read while it plays: opened without objects, it gets one after the
+        // other, and DecodeNext is false whenever it needs the next one.
+        void Add(std::vector<uint8_t> object);
 
     private:
         struct State;

@@ -9,7 +9,7 @@ call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliar
 set PATH=C:\Program Files\LLVM\bin;%PATH%
 if not exist "%ROOT%\build\ffcfg" mkdir "%ROOT%\build\ffcfg"
 pushd "%ROOT%\build\ffcfg"
-"C:\Program Files\Git\usr\bin\bash.exe" -c "export PATH=/usr/bin:$PATH; ../../runtime/thirdparty/FFmpeg/configure --toolchain=msvc --cc=clang-cl --cxx=clang-cl --ld=lld-link --ar=llvm-lib --target-os=win64 --arch=x86_64 --disable-everything --disable-programs --disable-doc --disable-network --disable-autodetect --disable-avdevice --disable-avformat --disable-swscale --disable-swresample --disable-avfilter --disable-x86asm --disable-inline-asm --disable-debug --enable-decoder=xma1,xma2,wmapro,wmav2 --enable-static --disable-shared" > configure.log 2>&1 || (echo configure failed, see build\ffcfg\configure.log & popd & exit /b 1)
+"C:\Program Files\Git\usr\bin\bash.exe" -c "export PATH=/usr/bin:$PATH; ../../runtime/thirdparty/FFmpeg/configure --toolchain=msvc --cc=clang-cl --cxx=clang-cl --ld=lld-link --ar=llvm-lib --target-os=win64 --arch=x86_64 --disable-everything --disable-programs --disable-doc --disable-network --disable-autodetect --disable-avdevice --disable-avformat --disable-swscale --disable-swresample --disable-avfilter --disable-x86asm --disable-inline-asm --disable-debug --enable-decoder=xma1,xma2,wmapro,wmav2,wmv3 --enable-static --disable-shared" > configure.log 2>&1 || (echo configure failed, see build\ffcfg\configure.log & popd & exit /b 1)
 copy /y config.h "%HERE%config\" >nul
 copy /y config_components.h "%HERE%config\" >nul
 copy /y libavutil\avconfig.h "%HERE%config\libavutil\" >nul
