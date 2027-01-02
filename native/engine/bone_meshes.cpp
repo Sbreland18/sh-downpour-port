@@ -768,9 +768,9 @@ namespace Native
             const ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, *call.self, u"SkeletalMesh"));
             call.Return(shape && name != ScriptName{} ? BoneNamed(state, shape, name) : -1);
         });
-        machine.Register(u"SHGame.SHAnimSkelMeshComponent.OnTeleport", [](NativeCall& call) { // 82B401A8
+        machine.Register(u"SHGame.SHAnimSkelMeshComponent.OnTeleport", [&state](NativeCall& call) { // 82B401A8
             ScriptObject* const op = Steps::As(call.machine, call.Get<ScriptObject*>(0), u"SHGame.SeqAct_SHTeleport");
-            MeshTeleported(call.machine, *call.self, call.Get<Vector>(1), op && Field<bool>(call.machine, *op, u"bStopActionPointAnimation"));
+            MeshTeleported(call.machine, state, *call.self, call.Get<Vector>(1), op && Field<bool>(call.machine, *op, u"bStopActionPointAnimation"));
         });
         machine.Register(u"Engine.LightEnvironmentComponent.SetEnabled", [&state](NativeCall& call) { SwitchLight(call.machine, state, *call.self, call.Get<bool>(0)); }); // 8259BA80
         machine.Register(u"Engine.SceneCaptureComponent.SetEnabled", [&state](NativeCall& call) { // 825A5F48
@@ -807,6 +807,20 @@ namespace Native
                     at = InList(m, *from, u"SpaceBases", Field<ScriptArray>(m, *from, u"SpaceBases"), bone).Get<Vector>(u"Translation");
             }
             call.Return(at);
+        });
+        machine.Register(u"Engine.SkeletalMeshComponent.GetSocketWorldLocationAndRotation", [&state](NativeCall& call) { // 827127E8
+            ScriptMachine& m = call.machine;
+            const int32_t at = 1, turn = 2, space = 3;
+            Matrix place;
+            if (!SocketOnMesh(m, state, *call.self, m.World().Names().Text(call.Get<ScriptName>(0)).c_str(), place))
+            {
+                call.Get<Vector>(at) = {}, call.Get<Rotator>(turn) = {};
+                return call.Return(false);
+            }
+            if (call.Get<int32_t>(space) == 1)
+                place = place * Field<Matrix>(m, *call.self, u"LocalToWorld").Inverse();
+            call.Get<Vector>(at) = { place.m[3][0], place.m[3][1], place.m[3][2] }, call.Get<Rotator>(turn) = place.ToRotator();
+            call.Return(true);
         });
         machine.Register(u"Engine.SkeletalMeshComponent.GetBoneQuaternion", [&state](NativeCall& call) { // 82713B18, 82713BE8, 82710038
             ScriptMachine& m = call.machine;

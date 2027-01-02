@@ -54,7 +54,10 @@ namespace
         words.Structure("Chance", "real: Chance BlendInTime LastPosition byte: LoopCountMin LoopCountMax LoopCount Range: PlayRateRange flag: bStillFrame");
         words.Structure("Group", "things: SeqNodes one: SynchMaster NotifyMaster name: GroupName real: RateScale SynchPctPosition");
         const int32_t actor = With(m, build, words, "Actor", root, "Vector: Location Velocity Acceleration DrawScale3D PrePivot Rotator: Rotation real: DrawScale", { hears("OnAnimEnd", "one: SeqNode real: PlayedTime ExcessTime"), hears("OnAnimPlay", "one: SeqNode") });
-        cls("Pawn", actor, "whole: Health HealthMax flag: bIsCrouched");
+        cls("Pawn", actor, "whole: Health HealthMax flag: bIsCrouched one: Controller");
+        cls("PlayerController", actor, "one: PlayerCamera"), cls("Camera", actor, "things: ActiveAnims FreeAnims one: AnimCameraActor"), cls("CameraAnim", root, "one: CameraInterpGroup real: AnimLength");
+        cls("InterpGroupInst", root, "one: Group");
+        cls("CameraAnimInst", root, "one: CamAnim InterpGroupInst SourceAnimNode MoveTrack MoveInst byte: PlaySpace real: CurTime PlayRate BlendOutTime CurBlendOutTime TransientScaleModifier flag: bFinished bBlendingOut bAutoReleaseWhenFinished");
         cls("SkeletalMeshComponent", root, "one: Owner Animations SkeletalMesh things: AnimTickArray AnimAlwaysTickArray SkelControlTickArray AnimSets reals: AnimTickWeightsArray wholes: AnimTickRelevancyArray whole: TickTag InitTag bForceRefpose real: GlobalAnimRateScale "
                                             "flag: bPauseAnims bUseRawData bRecentlyRendered bNeedsInstanceWeightUpdate bAlwaysUseInstanceWeights");
         cls("AnimSequence", root, "name: SequenceName real: SequenceLength RateScale whole: NumFrames things: MetaData list-Notice: Notifies");
@@ -62,7 +65,7 @@ namespace
                                                                     "flag: bRelevant bJustBecameRelevant bTickDuringPausedAnims bCallScriptEventOnBecomeRelevant bCallScriptEventOnCeaseRelevant",
                                   { hears("OnBecomeRelevant", ""), hears("OnCeaseRelevant", "") });
         cls("AnimNodeSequence", node, "one: AnimSeq CameraAnim ActiveCameraAnimInstance name: AnimSeqName SynchGroupName whole: AnimLinkupIndex real: CurrentTime PreviousTime Rate NotifyWeightThreshold SynchPosOffset "
-                                      "flag: bPlaying bLooping bNoNotifies bIsIssuingNotifies bSynchronize bForceAlwaysSlave bReverseSync bForceRefposeWhenNotPlaying bCauseActorAnimEnd bCauseActorAnimPlay bLoopCameraAnim");
+                                      "flag: bPlaying bLooping bNoNotifies bIsIssuingNotifies bSynchronize bForceAlwaysSlave bReverseSync bForceRefposeWhenNotPlaying bCauseActorAnimEnd bCauseActorAnimPlay bLoopCameraAnim bRandomizeCameraAnimLoopStartTime real: CameraAnimScale CameraAnimPlayRate CameraAnimBlendInTime CameraAnimBlendOutTime");
         const int32_t blend = cls("AnimNodeBlendBase", node, "list-Child: Children byte: BlendType"), two = cls("AnimNodeBlend", blend, "real: Child2Weight Child2WeightTarget BlendTimeToGo");
         cls("AnimNodeAdditiveBlending", two, ""), cls("AnimNodeCrossfader", two, "");
         const int32_t list = cls("AnimNodeBlendList", blend, "reals: TargetWeight real: BlendTimeToGo whole: ActiveChildIndex flag: bPlayActiveChild bForceChildFullWeightWhenBecomingRelevant bSkipBlendWhenNotRendered");
@@ -482,8 +485,39 @@ int main()
             Expect(back && real(one, u"CurrentTime") == 0.5f && yes(one, u"bPlaying"), "round and round, both ways");
             yes(one, u"bLooping") = false, real(one, u"CurrentTime") = 1.5f, yes(one, u"bCauseActorAnimEnd") = false, heard.clear(), tick(0.5f);
             Expect(heard.empty(), "nobody hears of the end of one that does not tell");
-            in(one, u"ActiveCameraAnimInstance") = &person;
-            Expect(refused([&] { tick(0.1f); }) == 1, "not with a camera");
+
+            // With a film for the player's camera
+            ScriptObject &player = make(u"Engine.PlayerController"), &camera = make(u"Engine.Camera");
+            Objects films;
+            for (int i = 0; i < 3; i++)
+                films.push_back(&make(u"Engine.CameraAnimInst")), in(*films.back(), u"InterpGroupInst") = &make(u"Engine.InterpGroupInst");
+            fill(camera, u"FreeAnims", films);
+            const auto film = [&](ScriptObject& of) { return in(of, u"ActiveCameraAnimInstance"); };
+            in(one, u"CameraAnim") = &make(u"Engine.CameraAnim"), yes(one, u"bPlaying") = yes(one, u"bLooping") = yes(one, u"bLoopCameraAnim") = true, tick(0.1f);
+            const bool nobody = !film(one);
+            in(person, u"Controller") = &player, in(player, u"PlayerCamera") = &camera, tick(0.1f);
+            Expect(nobody && film(one) == films[2] && in(*films[2], u"SourceAnimNode") == &one && !yes(*films[2], u"bAutoReleaseWhenFinished") && Field<ScriptArray>(machine, camera, u"ActiveAnims").count == 1, "an animation of the player begins a film for the camera");
+            real(*films[2], u"TransientScaleModifier") = 2, tick(0.1f);
+            Expect(film(one) == films[2] && real(*films[2], u"TransientScaleModifier") == 2, "which counts as much as the animation");
+            yes(one, u"bPlaying") = false, tick(0.1f);
+            Expect(!film(one) && yes(*films[2], u"bFinished") && yes(*films[2], u"bAutoReleaseWhenFinished") && !in(*films[2], u"SourceAnimNode"), "and ends with it");
+
+            ScriptObject& root = node(u"Engine.AnimTree", { { &one, 1.0f } });
+            grow(root, { &one });
+            yes(one, u"bPlaying") = true, tick(0.1f);
+            const bool begun = film(one) == films[1];
+            weigh(root, { 0 }), tick(0.1f);
+            const bool waits = film(one) == films[1] && real(*films[1], u"PlayRate") == 0;
+            real(one, u"CurrentTime") = 1.25f, real(one, u"Rate") = 0.5f, weigh(root, { 1 }), tick(0);
+            Expect(begun && waits && real(*films[1], u"CurTime") == 1.25f && real(*films[1], u"PlayRate") == 0.5f, "it stands still while nobody sees the animation");
+            ScriptObject& own = playing(u"OurGameAnim.AnimNodeCustomSequence", two, 0.25f);
+            ScriptObject& other = node(u"Engine.AnimTree", { { &own, 1.0f } });
+            grow(other, { &own });
+            in(own, u"CameraAnim") = in(one, u"CameraAnim"), yes(own, u"bLooping") = yes(own, u"bLoopCameraAnim") = true, tick(0.1f);
+            const bool plays = film(own) == films[0];
+            real(*films[0], u"BlendOutTime") = 1, weigh(other, { 0 }), tick(0.1f);
+            Expect(plays && !film(own) && yes(*films[0], u"bBlendingOut") && !yes(*films[0], u"bFinished") && real(*films[0], u"PlayRate") == 1, "or fades");
+            in(person, u"Controller") = nullptr;
         }
         {
             ScriptObject& own = playing(u"OurGameAnim.AnimNodeCustomSequence", two, 0.75f);

@@ -12,5 +12,6 @@ namespace Native::Persons
         Later, // the action waits until they have turned to their target
     };
     WalkerSays LocomotionAnswers(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action);
+    WalkerSays MinerCrawlAnswers(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action); // character_miners.cpp: a miner on the ceiling
     void LocomotionHearsNote(ScriptMachine& m, ScriptObject& state); // an AnimNotifySHInfo for the end of a turn
 }

@@ -1,0 +1,493 @@
+// The blows and habits of monsters, with people made here (no game data). The comparison with the original is native/parity/monsters_parity.inl.
+
+#include "solid_people.h"
+
+#include "shadow_people.h"
+#include "walks.h"
+#include "world_checks.h"
+
+namespace
+{
+    using Native::Persons::MinerCrawlAnswers;
+    using Native::Persons::MoveByAttackFlirt;
+    using Native::Persons::WalkerSays;
+
+    struct Monsters : Solids
+    {
+        using Solids::Solids;
+
+        struct Monster
+        {
+            Actor a;
+            Branch b;
+            ScriptObject *state = nullptr, *action = nullptr;
+            Person& operator*() { return *a.p; }
+            Person* operator->() { return a.p.get(); }
+        };
+
+        // Somebody with the animations of a state, who can do an action that leads there
+        auto monster(const char16_t* kind_of, const char16_t* cls, const char16_t* does, const char16_t* tree, std::initializer_list<const char16_t*> children)
+        {
+            of_kind = kind_of;
+            Monster one{ able(cls, does), {}, nullptr, &make(does) };
+            of_kind = u"SHGame.SHPlayerPawn";
+            one.state = one.a.body, one.b = grow(*one, *one->body, tree, children), named(*one.state, u"m_Name") = name(tree), leads(*one->rest, does, *one.state);
+            tick(*one);
+            return one;
+        }
+        auto over(Monster& one) { return on_way(*one->body) != one.state; }
+        auto note(Monster& one, uint8_t info)
+        {
+            ScriptObject& told = make(u"SHGame.AnimNotifySHInfo");
+            byte(told, u"Info") = info;
+            Native::Persons::StateHearsNote(machine, one->state, *one.state, told, *one.b.plays[0]);
+        }
+        auto reach(Monster& one, float far_away)
+        {
+            ScriptObject& told = make(u"SHGame.AnimNotifyAttackInfo");
+            vector(told, u"RelativeAttackTargetLocation") = { far_away, 0, 0 };
+            Native::Persons::StateHearsNote(machine, one->state, *one.state, told, *one.b.plays[0]);
+        }
+        auto hurt(int32_t reaction) -> ScriptObject&
+        {
+            ScriptObject& harm = make(u"SHGame.PawnActionDamage");
+            Inside(machine, harm, u"m_PawnDamageInfo").Get<int32_t>(u"m_Reaction") = reaction;
+            return harm;
+        }
+        auto enemy(Monster& one, const Vector& where) -> ScriptObject& { return byte(*one.action, u"m_Type") = 1, *(in(*one.action, u"m_Target") = &thing(*one, u"SHGame.SHPawn", where, 20, 40)); }
+
+        auto shows(Monster& one, int32_t child) { return list(*one->body, u"ActiveChild").count && at(*one->body, u"Children", top(*one->body).Get<int32_t>(u"Index")).Get<ScriptObject*>(u"Anim") == one.b.node && top(*one->body).Get<int32_t>(u"LinkIndex") == child; }
+
+        // An animation that takes whoever does it somewhere, in its second
+        void strides(ScriptObject& node, const Vector& to)
+        {
+            ScriptObject& sequence = *in(node, u"AnimSeq");
+            std::vector<uint8_t> keys;
+            for (const float one : { 0.0f, 0.0f, 0.0f, to.x, to.y, to.z, 0.0f, 0.0f, 0.0f })
+                for (int shift = 24; shift >= 0; shift -= 8)
+                    keys.push_back(uint8_t(std::bit_cast<uint32_t>(one) >> shift));
+            count(sequence, u"NumFrames") = 2, byte(sequence, u"RotationCompressionFormat") = 1;
+            ResizeArray(ElementOf(machine, sequence, u"CompressedTrackOffsets"), list(sequence, u"CompressedTrackOffsets"), 4), ResizeArray(ElementOf(machine, sequence, u"CompressedByteStream"), list(sequence, u"CompressedByteStream"), int32_t(keys.size()));
+            const int32_t tracks[] = { 0, 2, 24, 1 };
+            std::copy(tracks, tracks + 4, reinterpret_cast<int32_t*>(list(sequence, u"CompressedTrackOffsets").data)), std::copy(keys.begin(), keys.end(), reinterpret_cast<uint8_t*>(list(sequence, u"CompressedByteStream").data));
+        }
+
+        void Habits()
+        {
+            constexpr const char16_t *kShadow = u"SHGame.AnimStateSpecialShadow", *kShadows = u"SHGame.ShadowActionSpecial", *kPawn = u"SHGame.SHPawn";
+            {
+                Monster one = monster(kPawn, kShadow, kShadows, u"Special", { u"ChangePose" });
+                yes(*one.state, u"bWaitForAnimationToFinish") = true;
+                const bool begins = ask(*one, *one.action) == ActionStatus::Busy && shows(one, 0);
+                tick(*one);
+                const bool goes_on = !over(one);
+                ends(*one, *one->body, one.b, 0), tick(*one);
+                Expect(begins && goes_on && over(one) && status(*one.action) == ActionStatus::Done, "a shadow shows itself in another way, until the animation ends");
+                ask(*one, *one.action), ask(*one, hurt(1)), tick(*one);
+                Expect(over(one), "or until it is hurt");
+                yes(*one.state, u"bWaitForAnimationToFinish") = false, ask(*one, *one.action), tick(*one);
+                Expect(over(one) && status(*one.action) == ActionStatus::Done, "if anybody waits for that");
+            }
+            {
+                Monster one = monster(kPawn, u"SHGame.AnimStateSpecialFlirt", u"SHGame.FlirtActionSpecial", u"Special", {});
+                ask(*one, *one.action), tick(*one);
+                const ScriptName before = named(*one->mesh, u"ActualWeaponName");
+                byte(*one.action, u"m_ActionType") = 2, ask(*one, *one.action), tick(*one);
+                Expect(before != name(u"NoArms") && named(*one->mesh, u"ActualWeaponName") == name(u"NoArms") && status(*one.action) == ActionStatus::Done, "a flirt goes on without arms");
+            }
+            {
+                Monster one = monster(kPawn, u"SHGame.AnimStateSpecialNapier", u"SHGame.NapierActionSpecial", u"Special", { u"Scared" });
+                ask(*one, *one.action);
+                const bool shows = plays(*one->body, one.b, 0, 0.2f);
+                tick(*one);
+                Expect(shows && over(one) && status(*one.action) == ActionStatus::Done, "Napier is scared, and that is done at once");
+            }
+        }
+
+        void Screamers()
+        {
+            Monster one = monster(u"SHGame.SHPawn", u"SHGame.AnimStateSpecialScreamer", u"SHGame.ScreamerActionSpecial", u"Special", { u"SpecialIdle", u"SpecialLookAround", u"SpecialLookAtPlayer", u"SpecialDodge", u"SpecialFear" });
+            for (const auto& [habit, child] : { std::pair{ 0, 0 }, std::pair{ 1, 1 }, std::pair{ 2, 2 }, std::pair{ 5, 4 } })
+            {
+                byte(*one.action, u"m_ActionType") = uint8_t(habit);
+                const bool begins = ask(*one, *one.action) == ActionStatus::Busy && plays(*one->body, one.b, child, 0.2f) && byte(*one->mesh, u"RootMotionMode") == 3 && byte(*one->mesh, u"RootMotionRotationMode") == 1;
+                ends(*one, *one->body, one.b, child == 0 ? 1 : 0), tick(*one);
+                const bool other = !over(one);
+                ends(*one, *one->body, one.b, child), tick(*one);
+                Expect(begins && other && over(one) && status(*one.action) == ActionStatus::Done && byte(*one->mesh, u"RootMotionMode") == 2, "each habit of a screamer has its animation");
+            }
+
+            // Who looks at somebody turns as far as needed, in a while
+            real(*one.state, u"LookAtAngleLimit") = 30, real(*one.state, u"RotInterpolationTime") = 0.2f;
+            byte(*one.action, u"m_ActionType") = 2, in(*one.action, u"m_Target") = &thing(*one, u"SHGame.SHPawn", { 0, 300, 42.19f }, 20, 40);
+            ask(*one, *one.action), yaw(*one) = 0, tick(*one);
+            const int32_t half = yaw(*one);
+            tick(*one, 0.3f);
+            Expect(std::abs(half - 5461) < 3 && std::abs(yaw(*one) - 10923) < 3, "a screamer keeps somebody in sight");
+            count(*one.action, u"m_Status") = int32_t(ActionStatus::Failed), tick(*one);
+            Expect(over(one), "until that fails");
+
+            // Ways to dodge
+            strides(*one.b.plays[3], { 10, 20, 30 });
+            byte(*one.action, u"m_ActionType") = 3, ask(*one, *one.action), tick(*one);
+            Expect(over(one) && status(*one.action) == ActionStatus::Done && list(*one.action, u"m_DodgeRequestOffsets").count == 1, "where each way to dodge leads can be asked");
+            ScriptObject& ways = node(*one, u"Engine.AnimNodeBlendList");
+            at(*one.b.node, u"Children", 3).Get<ScriptObject*>(u"Anim") = &ways, put(ways, u"ParentNodes", one.b.node);
+            ScriptObject &left = animation(*one, 1), &right = animation(*one, 1);
+            below(ways, left), below(ways, right), strides(left, { 0, 100, 0 }), strides(right, { 0, -100, 5 });
+            ResizeArray(ElementOf(machine, ways, u"TargetWeight"), list(ways, u"TargetWeight"), 2);
+            ask(*one, *one.action), tick(*one);
+            const ScriptArray& offsets = list(*one.action, u"m_DodgeRequestOffsets");
+            const bool two = offsets.count == 2 && Near(reinterpret_cast<Vector*>(offsets.data)[1], { 0, -100, 5 });
+            byte(*one.action, u"m_ActionType") = 4, count(*one.action, u"m_DodgeIndex") = 1;
+            const bool begins = ask(*one, *one.action) == ActionStatus::Busy;
+            Expect(two && begins && yes(right, u"bPlaying") && !yes(left, u"bPlaying") && count(ways, u"ActiveChildIndex") == 1, "and one of them is taken");
+            tick(*one), count(*one.action, u"m_Status") = int32_t(ActionStatus::Failed), tick(*one);
+            count(*one.action, u"m_DodgeIndex") = 2, ask(*one, *one.action), tick(*one);
+            Expect(over(one), "but none that there is not");
+            named(*one.b.node, u"NodeName") = name(u"Other"), byte(*one.action, u"m_ActionType") = 3;
+            ask(*one, *one.action);
+            Expect(offsets.count == 0, "without animations there are no ways");
+        }
+
+        void Bogeyman()
+        {
+            Monster one = monster(u"SHGame.SHPawnBogeymanBase", u"SHGame.AnimStateAttackBogeyman", u"SHGame.BogeymanActionAttack", u"Blow", { u"Normal", u"NormalLeft", u"NormalRight", u"Swing", u"ShockWave", u"HealBegin", u"HealCall", u"HealLoop", u"HealEnd" });
+            ScriptObject &state = *one.state, &person = *one->person, &target = enemy(one, { 200, 0, 42.19f });
+            real(state, u"UseTurnAttackAngle") = 40, real(state, u"MoveRotationRate") = 5, real(state, u"MoveShiftRate") = 2, count(state, u"ReactionBreakThreshold") = 3;
+            for (const auto& [where, child] : { std::pair{ Vector{ 200, 0, 42.19f }, 0 }, std::pair{ Vector{ 0, 200, 42.19f }, 1 }, std::pair{ Vector{ 0, -200, 42.19f }, 2 } })
+            {
+                vector(target, u"Location") = where;
+                const bool begins = ask(*one, *one.action) == ActionStatus::Busy && plays(*one->body, one.b, child, 0.25f) && count(state, u"SubTreeChildIndex") == child;
+                ends(*one, *one->body, one.b, child), tick(*one);
+                Expect(begins && over(one) && status(*one.action) == ActionStatus::Done, "the Bogeyman strikes to the side of his enemy");
+            }
+            vector(target, u"Location") = { 200, 0, 42.19f };
+            for (const auto& [type, child] : { std::pair{ 1, 3 }, std::pair{ 2, 4 } })
+            {
+                byte(*one.action, u"m_AttackType") = uint8_t(type), ask(*one, *one.action);
+                Expect(plays(*one->body, one.b, child, 0.25f), "or all around");
+                ends(*one, *one->body, one.b, child), tick(*one);
+            }
+            byte(*one.action, u"m_AttackType") = 3, ask(*one, *one.action);
+            bool heals = plays(*one->body, one.b, 5, 0.25f);
+            for (int i = 5; i < 8; i++)
+                ends(*one, *one->body, one.b, i), tick(*one), heals = heals && !over(one) && plays(*one->body, one.b, i + 1, 0.25f);
+            ends(*one, *one->body, one.b, 8), tick(*one);
+            Expect(heals && over(one), "he heals himself step by step");
+            byte(*one.action, u"m_AttackType") = 4;
+            Expect(ask(*one, *one.action) == ActionStatus::Failed, "an unknown blow fails");
+
+            // Notes of the animation allow him to turn, to come nearer and to leave
+            byte(*one.action, u"m_AttackType") = 1, ask(*one, *one.action), vector(target, u"Location") = { 0, 200, 42.19f };
+            tick(*one);
+            const bool stays = yaw(*one) == 0;
+            note(one, 1), tick(*one);
+            const bool turns = std::abs(yaw(*one) - 8192) < 3;
+            note(one, 2), tick(*one);
+            Expect(stays && turns && std::abs(yaw(*one) - 8192) < 3, "he turns while he may");
+            reach(one, 150);
+            const bool near = Near(real(state, u"DesiredDistance"), 50, 0.01f);
+            note(one, 10), tick(*one);
+            const Vector there = vector(person, u"Location");
+            note(one, 11), tick(*one);
+            Expect(near && Near(there, { 0, 30, 42.19f }, 0.1f) && Near(vector(person, u"Location"), there), "and comes nearer");
+            ScriptObject& next = make(u"SHGame.BogeymanActionAttack");
+            ask(*one, next), tick(*one);
+            const bool waits = !over(one);
+            note(one, 3);
+            const bool done = status(*one.action) == ActionStatus::Done;
+            tick(*one);
+            Expect(waits && done && in(*one->body, u"m_ActiveAction") == &next && status(next) == ActionStatus::Busy, "the next blow waits until he may leave");
+            ends(*one, *one->body, one.b, 0), tick(*one);
+            ask(*one, *one.action), ask(*one, hurt(2)), tick(*one);
+            const bool small = !over(one);
+            ask(*one, hurt(3)), tick(*one);
+            Expect(small && over(one), "only a strong blow stops him");
+        }
+
+        void Names()
+        {
+            Monster one = monster(u"SHGame.SHPawn", u"SHGame.AnimStateAttackName", u"SHGame.PawnActionAttackName", u"Blow", { u"First", u"Second" });
+            ScriptObject &state = *one.state, &target = enemy(one, { 200, 0, 42.19f });
+            named(*one.action, u"m_AttackName") = name(u"Second"), real(*one.action, u"m_AttackPlaybackSpeed") = 1.5f, yes(state, u"CanTurnDefault") = true, real(state, u"MoveRotationRate") = 5, real(state, u"MoveShiftRate") = 2;
+            const bool begins = ask(*one, *one.action) == ActionStatus::Busy && plays(*one->body, one.b, 1, 0.25f);
+            Expect(begins && real(*one.b.plays[1], u"Rate") == 1.5f && Near(real(state, u"DesiredDistance"), 42, 0.01f) && yes(state, u"IsBreakFreeAttack") && in(state, u"MyAction") == one.action, "a blow is chosen by its name");
+            reach(one, 150); // 50 from there
+            const bool farther = Near(real(state, u"DesiredDistance"), 50, 0.01f);
+            reach(one, 190);
+            Expect(farther && Near(real(state, u"DesiredDistance"), 50, 0.01f), "who strikes stays as far away as the farthest note says");
+            vector(target, u"Location") = { 0, 200, 42.19f }, tick(*one);
+            Expect(std::abs(yaw(*one) - 8192) < 3, "they turn to who is to be struck");
+            ends(*one, *one->body, one.b, 1), tick(*one);
+            Expect(over(one) && status(*one.action) == ActionStatus::Done, "until it is over");
+            named(*one.action, u"m_AttackName") = name(u"Third");
+            Expect(ask(*one, *one.action) == ActionStatus::Failed, "an unknown name fails");
+        }
+
+        void Miners()
+        {
+            Monster one = monster(u"SHGame.SHPawnMinerBase", u"SHGame.AnimStateAttackMiner", u"SHGame.MinerActionAttack", u"Blow", { u"AttackFast", u"AttackSlow", u"AttackRange", u"AttackLandOn" });
+            ScriptObject &state = *one.state, &target = enemy(one, { 200, 0, 42.19f });
+            real(state, u"TurnThreshold") = 20, real(state, u"TurnPrediction") = 1, real(state, u"TurnBlendInTime") = 0.3f, real(state, u"TurnBlendOutTime") = 0.4f;
+            for (int i = 0; i < 4; i++)
+            {
+                byte(*one.action, u"m_AttackType") = uint8_t(i);
+                const bool begins = ask(*one, *one.action) == ActionStatus::Busy && plays(*one->body, one.b, i, 0.25f);
+                tick(*one), ends(*one, *one->body, one.b, i), tick(*one);
+                Expect(begins && over(one) && status(*one.action) == ActionStatus::Done, "a miner has four blows");
+            }
+            byte(*one.action, u"m_AttackType") = 4;
+            Expect(ask(*one, *one.action) == ActionStatus::Failed, "and no more");
+
+            // The animations for a turn go over those of the blow
+            ScriptObject &turn = node(*one, u"Engine.AnimNodeBlendPerBone", u"Turn"), &sides = node(*one, u"Engine.AnimNodeBlend", u"TurnLeftOrRight");
+            at(*one.b.node, u"Children", 0).Get<ScriptObject*>(u"Anim") = &turn, put(turn, u"ParentNodes", one.b.node);
+            below(turn, *one.b.plays[0]), below(turn, sides), at(turn, u"Children", 0).Get<float>(u"Weight") = 1;
+            std::vector<ScriptObject*> sizes, weights;
+            for (const auto& [size, names] : { std::pair{ u"TurnL90Or180", std::pair{ u"Turn90Weight", u"Turn180Weight" } }, std::pair{ u"TurnR90Or180", std::pair{ u"Turn90Weight", u"Turn180Weight" } } })
+            {
+                ScriptObject& both = node(*one, u"Engine.AnimNodeBlend", size);
+                below(sides, both), sizes.push_back(&both);
+                for (const char16_t* weight : { names.first, names.second })
+                {
+                    ScriptObject& part = node(*one, u"Engine.AnimNodeBlend", weight);
+                    below(both, part), below(part, animation(*one, 1)), below(part, animation(*one, 1)), weights.push_back(&part);
+                }
+            }
+            const auto to = [&](ScriptObject* blend) { return real(*blend, u"Child2WeightTarget"); };
+            byte(*one.action, u"m_AttackType") = 0;
+            for (const auto& [where, right, half, part] : { std::tuple{ Vector{ 0, 200, 42.19f }, true, true, 0.0f }, std::tuple{ Vector{ 200, -200, 42.19f }, false, false, 0.5f }, std::tuple{ Vector{ 200, 200, 42.19f }, true, false, 0.5f } })
+            {
+                vector(target, u"Location") = { 200, 0, 42.19f }, ask(*one, *one.action), tick(*one);
+                const bool straight = !yes(state, u"IsTurning");
+                vector(target, u"Location") = where, tick(*one);
+                Expect(straight && yes(state, u"IsTurning") && to(&turn) == 1 && Near(real(turn, u"BlendTimeToGo"), 0.3f) && at(turn, u"Children", 0).Get<float>(u"Weight") == 1 && to(&sides) == (right ? 1.0f : 0.0f) && to(sizes[right]) == (half ? 1.0f : 0.0f) &&
+                           Near(to(weights[size_t(right) * 2 + half]), part, 0.001f),
+                       "who strikes in another direction than ahead turns with animations for a quarter or half a turn");
+                ScriptObject& turned = *at(*weights[size_t(right) * 2 + half], u"Children", 0).Get<ScriptObject*>(u"Anim");
+                named(turned, u"NodeName") = name(u"Turned"), real(turned, u"NodeTotalWeight") = 0.5f, StatesHearOfEnd(machine, one->state, *one->mesh, *one->body, *one.b.node, turned), named(turned, u"NodeName") = name(u"");
+                const bool goes_on = on_way(*one->body) == &state && !yes(state, u"IsTurning") && to(&turn) == 0 && Near(real(turn, u"BlendTimeToGo"), 0.4f);
+                named(*one.b.plays[0], u"NodeName") = name(u"Blow"), ends(*one, *one->body, one.b, 0), tick(*one);
+                Expect(goes_on && over(one), "the blow goes on when the turn is over");
+            }
+
+            ScriptObject &small = hurt(1), &big = hurt(3);
+            vector(target, u"Location") = { 200, 0, 42.19f }, ask(*one, *one.action);
+            const bool ignores = ask(*one, small) == ActionStatus::Done && !yes(state, u"bTransitionFinished");
+            Expect(ignores && ask(*one, big) != ActionStatus::Done && !yes(state, u"bTransitionFinished"), "a wound does not stop a miner");
+            yes(state, u"BreakOnDamage") = true, tick(*one), ends(*one, *one->body, one.b, 0), tick(*one), ask(*one, *one.action), ask(*one, hurt(1)), tick(*one);
+            Expect(over(one), "unless it should");
+        }
+
+        void Ferryman()
+        {
+            Monster one = monster(u"SHGame.SHPawn", u"SHGame.AnimStateAttackFerryman", u"SHGame.PawnActionAttackStandard", u"Blow", {});
+            yes(*one.state, u"bAfterHit") = true;
+            const bool begins = ask(*one, *one.action) == ActionStatus::Busy && !yes(*one.state, u"bAfterHit");
+            yes(*one.state, u"bAttackFinished") = true, tick(*one);
+            Expect(begins && over(one) && status(*one.action) == ActionStatus::Done, "the ferryman's blow ends when somebody says so");
+        }
+
+        void Flirts()
+        {
+            Monster one = monster(u"SHGame.SHPawn", u"SHGame.AnimStateAttackFlirt", u"SHGame.FlirtActionAttack", u"Combat", { u"AttackSprint", u"AttackFlipLoop", u"AttackFlipAttackFromFeet", u"AttackFlipAttackFromHands", u"AttackFlipJumpOver", u"AttackFlipBackAttack" });
+            ScriptObject &state = *one.state, &person = *one->person, &target = enemy(one, { 1000, 0, 42.19f });
+            const auto part = [&] { return int(byte(state, u"InternalState")); };
+            const auto begins = [&](int type, const Vector& where) { return tick(*one), byte(*one.action, u"AttackType") = uint8_t(type), vector(target, u"Location") = where, ask(*one, *one.action); };
+            const auto leaves = [&](int32_t child) { ends(*one, *one->body, one.b, child), tick(*one); };
+            for (const int i : { 2, 3, 4 })
+                strides(*one.b.plays[size_t(i)], { 100, 0, 0 });
+            constexpr Vector kFar{ 1000, 0, 42.19f }, kNear{ 200, 0, 42.19f };
+
+            const bool strikes = begins(4, kFar) == ActionStatus::Busy && part() == 5 && plays(*one->body, one.b, 5, 0.2f);
+            leaves(5);
+            Expect(strikes && over(one) && status(*one.action) == ActionStatus::Done && byte(*one->mesh, u"RootMotionMode") == 2, "a flirt strikes back");
+            Expect(begins(5, kFar) == ActionStatus::Failed, "and does not know other blows");
+            const bool sprints = begins(1, kFar) == ActionStatus::Busy && part() == 1 && plays(*one->body, one.b, 0, 0.2f);
+            leaves(0);
+            Expect(sprints && !over(one) && part() == 2 && plays(*one->body, one.b, 1, 0.2f), "she runs, then she goes head over heels");
+
+            // Near enough, the blow comes from the feet or from the hands, when they are on the ground
+            const auto at_time = [&](float time) { real(*one.b.plays[1], u"CurrentTime") = time, tick(*one); };
+            at_time(0.75f);
+            const bool too_far = part() == 2;
+            vector(target, u"Location") = kNear, at_time(0.5f);
+            const bool between = part() == 2;
+            at_time(0.75f);
+            Expect(too_far && between && part() == 3 && plays(*one->body, one.b, 2, 0.2f), "until she is near enough and on her hands");
+            leaves(2);
+            const bool done = over(one);
+            begins(0, kNear), at_time(0.25f);
+            Expect(done && part() == 3 && plays(*one->body, one.b, 3, 0.2f), "or on her feet");
+            leaves(3);
+            begins(2, kNear), at_time(0.75f);
+            Expect(part() == 4 && plays(*one->body, one.b, 4, 0.2f), "or she jumps over her enemy");
+
+            // At the end of the jump she comes out beside them
+            byte(person, u"Physics") = 1, real(*one.b.plays[4], u"CurrentTime") = 0.9f, real(*one.b.plays[4], u"NodeTotalWeight") = 1;
+            const auto delta = [&]() -> Vector& { return Inside(machine, *one->mesh, u"RootMotionDelta").Get<Vector>(u"Translation"); };
+            vector(target, u"Location") = { 30, 0, 42.19f }, delta() = {}, MoveByAttackFlirt(machine, one->state, state, 0.1f);
+            const Vector half = delta();
+            real(*one.b.plays[4], u"CurrentTime") = 1, delta() = {}, MoveByAttackFlirt(machine, one->state, state, 0.1f);
+            Expect(Near(half, { -5, 0, 0 }, 0.01f) && Near(delta(), { -10, 0, 0 }, 0.01f), "and does not land on them");
+            ScriptObject& wall = thing(*one, u"Engine.Actor", { -45, 0, 40 }, 20, 40);
+            yes(wall, u"bWorldGeometry") = true, vector(wall, u"Location") = { -42, 0, 40 }, delta() = {}, MoveByAttackFlirt(machine, one->state, state, 0.1f);
+            Expect(std::isfinite(delta().x) && std::fabs(delta().x) < 50, "even if something is in the way");
+            leaves(4);
+
+            ScriptObject &small = hurt(1), &big = hurt(3);
+            begins(1, kFar);
+            const bool takes = ask(*one, small) == ActionStatus::Done && yes(state, u"bDamageArrived");
+            tick(*one);
+            Expect(takes && over(one), "a wound ends the sprint");
+            begins(0, kFar), ask(*one, small), at_time(0.75f), tick(*one);
+            Expect(over(one), "and the flips, when she is on her hands");
+            begins(4, kFar), ask(*one, big);
+            Expect(status(big) != ActionStatus::Done, "a heavy one is not for this state");
+            leaves(5), begins(4, kFar);
+            yes(person, u"bAfterHitInAttack") = true, real(person, u"AfterHitAnimRate") = 0.2f, real(person, u"AfterHitAnimRateHoldTime") = 0.1f, real(person, u"AfterHitAnimRateRecoveryTime") = 0.2f;
+            const bool heard = ask(*one, make(u"SHGame.PawnActionHit")) == ActionStatus::Done;
+            tick(*one, 0.05f);
+            const float slow = real(*one.b.plays[5], u"Rate");
+            tick(*one, 0.1f);
+            const float faster = real(*one.b.plays[5], u"Rate");
+            tick(*one, 0.3f);
+            Expect(heard && Near(slow, 0.2f) && Near(faster, 0.2f + 0.8f * 0.1f / 0.15f, 0.001f) && real(*one.b.plays[5], u"Rate") == 1 && !yes(state, u"bAfterHit"), "who hits something goes on slowly for a while");
+        }
+
+        void Enemy(const char16_t* cls, const char16_t* does, int32_t child)
+        {
+            Monster one = monster(u"SHGame.SHPawn", cls, does, u"Combat", { u"Attack", u"AttackSpecial", u"AttackScreamer" });
+            ScriptObject &state = *one.state, &person = *one->person;
+            enemy(one, { 200, 0, 42.19f });
+            ScriptObject* const game = in(*one->info, u"Game") = &make(u"SHGame.SHGameInfo");
+            byte(*game, u"SHGameDifficulty") = 1;
+            for (const char16_t* each : { u"AttackAnimRate", u"MaxAllowedAttackShift", u"MaxAllowedFinishingAttackShift" })
+            {
+                ResizeArray(ElementOf(machine, person, each), list(person, each), 3);
+                for (int i = 0; i < 3; i++)
+                    reinterpret_cast<float*>(list(person, each).data)[i] = 1;
+            }
+            const bool begins = ask(*one, *one.action) == ActionStatus::Busy && shows(one, child) && yes(*one.action, u"m_IsBeingProcessed");
+            ends(*one, *one->body, one.b, child), tick(*one);
+            Expect(begins && over(one) && status(*one.action) == ActionStatus::Done && byte(*one->mesh, u"RootMotionMode") == 0, "an enemy without a way of its own strikes");
+            ask(*one, *one.action);
+            ScriptObject &again = make(does), &wound = hurt(1);
+            Expect(ask(*one, again) == ActionStatus::Failed && status(*one.action) == ActionStatus::Busy, "one blow at a time");
+            ask(*one, wound), tick(*one);
+            Expect(over(one) && status(*one.action) != ActionStatus::Busy, "a wound ends it");
+            ask(*one, *one.action), yes(person, u"bAfterHitInAttack") = true, real(person, u"AfterHitAnimRate") = 0.5f;
+            Expect(ask(*one, make(u"SHGame.PawnActionHit")) == ActionStatus::Done && !yes(state, u"bAfterHit"), "only who holds out a weapon slows it down");
+            count(*one.action, u"m_Status") = int32_t(ActionStatus::Failed), tick(*one);
+            Expect(over(one), "a blow that fails is over");
+        }
+
+        void Ceiling()
+        {
+            Monster one = monster(u"SHGame.SHPawnMinerBase", u"SHGame.AnimStateMinerJump", u"SHGame.MinerActionJump", u"JumpUp", { u"Jump1", u"Jump2", u"Jump3" });
+            ScriptObject &state = *one.state, &person = *one->person, &body = *in(person, u"CylinderComponent");
+            yes(thing(*one, u"Engine.Actor", { 0, 0, 550 }, 1000, 50), u"bWorldGeometry") = true;
+            yes(state, u"JumpUp") = true, real(state, u"MinJummpHeight") = 1, real(state, u"MaxJummpHeight") = 5, real(state, u"ResultingCylenderHeight") = 20, vector(*one.action, u"m_Destination") = { 0, 0, 480 };
+            const bool begins = ask(*one, *one.action) == ActionStatus::Busy && plays(*one->body, one.b, 0, 0.25f) && byte(state, u"MinerJumpState") == 1;
+            Expect(begins && Near(real(state, u"MinMaxBlendValue"), ((480 - 42.19f - 10) * 0.01f - 1) / 4, 0.001f) && byte(*one->mesh, u"RootMotionMode") == 3, "a miner gathers strength");
+            ends(*one, *one->body, one.b, 0);
+            Expect(byte(state, u"MinerJumpState") == 2 && plays(*one->body, one.b, 1, 0) && byte(person, u"Physics") == 0 && real(body, u"CollisionHeight") == 20 && Near(vector(*one->mesh, u"Translation"), { 0, 0, -20 }), "and is in the air");
+            ScriptObject& somebody = thing(*one, u"SHGame.SHPawn", { 500, 0, 42.19f }, 20, 40);
+            put(person, u"m_ActiveActions", one.action);
+            const bool passes = !Stops(machine, one->state, person, somebody, in(somebody, u"CylinderComponent"));
+            list(person, u"m_ActiveActions").count = 0;
+            Expect(passes && Stops(machine, one->state, person, somebody, in(somebody, u"CylinderComponent")), "where nobody is in its way");
+            vector(person, u"Location").z = 475, ends(*one, *one->body, one.b, 1);
+            Expect(byte(state, u"MinerJumpState") == 3 && byte(person, u"Physics") == 8 && real(person, u"BaseEyeHeight") == 0, "on the ceiling");
+            ends(*one, *one->body, one.b, 2), tick(*one);
+            Expect(over(one) && status(*one.action) == ActionStatus::Done && held(*one, 22) && !held(*one, 19), "and hangs there");
+
+            // There it crawls
+            Monster other = monster(u"SHGame.SHPawnMinerBase", u"SHGame.AnimStateMinerCrawl", u"SHGame.PawnActionCrouch", u"Crawls", { u"Idle", u"Turn", u"MoveForward", u"Land" });
+            ScriptObject &crawl = *other.state, &miner = *other->person;
+            for (const auto& [what, value] : { std::pair{ u"IdleBlendTime", 0.3f }, std::pair{ u"TurnBlendTime", 0.4f }, std::pair{ u"ForwardBlendTime", 0.5f }, std::pair{ u"MoveRotationRate", 5.0f }, std::pair{ u"StopTurnAngle", 60.0f }, std::pair{ u"MaximumAttackAngle", 30.0f } })
+                real(crawl, what) = value;
+            const auto how = [&] { return int(byte(crawl, u"CrawlState")); };
+            ask(*other, *other.action);
+            Expect(now(*other) == &crawl && how() == 1 && plays(*other->body, other.b, 0, 0.3f) && held(*other, 22) && status(*other.action) == ActionStatus::Done, "a miner rests on the ceiling");
+            tick(*other);
+            Expect(byte(miner, u"Physics") == 8 && Near(vector(miner, u"Floor"), { 0, 0, -1 }) && how() == 1, "which is its floor");
+            vector(miner, u"InputMove") = { 1, 0, 7 }, tick(*other);
+            Expect(how() == 3 && plays(*other->body, other.b, 2, 0.5f) && yaw(*other) == 0 && !held(*other, 30), "it crawls ahead, never up or down");
+            vector(miner, u"InputMove") = { 1, 1, 0 }, tick(*other);
+            const int32_t to = yaw(*other);
+            Expect(how() == 3 && to > 2000 && to < 8192 && Field<Rotator>(machine, miner, u"Rotation").pitch == 0, "and a little to the side");
+            yaw(*other) = 0, vector(miner, u"InputMove") = { 0, 1, 0 }, tick(*other);
+            Expect(how() == 2 && plays(*other->body, other.b, 1, 0.4f) && held(*other, 30) && yes(crawl, u"BlockRequest"), "or turns with an animation");
+            ScriptObject& attack = make(u"SHGame.MinerActionAttack");
+            byte(attack, u"m_Type") = 1, in(attack, u"m_Target") = &thing(*other, u"SHGame.SHPawn", { 0, 300, 42.19f }, 20, 40);
+            Expect(MinerCrawlAnswers(machine, other->state, crawl, &attack) == WalkerSays::Later, "meanwhile a blow has to wait");
+            real(*other.b.plays[1], u"NodeTotalWeight") = 1, ends(*other, *other->body, other.b, 1);
+            Expect(how() == 0 && !yes(crawl, u"BlockRequest"), "until the turn is over");
+            vector(miner, u"InputMove") = {}, tick(*other);
+            const bool rests = how() == 1;
+            Expect(rests && MinerCrawlAnswers(machine, other->state, crawl, &attack) == WalkerSays::Later && in(crawl, u"AttackAction") == &attack, "first it looks at who is to be struck");
+            tick(*other);
+            const bool turns = how() == 2;
+            ends(*other, *other->body, other.b, 1), yaw(*other) = 16384;
+            Expect(turns && MinerCrawlAnswers(machine, other->state, crawl, &attack) == WalkerSays::Ask && !in(crawl, u"AttackAction"), "and then it strikes");
+            byte(attack, u"m_AttackType") = 3, yaw(*other) = 0;
+            ScriptObject& wound = hurt(1);
+            yes(crawl, u"BlockRequest") = true;
+            const bool waits = MinerCrawlAnswers(machine, other->state, crawl, &wound) == WalkerSays::Later;
+            yes(crawl, u"BreakOnDamage") = true;
+            const bool takes = MinerCrawlAnswers(machine, other->state, crawl, &wound) == WalkerSays::Ask;
+            yes(crawl, u"BlockRequest") = false;
+            Expect(waits && takes && MinerCrawlAnswers(machine, other->state, crawl, &attack) == WalkerSays::Ask, "one of its blows goes anywhere");
+            other.b.plays.empty() ? void() : ends(*other, *other->body, other.b, 3);
+            Expect(how() != 2, "other animations leave it undecided");
+        }
+
+        void Mass()
+        {
+            Monster one = monster(u"SHGame.SHPawn", u"SHGame.AnimStateMoveShadeMass", u"SHGame.PawnActionCrouch", u"Stand2", {});
+            ScriptObject& person = *one->person;
+            ask(*one, *one.action), real(*one.state, u"RotationRate") = 1, tick(*one);
+            const Vector before = vector(person, u"Location");
+            vector(person, u"MoveVelocity") = { 0, 50, 0 }, tick(*one, 0.2f);
+            const int32_t some = yaw(*one);
+            tick(*one, 5);
+            Expect(byte(person, u"Physics") == 0 && some > 0 && some < 16384 && std::abs(yaw(*one) - 16384) < 3 && Near(vector(person, u"Location"), { before.x, before.y + 260, before.z }, 0.01f), "the shadow mass goes through everything and turns to where it goes");
+            vector(person, u"MoveVelocity") = {}, tick(*one, 5);
+            Expect(now(*one) == one.state && std::abs(yaw(*one)) < 3, "and looks to where it wants to when it stands");
+        }
+
+        void Shadows()
+        {
+            of_kind = u"SHGame.SHPawnShadowBase";
+            auto p = born();
+            of_kind = u"SHGame.SHPlayerPawn";
+            ScriptObject& shadow = *p->person;
+            in(*p->mesh, u"SkeletalMesh") = &shape, real(shadow, u"VisibilityFalloff") = 2;
+            const auto seen = [&]() -> float& { return real(shadow, u"CurrentMaterialVisibility"); };
+            const auto after = [&](bool visible, float seconds) { return yes(shadow, u"VisibilityState") = visible, Native::TickShadow(machine, p->state, shadow, seconds), seen(); };
+            Expect(Near(after(true, 0.2f), 0.4f) && after(true, 1) == 1 && Near(after(false, 0.3f), 0.4f) && after(false, 1) == 0, "a shadow comes into sight and goes out of it");
+            in(*p->mesh, u"SkeletalMesh") = nullptr;
+            Expect(fails([&] { Native::TickShadow(machine, p->state, shadow, 1); }, "a shadow without a body"), "if it has a body");
+        }
+
+        void Run()
+        {
+            Shadows();
+            Ferryman();
+            Flirts();
+            Enemy(u"SHGame.AnimStateAttackNPC", u"SHGame.PawnActionAttackStandard", 0);
+            Enemy(u"SHGame.AnimStateAttackScreamer", u"SHGame.ScreamerActionAttack", 2);
+            Ceiling();
+            Mass();
+            Habits();
+            Screamers();
+            Bogeyman();
+            Names();
+            Miners();
+        }
+    };
+}
+
+int main() { return RunTest<Monsters>(); }

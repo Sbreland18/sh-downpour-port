@@ -101,7 +101,7 @@ namespace Native::Persons
     void MakeRoom(ScriptMachine& m, EngineState& engine, ScriptObject& person, const Vector& safe)
     {
         constexpr uint32_t kSolid = 8351;
-        const auto stops = [&](const LineHit& hit) { return hit.actor && hit.actor != &person && Stops(m, person, *hit.actor, hit.component); }; // 82BC3B48
+        const auto stops = [&](const LineHit& hit) { return hit.actor && hit.actor != &person && Stops(m, engine, person, *hit.actor, hit.component); }; // 82BC3B48
         const Vector at = Field<Vector>(m, person, u"Location"), extent = ActorExtent(m, person);
         const std::vector<LineHit> here = WorldPlaces(m, engine, at, extent, kSolid);
         if (std::ranges::none_of(here, stops))
@@ -111,7 +111,7 @@ namespace Native::Persons
         const Vector from{ at.x, at.y, at.z + height }, to{ at.x, at.y, at.z - height };
         for (const LineHit& hit : WorldHits(m, engine, &person, from, to, { radius, radius, 0.5f }, kSolid)) // 82C217D0
         {
-            if (hit.actor && !Stops(m, person, *hit.actor, hit.component))
+            if (hit.actor && !Stops(m, engine, person, *hit.actor, hit.component))
                 continue;
             Vector place{ (to.x - from.x) * hit.time + from.x, (to.y - from.y) * hit.time + from.y, (to.z - from.z) * hit.time + from.z + height };
             if (place.z - at.z > Field<float>(m, person, u"MaxStepHeight") || (hit.actor && !Field<bool>(m, *hit.actor, u"bCanStepUpOn")))
@@ -167,7 +167,7 @@ namespace Native::Persons
         void Hold(ScriptMachine& m, EngineState& engine, ScriptObject& node, float at, bool notifies) // an animation that stands still
         {
             SetSequencePosition(m, engine, node, at, notifies);
-            StopAnimation(m, node);
+            StopAnimation(m, engine, node);
         }
         bool IsAdditive(ScriptMachine& m, ScriptObject& node) { return Field<bool>(m, *Field<ScriptObject*>(m, node, u"AnimSeq"), u"bIsAdditive"); }
 
@@ -188,7 +188,7 @@ namespace Native::Persons
                 }
                 SetSequencePosition(m, engine, *node, 0.0f, false);
                 Field<float>(m, *node, u"PreviousTime") = Field<float>(m, *node, u"CurrentTime");
-                StopAnimation(m, *node);
+                StopAnimation(m, engine, *node);
             }
             if (ScriptObject* door = DoorOf(m, state); door && opens)
             {
@@ -214,7 +214,7 @@ namespace Native::Persons
                 const float before = Field<float>(m, *node, u"PreviousTime");
                 SetSequencePosition(m, engine, *node, Field<float>(m, *sequence, u"SequenceLength") * progress, true);
                 Field<float>(m, *node, u"PreviousTime") = before;
-                StopAnimation(m, *node);
+                StopAnimation(m, engine, *node);
             }
             if (ScriptObject* door = DoorOf(m, state))
                 MoveDoor(m, engine, *door, progress);

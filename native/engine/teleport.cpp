@@ -63,7 +63,7 @@ namespace Native
                     if (ScriptObject* camera = As(m, Field<ScriptObject*>(m, *player, u"PlayerCamera"), u"SHGame.SHPlayerCamera"))
                         CameraTeleported(m, *camera, by, turn);
                 if (ScriptObject* mesh = As(m, Field<ScriptObject*>(m, actor, u"Mesh"), u"SHGame.SHAnimSkelMeshComponent"))
-                    MeshTeleported(m, *mesh, by, stops);
+                    MeshTeleported(m, state, *mesh, by, stops);
                 GiveOrder(m, actor, InputRequest(m, state, u"Teleported"));
             }
             if (Field<uint8_t>(m, actor, u"Physics") == kRigidBody)
@@ -138,7 +138,7 @@ namespace Native
         Tell(m, state, actor, by, turn, halt, stops);
     }
 
-    void MeshTeleported(ScriptMachine& m, ScriptObject& mesh, const Vector& by, bool stops)
+    void MeshTeleported(ScriptMachine& m, EngineState& state, ScriptObject& mesh, const Vector& by, bool stops)
     {
         Field<bool>(m, mesh, u"bIsTeleport") = true;
         Field<float>(m, mesh, u"TargetMeshZLocation") = by.z + Field<float>(m, mesh, u"TargetMeshZLocation");
@@ -159,7 +159,7 @@ namespace Native
             if (now && Is(m, *now, u"SHGame.AnimStateTrajectory"))
                 throw NotWritten("teleporting someone in the middle of an action");
             if (now && Is(m, *now, u"SHGame.AnimStateActionPoint"))
-                Persons::TeleportActionPoint(m, *now, stops);
+                Persons::TeleportActionPoint(m, state, *now, stops);
         }
     }
 

@@ -253,31 +253,35 @@ namespace Native::Persons
             Field<float>(m, *blend, u"BlendTimeToGo") = Field<float>(m, *blend, u"Child2Weight") = 0.0f;
             PlayOnBranch(m, engine, *in.tree, child, 0.1f, true, true, false);
         }
+    }
 
-        void SetBlendTarget(ScriptMachine& m, ScriptObject& blend, float to, float seconds) // function 464, 824ED890
+    void SetBlendTarget(ScriptMachine& m, ScriptObject& blend, float to, float seconds)
+    {
+        const bool adds = Is(m, blend, u"Engine.AnimNodeAdditiveBlending") || Is(m, blend, u"Engine.AnimNodeBlendPerBone"); // 824EE430: the second animation goes over the first one, which stays
+        to = to >= 0.0f ? (to < 1.0f ? to : 1.0f) : 0.0f;
+        Field<float>(m, blend, u"Child2WeightTarget") = to;
+        bool at_once = false;
+        if (Field<bool>(m, blend, u"bSkipBlendWhenNotRendered"))
         {
-            to = to >= 0.0f ? (to < 1.0f ? to : 1.0f) : 0.0f;
-            Field<float>(m, blend, u"Child2WeightTarget") = to;
-            bool at_once = false;
-            if (Field<bool>(m, blend, u"bSkipBlendWhenNotRendered"))
-            {
-                ScriptObject* const mesh = Field<ScriptObject*>(m, blend, u"SkelComponent");
-                if (!mesh)
-                    throw ScriptError("animations go over to others without a mesh");
-                at_once = !Field<bool>(m, *mesh, u"bRecentlyRendered");
-            }
-            if (at_once)
-                seconds = 0.0f;
-            if (at_once || !(seconds > 0.0f))
-            {
-                const Children both(m, blend);
-                if (both.Count() < 2)
-                    throw ScriptError("two animations of which one is missing");
-                Field<float>(m, blend, u"Child2Weight") = to;
-                both[0].Get<float>(u"Weight") = 1.0f - to, both[1].Get<float>(u"Weight") = to;
-            }
-            Field<float>(m, blend, u"BlendTimeToGo") = seconds;
+            ScriptObject* const mesh = Field<ScriptObject*>(m, blend, u"SkelComponent");
+            if (!mesh)
+                throw ScriptError("animations go over to others without a mesh");
+            at_once = !Field<bool>(m, *mesh, u"bRecentlyRendered");
         }
+        if (at_once)
+            seconds = 0.0f;
+        if (at_once || !(seconds > 0.0f))
+        {
+            const Children both(m, blend);
+            if (both.Count() < 2)
+                throw ScriptError("two animations of which one is missing");
+            Field<float>(m, blend, u"Child2Weight") = to;
+            both[0].Get<float>(u"Weight") = 1.0f - to, both[1].Get<float>(u"Weight") = to;
+        }
+        Field<float>(m, blend, u"BlendTimeToGo") = seconds;
+        if (adds)
+            if (const Children both(m, blend); both.Count() > 0)
+                both[0].Get<float>(u"Weight") = 1.0f;
     }
 
     void HearsWhenUsed(ScriptMachine& m, EngineState& engine, ScriptObject* what, ScriptName note)
@@ -1008,14 +1012,14 @@ namespace Native::Persons
         return person && Field<uint8_t>(m, *person, u"Physics") == kNoPhysics ? all | 1 : all;
     }
 
-    void TeleportActionPoint(ScriptMachine& m, ScriptObject& state, bool stops) // 82BBE3D8
+    void TeleportActionPoint(ScriptMachine& m, EngineState& engine, ScriptObject& state, bool stops) // 82BBE3D8
     {
         Flag(m, state, u"bTeleported") = true;
         if (stops)
             for (const Branch& in : BranchesOf(m, state))
                 for (int32_t i = 0; i < Children(m, *in.tree).Count(); i++)
                     for (ScriptObject* one : SequencesBelow(m, *in.tree, i))
-                        StopAnimation(m, *one);
+                        StopAnimation(m, engine, *one);
         if (Flag(m, state, u"bWalkToTarget"))
         {
             const Whose who = WhoseIs(m, state, u"Engine.Pawn");

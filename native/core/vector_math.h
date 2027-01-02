@@ -36,6 +36,7 @@ namespace Native
         Rotator ToRotator(float least = 0) const;
     };
     Matrix operator*(const Matrix& a, const Matrix& b);
+    Rotator ToRotator(const Vector& v); // the angles that turn forwards to where a vector points. 8234EF90
 
     struct Quaternion
     {

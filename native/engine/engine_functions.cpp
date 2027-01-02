@@ -7,6 +7,7 @@
 #include "player_figure.h"
 #include "radios.h"
 #include "scenery.h"
+#include "shadow_people.h"
 #include "gadgets.h"
 #include "input_sets.h"
 #include "level_steps.h"
@@ -555,6 +556,7 @@ namespace Native
                 ScriptObject* behavior = Field<ScriptObject*>(call.machine, *call.self, u"CurrentBehavior");
                 call.Return(behavior && Field<bool>(call.machine, *behavior, u"bIsPanicked"));
             });
+            RegisterShadows(machine, state);
             machine.Register(u"SHGame.SHPawn.GetDoNotTick", [](NativeCall& call) { call.Return(Field<bool>(call.machine, *call.self, u"m_DoNotTick")); }); // 82B89B08, 82C13420
             // 82C25A88, 82C258E8 and 82C25818: a lamp in the hand, or else in a pocket
             struct Lamp

@@ -186,7 +186,7 @@ namespace Native
             CopySets(m, body, u"AnimSets", figure, u"OrigAnimSets");
             CopySets(m, own, u"AnimSets", body, u"AnimSets");
             Field<ScriptObject*>(m, figure, u"OrigAnimTree") = Field<ScriptObject*>(m, body, u"Animations");
-            DropTree(m, body);
+            DropTree(m, state, body);
             WearTree(m, state, body, Of(m, own, u"Animations"));
             FollowActor(m, state, figure);
         }
@@ -255,9 +255,9 @@ namespace Native
             });
 
             CopySets(m, figure, u"OrigAnimSets", *body, u"AnimSets");
-            DropTree(m, *own);
+            DropTree(m, state, *own);
             WearTree(m, state, *own, Of(m, *body, u"Animations"));
-            DropTree(m, *body);
+            DropTree(m, state, *body);
             WearTree(m, state, *body, Of(m, figure, u"OrigAnimTree"));
             const bool of_title = Is(m, *body, u"SHGame.SHAnimSkelMeshComponent");
             if (of_title)
@@ -287,7 +287,7 @@ namespace Native
             if (of_title && (is(u"bTeleportPlayerOnFinish") || is(u"bCopyLocationToPlayer")))
             {
                 const Vector now = Field<Vector>(m, *player, u"Location");
-                MeshTeleported(m, *body, { now.x - before.x, now.y - before.y, now.z - before.z }, false);
+                MeshTeleported(m, state, *body, { now.x - before.x, now.y - before.y, now.z - before.z }, false);
             }
             MakePushBody(m, state, *player, Field<bool>(m, *player, u"bPushesRigidBodies"));
             if (is(u"bCopyLocationToPlayer"))

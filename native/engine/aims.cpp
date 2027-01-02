@@ -159,13 +159,6 @@ namespace Native
         return { place.m[0][0], place.m[0][1], place.m[0][2] };
     }
 
-    Rotator ToRotator(const Vector& v)
-    {
-        const auto angle = [](float radians) { return int32_t(Floor(double(float(double(radians * 65535.0f) * 0x1.45f306dc9c883p-3) + 0.5f))); };
-        const int32_t yaw = angle(float(Atan2(v.y, v.x)));
-        return { angle(float(Atan2(v.z, std::sqrt(MulAdd(v.y, v.y, v.x * v.x))))), yaw, 0 };
-    }
-
     Aim LookedAt(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Quaternion* turned) // 82BF3260, 82BC3A40
     {
         ScriptObject* const person = PersonOf(m, state, node);

@@ -39,6 +39,7 @@ namespace Native
     void UpdateLooking(ScriptMachine& m, const EngineState& state, ScriptObject& mesh);           // 82BB1CF0: where the head turns to
 
     // The states' own beginnings, for EnterState
+    void EnterStandMiner(ScriptMachine& m, EngineState& state, ScriptObject& stand); // 82BEA3A0
     void EnterStand(ScriptMachine& m, EngineState& state, ScriptObject& stand); // 82BE89E0
     void EnterMove(ScriptMachine& m, ScriptObject& move);                       // 82BDBB20
 }

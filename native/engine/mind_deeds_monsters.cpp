@@ -87,17 +87,14 @@ namespace Native
             return b.Otherwise();
         }
 
-        // 82A02428: how far up or down something blocks the way, as a part of it
+        // How far up or down something blocks the way, as a part of it
         std::optional<float> Blocked(const Monster& b, ScriptObject& body, float up)
         {
-            constexpr uint32_t kFlags = 8350;
             const Vector at = Field<Vector>(b.m, body, u"Location");
             Vector extent = ActorExtent(b.m, body);
             extent.z = 0.0f;
-            for (const LineHit& hit : WorldHits(b.m, b.state, nullptr, at, { at.x, at.y, at.z + up }, extent, kFlags))
-                if (!hit.actor || (Field<bool>(b.m, *b.m.Use(hit.actor), u"bBlockActors") && !Native::Is(b.m, *hit.actor, u"SHGame.SHPickup")))
-                    return hit.time;
-            return {};
+            const std::optional<LineHit> hit = FirstBlocker(b.m, b.state, at, { at.x, at.y, at.z + up }, extent);
+            return hit ? std::optional(hit->time) : std::nullopt;
         }
 
         ScriptObject* Miner(const Monster& b, Asks asks) // 82CE7378

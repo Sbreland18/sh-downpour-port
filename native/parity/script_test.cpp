@@ -59,6 +59,7 @@
 #include "world_loading.h"
 #include "level_streaming.h"
 #include "police_cars.h"
+#include "walks.h"
 #include "water.h"
 #include "camera_parts.h"
 #include "player_camera.h"
@@ -1137,6 +1138,8 @@ namespace
                 RunMenuWater(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "lamps") && mine())
                 RunLampsInPicture(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only.starts_with("monsters")) && mine())
+                RunMonsters(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "police") && mine())
                 RunPoliceCars(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "level-files") && mine())
@@ -7224,6 +7227,7 @@ namespace
 #include "menu_water_parity.inl"
 #include "lamps_parity.inl"
 #include "police_parity.inl"
+#include "monsters_parity.inl"
 #include "streaming_parity.inl"
 #include "level_files_parity.inl"
 #include "world_loading_parity.inl"

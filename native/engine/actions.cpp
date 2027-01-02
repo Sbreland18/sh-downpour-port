@@ -1,4 +1,5 @@
 #include "actions.h"
+#include "shadow_people.h"
 
 #include "ai_orders.h"
 #include "aims.h"
@@ -452,7 +453,10 @@ namespace Native
             }
             if (Is(m, person, u"SHGame.SHPawnShadowBase") && is(u"Damage") && !Field<bool>(m, action, u"bKill")) // 82C288A0
                 if (ScriptObject* const heart = Field<ScriptObject*>(m, person, u"m_PawnHeart"); heart && heart != &person)
-                    throw NotWritten("damage to a shadow, which its heart takes");
+                {
+                    HurtHeart(m, state, person, *heart, Inside(m, action, u"m_PawnDamageInfo"));
+                    Inside(m, action, u"m_PawnDamageInfo").Get<int32_t>(u"m_Damage") = 0;
+                }
             if (Is(m, person, u"SHGame.SHPawnBoss_WheelmanBigBase")) // 82C2B968
                 throw NotWritten("what the big one with the wheel does");
             DoAsPerson(m, state, person, action);
@@ -633,8 +637,8 @@ namespace Native
             m.Event(person, u"ScreamEmitterEnd");
             StopSpeaking(m, state, person);
         }
-        if (Is(m, person, u"SHGame.SHPawnShadowBase") && !is(u"Attack")) // 82C28818, function 1520
-            throw NotWritten("a shadow after what it did");
+        if (Is(m, person, u"SHGame.SHPawnShadowBase") && is(u"Attack")) // 82C28818, function 1520: it goes out of sight again
+            Field<bool>(m, person, u"VisibilityState") = false;
         if (own && !failed() && Is(m, person, u"SHGame.SHPawnBogeymanBase") && Is(m, action, u"SHGame.BogeymanActionAttack") && Field<uint8_t>(m, action, u"m_AttackType") == 3) // 82C26808
             Field<int32_t>(m, person, u"Health") = Field<int32_t>(m, person, u"HealthMax");
 

@@ -53,6 +53,8 @@ namespace Native
         : m_content(content), m_said(std::move(said)), m_settings(SettingsFiles::Parse(Contents(content / "Coalesced_INT.bin"))), m_world(m_program), m_machine(m_program, m_world)
     {
         m_world.UseSettings(&m_settings);
+        // A level that went away leaves its file open here, but nobody finds its objects any more.
+        m_world.is_there = [this](const ScriptObject& o) { return o.loaded || !o.stored || m_program.All().contains(o.stored); };
         m_state.has_package = [this](const std::u16string& name) { return m_content.Has(name); };
         m_state.load_package_now = [this](const std::u16string& name) { m_wanted.push_back({ name, [](ScriptObject*) {} }), WaitForLoading(m_state); };
         m_state.load_package = [this](const std::u16string& name, const std::function<void(ScriptObject*)>& then) { m_wanted.push_back({ name, then }); };

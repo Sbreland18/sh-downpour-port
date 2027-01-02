@@ -7,6 +7,7 @@
 #include "poses.h"
 #include "scalar_math.h"
 #include "sorting.h"
+#include "thinking.h"
 #include "walls.h"
 
 #include <algorithm>
@@ -32,7 +33,7 @@ namespace Native
         float Limited(float t) { return t < 0.0f ? 0.0f : t < 1.0f ? t : 1.0f; }
 
         // 824A8A40, 824A8A98, 824A8AD0, 824A8B40, 824A8C00, 82C19FA8, 82B31240, 82B48D30
-        bool IgnoresOther(ScriptMachine& m, ScriptObject& a, ScriptObject& other)
+        bool IgnoresOther(ScriptMachine& m, EngineState& state, ScriptObject& a, ScriptObject& other)
         {
             if (Is(m, a, u"Engine.BlockingVolume") && !Is(m, a, u"GameFramework.GameCameraBlockingVolume"))
                 return Is(m, other, u"Engine.Projectile");
@@ -40,9 +41,20 @@ namespace Native
                 const DefinitionId id = m.Program().Find(cls);
                 return id && m.Program().IsA(m.Use(&a)->type->id, id);
             };
-            for (const char16_t* own : { u"Engine.KActorFromStatic", u"Engine.KAsset", u"GameFramework.GameCameraBlockingVolume", u"SHGame.SHPawnMinerBase" })
-                if (is(own))
-                    throw NotWritten("whether a special actor blocks another");
+            if (is(u"GameFramework.GameCameraBlockingVolume")) // 829485A8
+                return !Is(m, other, u"GameFramework.GamePlayerCamera");
+            if (is(u"Engine.KActorFromStatic")) // 824A8C78
+                return Is(m, other, u"Engine.Pawn");
+            if (is(u"Engine.KAsset")) // 8277E4E0
+                return (!Field<bool>(m, a, u"bBlockPawns") && Is(m, other, u"Engine.Pawn")) || (Field<bool>(m, a, u"bIgnoreEncroachers") && Pushes(m, other));
+            if (is(u"SHGame.SHPawnMinerBase") && Is(m, other, u"SHGame.SHPawn")) // 82C27A18: nobody is in the way of a miner who jumps
+            {
+                constexpr int32_t kGoesOn = 2;
+                const ScriptArray& all = Field<ScriptArray>(m, a, u"m_ActiveActions");
+                for (int32_t i = 0; i < all.count; i++)
+                    if (ScriptObject* one = reinterpret_cast<ScriptObject**>(all.data)[i]; one && Is(m, *one, u"SHGame.MinerActionJump") && Field<int32_t>(m, *one, u"m_Status") == kGoesOn)
+                        return true;
+            }
             if (is(u"SHGame.PushableObject"))
                 return Field<ScriptObject*>(m, a, u"m_Manipulator") == &other;
             if (is(u"SHGame.SHPlayerCamera"))
@@ -58,8 +70,8 @@ namespace Native
                     ScriptObject* controller = Field<ScriptObject*>(m, pawn, u"Controller");
                     return controller && Is(m, *controller, u"SHGame.SHAIController");
                 };
-                if (Is(m, other, u"SHGame.SHPawn") && thinks(a) && thinks(other)) // function 1416
-                    throw NotWritten("whether two characters know each other");
+                if (Is(m, other, u"SHGame.SHPawn") && thinks(a) && thinks(other) && IsEnemyOf(m, state, a, other)) // function 1416
+                    return true;
                 if (ScriptObject* mesh = Field<ScriptObject*>(m, a, u"Mesh"); mesh && Is(m, *mesh, u"OurGameAnim.AnimSkelMeshComponent")) // 82A98710
                 {
                     if (Field<bool>(m, *mesh, u"bTerminated") && Is(m, other, u"Engine.Pawn"))
@@ -84,7 +96,16 @@ namespace Native
         }
     }
 
-    bool Ignores(ScriptMachine& m, ScriptObject& a, ScriptObject& other) { return IgnoresOther(m, a, other); }
+    bool Ignores(ScriptMachine& m, EngineState& state, ScriptObject& a, ScriptObject& other) { return IgnoresOther(m, state, a, other); }
+
+    std::optional<LineHit> FirstBlocker(ScriptMachine& m, EngineState& state, const Vector& from, const Vector& to, const Vector& extent)
+    {
+        constexpr uint32_t kWhat = 8350;
+        for (const LineHit& one : WorldHits(m, state, nullptr, from, to, extent, kWhat))
+            if (!one.actor || (Field<bool>(m, *m.Use(one.actor), u"bBlockActors") && !Is(m, *one.actor, u"SHGame.SHPickup")))
+                return one;
+        return {};
+    }
 
     bool Pushes(ScriptMachine& m, ScriptObject& a)
     {
@@ -92,7 +113,7 @@ namespace Native
         return Field<bool>(m, a, u"bCollideActors") && (physics == kRigidBody || physics == kInterpolating || Field<bool>(m, a, u"bCollideAsEncroacher"));
     }
 
-    bool Stops(ScriptMachine& m, ScriptObject& a, ScriptObject& b, ScriptObject* component)
+    bool Stops(ScriptMachine& m, EngineState& state, ScriptObject& a, ScriptObject& b, ScriptObject* component)
     {
         if (component && !Field<bool>(m, *component, u"BlockActors"))
             return false;
@@ -101,7 +122,7 @@ namespace Native
         const auto in_world = [&](ScriptObject& o) { return Field<bool>(m, o, u"bCollideWorld"); };
         if (!Field<bool>(m, b, u"bWorldGeometry"))
         {
-            if (Ignores(m, b, a) || Ignores(m, a, b))
+            if (Ignores(m, state, b, a) || Ignores(m, state, a, b))
                 return false;
             if (!world(b) && !Pushes(m, b))
                 return world(a) || Pushes(m, a) ? in_world(b) && blocks(a) : blocks(b) && blocks(a);
@@ -120,17 +141,17 @@ namespace Native
     namespace
     {
         // Function 420 of an actor: whether a line with these flags looks at it at all.
-        bool Looks(ScriptMachine& m, ScriptObject& actor, ScriptObject& component, ScriptObject* source, uint32_t flags)
+        bool Looks(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& component, ScriptObject* source, uint32_t flags)
         {
             const auto of_kind = [&] {
                 if ((flags & kTraceOnlyProjActor) != 0)
                     return Field<bool>(m, actor, u"bProjTarget") || (Field<bool>(m, actor, u"bBlockActors") && Field<bool>(m, component, u"BlockActors"));
-                return (flags & kTraceBlocking) == 0 || (source && Stops(m, *source, actor, &component));
+                return (flags & kTraceBlocking) == 0 || (source && Stops(m, state, *source, actor, &component));
             };
             const auto fixed = [&](uint32_t kind) { return Field<bool>(m, actor, u"bWorldGeometry") ? (flags & kTraceLevelGeometry) != 0 : (flags & kind) != 0 && of_kind(); };
             if (Is(m, actor, u"Engine.Pawn")) // 8267DA10
                 return ((flags & kTracePawns) != 0 || (Field<bool>(m, actor, u"bStationary") && (flags & kTraceOthers) != 0)) &&
-                       ((flags & kTraceBlocking) == 0 || (source && Stops(m, *source, actor, &component)));
+                       ((flags & kTraceBlocking) == 0 || (source && Stops(m, state, *source, actor, &component)));
             if (Is(m, actor, u"Engine.InterpActor") || Is(m, actor, u"Engine.KActor") || Is(m, actor, u"Engine.KAsset")) // 824A93A8, 827742E8
                 return (flags & kTraceMovers) != 0 && of_kind();
             if (Is(m, actor, u"Engine.Terrain")) // 8290E300
@@ -1050,7 +1071,7 @@ namespace Native
                 return Field<bool>(m, c, IsZero(extent) ? u"BlockZeroExtent" : u"BlockNonZeroExtent") && Field<bool>(m, c, u"CollideActors") && Field<bool>(m, *owner, u"bCollideActors");
             };
             if (!owner || !counts() ||
-                Belong(m, source, owner) || !Looks(m, *owner, c, source, flags))
+                Belong(m, source, owner) || !Looks(m, state, *owner, c, source, flags))
                 return {};
             LineHit hit;
             return ComponentLine(m, state, c, start, end, extent, flags, hit) ? std::optional(hit) : std::nullopt;
@@ -1109,7 +1130,7 @@ namespace Native
     std::optional<LineHit> FirstInWay(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags)
     {
         for (const LineHit& one : WorldHits(m, state, &person, start, end, extent, flags))
-            if (!one.actor || Stops(m, person, *one.actor, one.component))
+            if (!one.actor || Stops(m, state, person, *one.actor, one.component))
                 return one;
         return {};
     }
@@ -1165,7 +1186,7 @@ namespace Native
         const char16_t* blocks = IsZero(extent) ? u"BlockZeroExtent" : u"BlockNonZeroExtent";
         state.tree.Within({ centre.x - extent.x, centre.y - extent.y, centre.z - extent.z }, { centre.x + extent.x, centre.y + extent.y, centre.z + extent.z }, [&](ScriptObject& c) {
             ScriptObject* owner = Field<ScriptObject*>(m, c, u"Owner");
-            if (!owner || !Field<bool>(m, c, blocks) || !Field<bool>(m, c, u"CollideActors") || !Field<bool>(m, *owner, u"bCollideActors") || !Looks(m, *owner, c, nullptr, flags))
+            if (!owner || !Field<bool>(m, c, blocks) || !Field<bool>(m, c, u"CollideActors") || !Field<bool>(m, *owner, u"bCollideActors") || !Looks(m, state, *owner, c, nullptr, flags))
                 return false;
             LineHit hit;
             if (!ComponentOverlaps(m, state, c, centre, extent, flags, &hit))
@@ -1369,7 +1390,7 @@ namespace Native
             state.tree.Within({ low.x + shift.x, low.y + shift.y, low.z + shift.z }, { high.x + shift.x, high.y + shift.y, high.z + shift.z }, [&](ScriptObject& other) {
                 ScriptObject* owner = Field<ScriptObject*>(m, other, u"Owner");
                 if (!owner || std::find(met.begin(), met.end(), owner) != met.end() || !Field<bool>(m, other, u"CollideActors") || !Field<bool>(m, *owner, u"bCollideActors") || StandsOn(m, owner, &actor) ||
-                    !Looks(m, *owner, other, &actor, flags) || (in_film && Field<bool>(m, *owner, u"bWorldGeometry")))
+                    !Looks(m, state, *owner, other, &actor, flags) || (in_film && Field<bool>(m, *owner, u"bWorldGeometry")))
                     return false;
                 LineHit hit;
                 if (!ActorsOverlap(m, state, actor, *owner, hit, &other, c, shift))

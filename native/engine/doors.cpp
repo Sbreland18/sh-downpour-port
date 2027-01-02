@@ -123,7 +123,7 @@ namespace Native
             const float end = LengthOf(m, *node);
             ChooseChild(m, state, list, which, 0.0f);
             SetSequencePosition(m, state, *node, end, notifies);
-            StopAnimation(m, *node);
+            StopAnimation(m, state, *node);
         }
 
         // 82B34518: starts a movement
@@ -365,7 +365,7 @@ namespace Native
             const float before = Field<float>(m, *node, u"PreviousTime");
             SetSequencePosition(m, state, *node, now, notifies);
             Field<float>(m, *node, u"PreviousTime") = before;
-            StopAnimation(m, *node);
+            StopAnimation(m, state, *node);
             LeadBones(m, state, mesh, true, true);
         }
         void Go(ScriptMachine& m, EngineState& state, ScriptObject& door, float progress, bool now, bool notifies) // 82B27418

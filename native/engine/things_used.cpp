@@ -391,6 +391,7 @@ namespace Native
 
     void RegisterUses(ScriptMachine& machine, EngineState& state)
     {
+        machine.Register(u"SHGame.PawnActionAttack.GetTargetPosition", [&state](NativeCall& call) { call.Return(Persons::AimOf(call.machine, state, *call.self)); }); // 82B887A8
         machine.Register(u"SHGame.PawnActionInteraction.OnStart", [&state](NativeCall& call) { BeginUse(call.machine, state, *call.self); });
         machine.Register(u"SHGame.PawnActionInteraction.OnEnd", [&state](NativeCall& call) { EndUse(call.machine, state, *call.self); }); // 82B88798
         machine.Register(u"SHGame.SHPlayerPawn.OnInteractionEnd", [&state](NativeCall& call) { UseEnds(call.machine, state, *call.self, call.Get<bool>(0)); }); // 82B89730

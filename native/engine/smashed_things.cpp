@@ -93,7 +93,7 @@ namespace Native
         {
             if (Is(m, *animation, u"Engine.AnimNodeSequence")) // function 384; 82A0BD40 of a tree does nothing
                 SetSequencePosition(m, state, *animation, at, false);
-            StopAnimation(m, *animation);
+            StopAnimation(m, state, *animation);
             Field<bool>(m, mesh, u"bNeedsUpdateTransform") = Field<bool>(m, mesh, u"bUpdateKinematicBonesFromAnimation") = true;
             if (step != 0)
                 PlayAnimation(m, state, *animation, false, 1.0f, at - kAgain);
@@ -177,7 +177,7 @@ namespace Native
             throw ScriptError("a thing that breaks in more steps than its animation has");
         start = reinterpret_cast<const float*>(notes.data)[step] + kFurther;
         SetSequencePosition(m, state, *animation, start, false);
-        StopAnimation(m, *animation);
+        StopAnimation(m, state, *animation);
         const bool last = ++step == Field<int32_t>(m, actor, u"SmashStepsCount");
         TellBroken(m, state, actor, Field<ScriptObject*>(m, actor, u"AttackerInstigator"), last);
         if (last)

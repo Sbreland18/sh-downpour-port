@@ -986,7 +986,7 @@ namespace Native
                     continue;
                 if (!hit.actor)
                     throw NotWritten("a camera at something that is no actor");
-                if (!Stops(m, camera, *hit.actor, hit.component))
+                if (!Stops(m, state, camera, *hit.actor, hit.component))
                     continue;
                 const Vector way = Less(at, target);
                 stops.push_back({ { way.x * hit.time + target.x, way.y * hit.time + target.y, way.z * hit.time + target.z }, hit.actor });

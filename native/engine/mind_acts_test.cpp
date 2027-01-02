@@ -368,7 +368,20 @@ namespace
             Expect(begins && hurt && !In(screams, u"m_ScreamAction") && Heard({ "ScreamEmitterEnd" }), "one who screams");
             ScriptObject &shadow = Enemy(u"SHGame.SHPawnShadowBase"), &wheel = Enemy(u"SHGame.SHPawnBoss_WheelmanBigBase"), &bogey = Enemy(u"SHGame.SHPawnBogeymanBase");
             In(shadow, u"m_PawnHeart") = foe;
-            Expect(Refused([&] { Do(shadow, Blow(1, nullptr)); }, "its heart takes") && Refused([&] { End(shadow, Action(u"Turn")); }, "after what it did") && Refused([&] { Do(wheel, Action(u"Turn")); }, "with the wheel"), "what is not written");
+            Of<ScriptName>(Default(u"SHGameAI.SHAIServiceRequestDamage"), u"m_ServiceID") = Name(u"Input");
+            Body(shadow), In(shadow, u"m_PawnHeart") = murphy;
+            ScriptObject& through = Blow(7, foe);
+            Of<Vector>(*murphy, u"Location") = { 10, 20, 30 }, Of<Vector>(*foe, u"Location") = { 10, 20, 90 };
+            Do(shadow, through);
+            const Members told = Harm(*In(*At(*input, u"m_OtherRequests"), u"m_DamageInfo"));
+            const Vector at = told.Get<Vector>(u"m_Location"), from = told.Get<Vector>(u"m_Normal");
+            Expect(Count(*input, u"m_OtherRequests") == 1 && told.Get<int32_t>(u"m_Damage") == 7 && told.Get<ScriptObject*>(u"m_Instigator") == foe && told.Get<ScriptObject*>(u"m_DamageType") == Class(u"SHGame.SHDamageType_NoAnimReaction") && at == Vector{ 10, 20, 30 } && from == Vector{ 0, 0, 1 }, "what hurts a shadow hurts who throws it");
+            Expect(Whole(shadow, u"Health") == 100 && Harm(through).Get<int32_t>(u"m_Damage") == 0, "and not the shadow");
+            Yes(shadow, u"VisibilityState") = true, End(shadow, Action(u"Turn"));
+            const bool stays = Yes(shadow, u"VisibilityState");
+            End(shadow, Action(u"AttackSpecial"));
+            Expect(stays && !Yes(shadow, u"VisibilityState"), "after a blow it goes out of sight");
+            Expect(Refused([&] { Do(wheel, Action(u"Turn")); }, "with the wheel"), "what is not written");
             ScriptObject& takes = Make(u"SHGame.BogeymanActionAttack");
             Body(bogey), Whole(bogey, u"Health") = 5, Byte(takes, u"m_AttackType") = 3, End(bogey, takes);
             Expect(Whole(bogey, u"Health") == 100, "one who takes strength from others");
@@ -376,13 +389,13 @@ namespace
             ScriptObject &charles = Person(u"SHGame.SHPawnCharlesBase"), &heart = Make(u"SHGame.HeartBeat"), &trail = Make(u"SHGame.ActionPoint2_Trajectory"), &heals = Action(u"Heal");
             Body(charles), In(charles, u"HeartBeatEffect") = &heart, In(heals, u"m_Medikit") = &Make(u"SHGame.SHInventoryDef_Medikit");
             Do(charles, Blow(20, nullptr));
-            const bool told = Whole(heart, u"PawnHealth") == 80 && Whole(heart, u"ShockDamage") == 20;
+            const bool heard = Whole(heart, u"PawnHealth") == 80 && Whole(heart, u"ShockDamage") == 20;
             Whole(charles, u"Health") = 60, Do(charles, heals);
             const bool better = Whole(heart, u"PawnHealth") == 60;
             Do(charles, Use(u"TrajectoryEnter", &trail));
             const bool quiet = Yes(heart, u"bDisabled");
             Do(charles, Action(u"TrajectoryLeave"));
-            Expect(told && better && quiet && !Yes(heart, u"bDisabled"), "the player's heart");
+            Expect(heard && better && quiet && !Yes(heart, u"bDisabled"), "the player's heart");
             Expect(Do(charles, Action(u"GadgetUse")) == kSucceeded && Do(charles, Action(u"AutohealSetting")) == kSucceeded, "and settings");
         }
 

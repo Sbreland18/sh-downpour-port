@@ -9,6 +9,7 @@
 #include "bone_meshes.h"
 #include "character_states.h"
 #include "components.h"
+#include "player_camera.h"
 #include "poses.h"
 #include "scalar_math.h"
 
@@ -132,7 +133,7 @@ namespace Native
                     return;
                 }
                 now = length;
-                StopAnimation(m, node);
+                StopAnimation(m, state, node);
                 End(m, state, node, seconds - late, late);
             }
             else if (to < 0.0f)
@@ -145,17 +146,24 @@ namespace Native
                 }
                 const float late = to / std::fabs(way / seconds);
                 now = 0.0f;
-                StopAnimation(m, node);
+                StopAnimation(m, state, node);
                 End(m, state, node, late + seconds, late);
             }
         }
 
         // An animation that moves the camera
-        void RefuseCamera(ScriptMachine& m, ScriptObject& node)
+        void TickCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& node)
         {
-            if (Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance")
-                || (Field<ScriptObject*>(m, node, u"CameraAnim") && Field<bool>(m, node, u"bPlaying") && Field<bool>(m, node, u"bLoopCameraAnim") && Field<bool>(m, node, u"bRelevant")))
-                throw NotWritten("an animation that moves the camera");
+            const bool plays = Field<bool>(m, node, u"bPlaying") && Field<bool>(m, node, u"bRelevant");
+            if (ScriptObject* const film = Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance"))
+            {
+                if (CameraMovedBy(m, node) && plays)
+                    Field<float>(m, *film, u"TransientScaleModifier") *= Field<float>(m, node, u"NodeTotalWeight");
+                else
+                    EndCameraFilm(m, state, node);
+            }
+            else if (plays && Field<bool>(m, node, u"bLoopCameraAnim"))
+                StartCameraFilm(m, state, node);
         }
 
         void TickSequence(ScriptMachine& m, EngineState& state, ScriptObject& node, float seconds) // 824E46F8
@@ -187,7 +195,7 @@ namespace Native
                     InsertInArray(group.ElementOf(u"SeqNodes"), nodes, nodes.count, 1);
                     Data<ScriptObject*>(nodes)[nodes.count - 1] = &node;
                 }
-            RefuseCamera(m, node);
+            TickCameraFilm(m, state, node);
         }
 
         void TickGroups(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& tree, float seconds) // 824F08C8
@@ -358,7 +366,7 @@ namespace Native
                     return;
                 now = 0.0f;
             }
-            StopAnimation(m, node);
+            StopAnimation(m, state, node);
         }
 
         void TickCustom(ScriptMachine& m, EngineState& state, ScriptObject& node, float seconds) // 82A8FAA0
@@ -396,7 +404,7 @@ namespace Native
             }
             else
                 AdvanceCustom(m, state, node, seconds, true, true);
-            RefuseCamera(m, node);
+            TickCameraFilm(m, state, node);
 
             Field<bool>(m, node, u"bForceAnimEndNotify") = false;
             const float weight = Field<float>(m, node, u"NodeTotalWeight");
@@ -1087,10 +1095,10 @@ namespace Native
         {
             if (Is(m, node, u"SHGame.AnimNodeStrafeByDirection"))
                 return;
-            if (Is(m, node, u"Engine.AnimNodeSequence") && Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance"))
-                throw NotWritten("an animation that moves the camera");
             if (Field<bool>(m, node, u"bCallScriptEventOnBecomeRelevant")) // 824E94D8
                 m.Event(node, u"OnBecomeRelevant");
+            if (ScriptObject* film = Is(m, node, u"Engine.AnimNodeSequence") ? Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance") : nullptr) // 824E7CA8
+                Field<float>(m, *film, u"CurTime") = Field<float>(m, node, u"CurrentTime"), Field<float>(m, *film, u"PlayRate") = Field<float>(m, node, u"Rate");
             if (Is(m, node, u"OurGameAnim.AnimNodeCustomSequence")) // 82A8F298
             {
                 if (Field<bool>(m, node, u"bPlayOtherAnim"))
@@ -1111,10 +1119,11 @@ namespace Native
                     PlayRandom(m, state, node, 0.0f, 0.0f);
             }
         }
-        void Stops(ScriptMachine& m, ScriptObject& node) // function 372
+        void Stops(ScriptMachine& m, EngineState& state, ScriptObject& node) // function 372
         {
-            if (Is(m, node, u"Engine.AnimNodeSequence") && Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance"))
-                throw NotWritten("an animation that moves the camera");
+            const auto film = [&] { return Is(m, node, u"Engine.AnimNodeSequence") ? Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance") : nullptr; };
+            if (ScriptObject* const stays = film()) // 824E7CF8
+                Field<float>(m, *stays, u"PlayRate") = 0.0f;
             if (Field<bool>(m, node, u"bCallScriptEventOnCeaseRelevant")) // 824E9548
                 m.Event(node, u"OnCeaseRelevant");
             if (!Is(m, node, u"OurGameAnim.AnimNodeCustomSequence"))
@@ -1123,6 +1132,13 @@ namespace Native
             Field<ScriptObject*>(m, node, u"OldAnimSeq") = nullptr, Field<int32_t>(m, node, u"OldAnimLinkupIndex") = -1;
             if (bool& removes = Field<bool>(m, node, u"bRemoveSeqOnCeaseRelevant"))
                 removes = false, Field<ScriptObject*>(m, node, u"AnimSeq") = nullptr, Field<int32_t>(m, node, u"AnimLinkupIndex") = -1;
+            if (ScriptObject* const fades = film())
+            {
+                Field<float>(m, *fades, u"PlayRate") = 1.0f, Field<bool>(m, *fades, u"bAutoReleaseWhenFinished") = true;
+                if (!Field<bool>(m, *fades, u"bBlendingOut"))
+                    StopCameraFilm(m, state, *fades, false);
+                Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance") = nullptr;
+            }
             if (Field<bool>(m, node, u"bPlayOtherAnim") && Field<bool>(m, node, u"bFadeOutOtherAnimOnCeaseRelevant"))
                 EndPartner(m, node);
             Field<float>(m, node, u"PrevTickNodeTotalWeight") = 0.0f, Field<bool>(m, node, u"bBlendingIn") = false;
@@ -1196,7 +1212,7 @@ namespace Native
             else if (!(weight(i) > kUnseen))
             {
                 counts = 0, Field<int32_t>(m, *node, u"NodeTickTag") = tag;
-                Stops(m, *node);
+                Stops(m, state, *node);
                 now = anew = false, total = weight(i);
                 continue;
             }

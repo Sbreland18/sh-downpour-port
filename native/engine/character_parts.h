@@ -19,6 +19,7 @@ namespace Native::Persons
     // ---- Actions ----
 
     bool IsOver(ScriptMachine& m, ScriptObject& action);
+    bool MinerFlinches(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action);   // 82BDAD08: the same for a miner
     bool FlinchInPassing(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action); // 82BCB6B0: a blow shows while a person does something else. Whether the state has a use for the action
     void Finish(ScriptMachine& m, ScriptObject* action, bool well = true); // functions 324 and 328
     void Begin(ScriptMachine& m, ScriptObject& stage, ScriptObject& action); // 82A9C040
@@ -103,6 +104,7 @@ namespace Native::Persons
     void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate); // function 508, 82A9EA70: of all those
     Matrix BoneAt(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node, ScriptName name, float seconds); // 82BB3438: where an animation has a bone at a moment, as the mesh sees it
     Matrix BoneAt(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node, int32_t bone, float seconds, bool with_root = true); // without the root: what other bones do in relation to it
+    float SwapHeight(ScriptMachine& m, EngineState& engine, ScriptObject& person, float height); // 82BEA1D0: how high they were before; their feet stay where they are. character_paths.cpp
     int32_t ShownChild(ScriptMachine& m, ScriptObject& branch); // the child that a branch shows if its stage went over to it last, or -1
     bool IsCalled(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* name); // 82A85D68
     // Function 1448 of a person, 82C19040: something hurts them. Who decides for them hears of it. `tell` fills in what it is (SHGame.SHTypes.PawnDamageInfo).
@@ -116,10 +118,19 @@ namespace Native::Persons
     {
         Harm,   // 82BCFA10: at random
         Strike, // 82BC2AE0: by EngineState::strikes
+        AnyStrike, // the same for a state that does not remember the child
     };
     ScriptObject* ChooseOne(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& tree, int32_t child, Choice how);
     // 82BACBC8: when the animation of a node tells the title about something (SHGame.AnimNotifySHInfo), or `otherwise`.
     float ToldAt(ScriptMachine& m, ScriptObject& node, uint8_t info, float otherwise);
+
+    // ---- Blows, character_attack.cpp ----
+
+    ScriptObject* BlowIn(ScriptMachine& m, ScriptObject& node); // 82BACC80: what an animation says about the blow in it (SHGame.AnimNotifyAttackInfo), or null
+    float ByDifficulty(ScriptMachine& m, EngineState& engine, ScriptObject& person, const char16_t* list, float otherwise); // an entry of one of a person's lists for each difficulty. 82BACD98, 82BACCF8
+    float RateOfBlow(ScriptMachine& m, EngineState& engine, ScriptObject& person, ScriptObject& node, bool tires); // 82BACE38: how fast somebody strikes, by how tired they are and how hard the game is
+    BoneAtom RootAt(ScriptMachine& m, ScriptObject& mesh, ScriptObject& sequence, float seconds); // 826FFC70: where an animation has the root bone at a moment
+    void SetBlendTarget(ScriptMachine& m, ScriptObject& blend, float to, float seconds); // function 464 of a node that blends two, 824ED890. character_points.cpp
 
     // ---- States that a person leaves again ----
 
@@ -131,8 +142,8 @@ namespace Native::Persons
         void (*enter)(ScriptMachine&, EngineState&, ScriptObject& state);
         void (*tick)(ScriptMachine&, EngineState&, ScriptObject& state, float seconds);
         void (*leave)(ScriptMachine&, EngineState&, ScriptObject& state);
-        void (*hears_of_end)(ScriptMachine&, EngineState&, ScriptObject& state, ScriptObject& stage, ScriptObject& branch, ScriptObject& node);
-        bool (*takes)(ScriptMachine&, EngineState&, ScriptObject& state, ScriptObject* action);
+        void (*hears_of_end)(ScriptMachine&, EngineState&, ScriptObject& state, ScriptObject& stage, ScriptObject& branch, ScriptObject& node); // or null
+        bool (*takes)(ScriptMachine&, EngineState&, ScriptObject& state, ScriptObject* action); // or null: nothing
         uint32_t (*forbids)(ScriptMachine&, ScriptObject& state);
         const char16_t* over = u"bTransitionFinished"; // what says that it has come to its end (function 408), or null: its InternalState is 0
         void (*moves)(ScriptMachine&, EngineState&, ScriptObject& state, float seconds) = nullptr; // 316: after the pose of its mesh is made, where that takes the person
@@ -164,6 +175,20 @@ namespace Native::Persons
     NATIVE_ACT(Slide) // character_slides.cpp
     NATIVE_ACT(Trajectory) // character_paths.cpp
     NATIVE_ACT(Dodge) // character_dodges.cpp
+    // character_monsters.cpp; the habits of a flirt and of Napier, and a ferryman's blow, hear or take less than the others
+    NATIVE_ACT(AttackBogeyman)
+    NATIVE_ACT(AttackFerryman)
+    NATIVE_ACT(AttackFlirt)
+    NATIVE_ACT(AttackMiner)
+    NATIVE_ACT(MinerJump) // character_miners.cpp; without -Takes
+    NATIVE_ACT(MinerCrawl) // without -Takes
+    NATIVE_ACT(AttackName)
+    NATIVE_ACT(SpecialFlirt)
+    NATIVE_ACT(SpecialNapier)
+    NATIVE_ACT(SpecialScreamer)
+    NATIVE_ACT(SpecialShadow)
+    NATIVE_ACT(AttackNPC) // character_enemies.cpp
+    NATIVE_ACT(AttackScreamer)
     NATIVE_ACT(Locomotion) // character_walks.cpp; no `LocomotionTakes`, but `LocomotionAnswers` in walks.h
     NATIVE_ACT(Ride) // character_rides.cpp; `RideTakes`: whether an action is dealt with already and leads nowhere
 #undef NATIVE_ACT
@@ -184,11 +209,26 @@ namespace Native::Persons
     void TickActionPoint(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void PoseOfActionPoint(ScriptMachine& m, EngineState& engine, ScriptObject& state, Pose& pose); // function 312: once the pose of its stage is made
     void PlaceByActionPoint(ScriptMachine& m, EngineState& engine, ScriptObject& state);            // function 320: once the pose of the mesh is made
-    void TeleportActionPoint(ScriptMachine& m, ScriptObject& state, bool stops);                    // the person is somewhere else at once. `stops`: and does nothing more there
+    void TeleportActionPoint(ScriptMachine& m, EngineState& engine, ScriptObject& state, bool stops);                    // the person is somewhere else at once. `stops`: and does nothing more there
     uint32_t ActionPointForbids(ScriptMachine& m, ScriptObject& state);
     uint32_t DoorForbids(ScriptMachine& m, ScriptObject& state);
     void MoveByAttack(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     bool AttackMayBegin(ScriptMachine& m, ScriptObject& action);
+    void TickAttackBogeyman(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickAttackFlirt(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickAttackMiner(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickMinerCrawl(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void EnterMoveShadeMass(ScriptMachine& m, EngineState& engine, ScriptObject& state);
+    void TickMoveShadeMass(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickAttackName(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickSpecialScreamer(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickAttackNPC(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickAttackScreamer(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void MoveByAttackFlirt(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void MoveByAttackNPC(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void MoveByAttackScreamer(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void AttackBogeymanHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& note);
+    void AttackNameHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& note);
     void TickTrajectory(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void PoseOfTrajectory(ScriptMachine& m, EngineState& engine, ScriptObject& state, Pose& pose); // function 312: once the pose of its stage is made
     void DieOnPath(ScriptMachine& m, EngineState& engine, ScriptObject& state); // function 396

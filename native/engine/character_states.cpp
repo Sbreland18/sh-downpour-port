@@ -220,6 +220,7 @@ namespace Native
         const Act* ActOf(ScriptMachine& m, ScriptObject& state)
         {
             constexpr auto nothing = [](ScriptMachine&, ScriptObject&) -> uint32_t { return 0; }; // 82882AD0
+            constexpr auto sixteen = [](ScriptMachine&, ScriptObject&) -> uint32_t { return 16; }; // 8274FD98
             static constexpr Act kActs[] = {
                 { u"SHGame.AnimStateFall", EnterFall, TickFall, LeaveFall, FallHearsOfEnd, FallTakes, nothing },
                 { u"SHGame.AnimStateWeaponChange", EnterWeaponChange, TickWeaponChange, LeaveWeaponChange, WeaponChangeHearsOfEnd, WeaponChangeTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 1; } }, // 82A84CA8
@@ -243,6 +244,20 @@ namespace Native
                 { u"SHGame.AnimStateRide", EnterRide, TickRide, LeaveRide, RideHearsOfEnd, RideTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 4096; }, nullptr }, // 82BE22A8
                 { u"SHGame.AnimStateDodge", EnterDodge, nullptr, LeaveDodge, DodgeHearsOfEnd, DodgeTakes, nothing, u"bTransitionFinished" },
                 { u"SHGame.AnimStateLocomotion", EnterLocomotion, TickLocomotion, LeaveLocomotion, LocomotionHearsOfEnd, nullptr, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 1; }, nullptr }, // 82A84CA8
+                { u"SHGame.AnimStateAttackBogeyman", EnterAttackBogeyman, TickAttackBogeyman, LeaveAttackBogeyman, AttackBogeymanHearsOfEnd, AttackBogeymanTakes, nothing },
+                { u"SHGame.AnimStateAttackFerryman", EnterAttackFerryman, nullptr, LeaveAttackFerryman, nullptr, nullptr, sixteen, u"bAttackFinished" },
+                { u"SHGame.AnimStateAttackFlirt", EnterAttackFlirt, TickAttackFlirt, LeaveAttackFlirt, AttackFlirtHearsOfEnd, AttackFlirtTakes, nothing, u"bTransitionFinished", MoveByAttackFlirt },
+                { u"SHGame.AnimStateAttackMiner", EnterAttackMiner, TickAttackMiner, LeaveAttackMiner, AttackMinerHearsOfEnd, AttackMinerTakes, nothing },
+                { u"SHGame.AnimStateMinerJump", EnterMinerJump, nullptr, LeaveMinerJump, MinerJumpHearsOfEnd, nullptr, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 32; } }, // 828A41D0
+                { u"SHGame.AnimStateMinerCrawl", EnterMinerCrawl, TickMinerCrawl, LeaveMinerCrawl, MinerCrawlHearsOfEnd, nullptr, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 32; }, nullptr },
+                { u"SHGame.AnimStateMoveShadeMass", EnterMoveShadeMass, TickMoveShadeMass, [](ScriptMachine&, EngineState&, ScriptObject&) {}, nullptr, nullptr, nothing, nullptr },
+                { u"SHGame.AnimStateAttackName", EnterAttackName, TickAttackName, LeaveAttackName, AttackNameHearsOfEnd, AttackNameTakes, nothing },
+                { u"SHGame.AnimStateAttackNPC", EnterAttackNPC, TickAttackNPC, LeaveAttackNPC, AttackNPCHearsOfEnd, AttackNPCTakes, sixteen, u"bAttackFinished", MoveByAttackNPC },
+                { u"SHGame.AnimStateAttackScreamer", EnterAttackScreamer, TickAttackScreamer, LeaveAttackScreamer, AttackScreamerHearsOfEnd, AttackScreamerTakes, sixteen, u"bAttackFinished", MoveByAttackScreamer },
+                { u"SHGame.AnimStateSpecialFlirt", EnterSpecialFlirt, nullptr, LeaveSpecialFlirt, nullptr, nullptr, nothing },
+                { u"SHGame.AnimStateSpecialNapier", EnterSpecialNapier, nullptr, LeaveSpecialNapier, SpecialNapierHearsOfEnd, nullptr, nothing },
+                { u"SHGame.AnimStateSpecialScreamer", EnterSpecialScreamer, TickSpecialScreamer, LeaveSpecialScreamer, SpecialScreamerHearsOfEnd, SpecialScreamerTakes, nothing },
+                { u"SHGame.AnimStateSpecialShadow", EnterSpecialShadow, nullptr, LeaveSpecialShadow, SpecialShadowHearsOfEnd, SpecialShadowTakes, nothing },
                 { u"SHGame.AnimStateFire", EnterFire, TickFire, LeaveFire, FireHearsOfEnd, FireTakes, FireForbids, u"bAttackFinished" },
             };
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
@@ -358,10 +373,10 @@ namespace Native
         // Function 348 of an attack: where it goes to. 82BA2798, 82BA24B8
         Vector AimOf(ScriptMachine& m, const EngineState& state, ScriptObject& attack)
         {
-            if (!Is(m, attack, u"SHGame.PawnActionAttackStandard"))
+            if (!Is(m, attack, u"SHGame.PawnActionAttack"))
                 throw NotWritten("where an unusual attack goes to");
             ScriptObject* const target = Field<ScriptObject*>(m, attack, u"m_Target");
-            if (Field<uint8_t>(m, attack, u"m_Type") == 0)
+            if (Is(m, attack, u"SHGame.PawnActionAttackStandard") && Field<uint8_t>(m, attack, u"m_Type") == 0)
                 if (ScriptObject* other = As(m, target, u"SHGame.SHPawn"))
                 {
                     ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, *other, u"Mesh"));
@@ -532,6 +547,13 @@ namespace Native
         // Function 416 of a standing person, 82BE92F0: goes, if they want to. `shows`: with the animation at once.
         bool Go(ScriptMachine& m, EngineState& state, ScriptObject& stand, bool shows, float into)
         {
+            if (Is(m, stand, u"SHGame.AnimStateStandMiner")) // 82BEA370: now and then only
+            {
+                float& since = Field<float>(m, stand, u"CurrentTime");
+                if (since < Field<float>(m, stand, u"StepDelay"))
+                    return false;
+                since = 0.0f;
+            }
             const Whose who = WhoseIs(m, stand);
             if (!who || !WantsToMove(m, *who.person))
                 return false;
@@ -559,6 +581,8 @@ namespace Native
 
         void TickStand(ScriptMachine& m, EngineState& state, ScriptObject& stand, float seconds) // 82BE86A8
         {
+            if (Is(m, stand, u"SHGame.AnimStateStandMiner")) // 82BEA360
+                Field<float>(m, stand, u"CurrentTime") += seconds;
             const Whose who = WhoseIs(m, stand);
             ScriptObject* const mesh = TitleMesh(m, who.mesh);
             if (!who || !mesh || Falls(m, state, *who.person))
@@ -729,7 +753,7 @@ namespace Native
         bool TakesOnTheWay(ScriptMachine& m, EngineState& state, ScriptObject& way, ScriptObject* action) // function 412, 82A9CB88: only to refuse it
         {
             if (const Act* act = ActOf(m, way))
-                return act->takes(m, state, way, action);
+                return act->takes && act->takes(m, state, way, action); // 82882AD0: never
             if (!Field<bool>(m, way, u"bRejectActions"))
                 return false;
             if (Field<bool>(m, way, u"bFailActions"))
@@ -783,11 +807,11 @@ namespace Native
         Kind KindOf(ScriptMachine& m, ScriptObject& state)
         {
             const std::u16string& cls = ClassOf(m, state);
-            if (cls == u"OurGameAnim.AnimStateVolatile" || cls == u"SHGame.AnimStateBackgroundAdditiveDamage")
+            if (cls == u"OurGameAnim.AnimStateVolatile" || cls == u"SHGame.AnimStateBackgroundAdditiveDamage" || cls == u"SHGame.AnimStateMinerDamage")
                 return Kind::Volatile;
             if (cls == u"OurGameAnim.AnimStatePlay")
                 return Kind::Play;
-            if (cls == u"SHGame.AnimStateStand")
+            if (cls == u"SHGame.AnimStateStand" || cls == u"SHGame.AnimStateStandMiner")
                 return Kind::Stand;
             if (cls == u"SHGame.AnimStateMove")
                 return Kind::Move;
@@ -871,15 +895,17 @@ namespace Native
             const Kind kind = KindOf(m, state);
             if (Is(m, state, u"SHGame.AnimStateBackgroundAdditiveDamage"))
                 return FlinchInPassing(m, engine, state, action);
+            if (Is(m, state, u"SHGame.AnimStateMinerDamage"))
+                return MinerFlinches(m, engine, state, action);
             if (kind == Kind::Block && BlockKeeps(m, state, action))
                 return false; // the original says so, though the turn will be made
-            if (Is(m, state, u"SHGame.AnimStateLocomotion"))
+            if (const bool crawls = Is(m, state, u"SHGame.AnimStateMinerCrawl"); crawls || Is(m, state, u"SHGame.AnimStateLocomotion"))
             {
-                const WalkerSays says = LocomotionAnswers(m, engine, state, action);
+                const WalkerSays says = crawls ? MinerCrawlAnswers(m, engine, state, action) : LocomotionAnswers(m, engine, state, action);
                 later = says == WalkerSays::Later;
                 return says == WalkerSays::Ask && FindNext(m, state, action, next, on_the_way);
             }
-            if (kind == Kind::Act && ActOf(m, state)->takes(m, engine, state, action)) // on a ride
+            if (const Act* act = kind == Kind::Act ? ActOf(m, state) : nullptr; act && act->takes && act->takes(m, engine, state, action)) // on a ride
                 return true;
             if (action && (kind == Kind::Stand || kind == Kind::Move) && Is(m, *action, u"SHGame.PawnActionSetLocomotionStyle"))
             {
@@ -987,7 +1013,7 @@ namespace Native
         const Whose who = WhoseIs(m, stand);
         if (!who)
             return;
-        Field<ScriptObject*>(m, stand, u"StandTreeNode") = BranchNamed(m, *who.stage, { m.World().Names().Index(u"Stand"), 0 }); // function 412
+        Field<ScriptObject*>(m, stand, u"StandTreeNode") = BranchNamed(m, *who.stage, Is(m, stand, u"SHGame.AnimStateStandMiner") ? Field<ScriptName>(m, stand, u"m_Name") : ScriptName{ m.World().Names().Index(u"Stand"), 0 }); // function 412
         Field<uint8_t>(m, *who.mesh, u"RootMotionMode") = 3, Field<uint8_t>(m, *who.mesh, u"RootMotionRotationMode") = 1; // the person goes where the root bone does
         if (ScriptObject* action = ActionOf(m, *who.stage))
         {
@@ -998,6 +1024,20 @@ namespace Native
         }
         if (ScriptObject* body = TitleMesh(m, Field<ScriptObject*>(m, *who.person, u"Mesh")))
             SetLeftHand(m, *body, true, false);
+    }
+
+    void EnterStandMiner(ScriptMachine& m, EngineState& state, ScriptObject& stand)
+    {
+        constexpr uint32_t kOnCeiling = 22;
+        constexpr std::pair<const char16_t*, uint32_t> kStands[] = { { u"Stand", 19 }, { u"StandLow", 20 }, { u"Crouch", 21 } };
+        EnterStand(m, state, stand);
+        const Whose who = WhoseIs(m, stand);
+        if (!who)
+            return;
+        SetPawnState(m, *who.person, kOnCeiling, false, nullptr);
+        for (const auto& [name, one] : kStands)
+            SetPawnState(m, *who.person, one, Field<ScriptName>(m, stand, u"m_Name") == Named(m, name), nullptr);
+        Finish(m, ActionOf(m, *who.stage));
     }
 
     void EnterMove(ScriptMachine& m, ScriptObject& move)
@@ -1301,8 +1341,8 @@ namespace Native
                     PlayHearsOfEnd(m, *now, of, branch, node);
                 else if (kind == Kind::Block)
                     BlockHearsOfEnd(m, *now, branch, node);
-                else if (kind == Kind::Act)
-                    ActOf(m, *now)->hears_of_end(m, state, *now, of, branch, node);
+                else if (const Act* act = kind == Kind::Act ? ActOf(m, *now) : nullptr; act && act->hears_of_end)
+                    act->hears_of_end(m, state, *now, of, branch, node);
             }
     }
 

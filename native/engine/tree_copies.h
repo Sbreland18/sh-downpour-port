@@ -10,7 +10,7 @@ namespace Native
     // 827118A0: gives a mesh a copy of `tree_template` in place of the tree that it has, and starts it; null: no tree.
     void GiveTree(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject* tree_template);
 
-    void DropTree(ScriptMachine& m, ScriptObject& mesh); // 82706EF8: nothing is left of the tree that it has
+    void DropTree(ScriptMachine& m, EngineState& state, ScriptObject& mesh); // 82706EF8: nothing is left of the tree that it has
 
     void RegisterTrees(ScriptMachine& machine, EngineState& state);
 }

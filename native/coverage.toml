@@ -5850,3 +5850,170 @@ functions = [
     "82B81AC0", # ApplyDamage
     "82B81C28", # ShowDestroyedModel
 ]
+
+[[subsystem]]
+# The group "monsters" of the comparison.
+name = "The blows and habits of monsters"
+state = "verified"
+files = ["engine/character_monsters.cpp", "engine/character_enemies.cpp", "engine/character_miners.cpp"]
+test = "native_character_monsters"
+functions = [
+    "82BE84F8", # ends when hurt
+    "82BE8350", # enter special shadow
+    "82BE8450", # special shadow hears of end
+    "82BE74A0", # enter special flirt
+    "82BE7628", # enter special napier
+    "82BE7708", # special napier hears of end
+    "82BE7E18", # measure dodges
+    "82BE8020", # dodge
+    "82BE7B60", # enter special screamer
+    "82BE7890", # tick special screamer
+    "82BE7C90", # leave special screamer
+    "82BE7D18", # special screamer hears of end
+    "82BC6438", # enter attack ferryman
+    "82BC64A8", # leave attack ferryman
+    "82BC5CD0", # side of plain blow
+    "82BC5B20", # enter attack bogeyman
+    "82BC5768", # tick attack bogeyman
+    "82BC5E78", # leave attack bogeyman
+    "82BC5F28", # attack bogeyman hears of end
+    "82BC6070", # attack bogeyman takes
+    "82BC6140", # attack bogeyman hears note
+    "82BC86D8", # enter attack name
+    "82BC8410", # tick attack name
+    "82BC88E0", # leave attack name
+    "82BC89B0", # attack name hears of end
+    "82BC8A38", # attack name takes
+    "82BC8C48", # attack name hears note
+    "82BD9078", # blend named
+    "82BC7F70", # enter attack miner
+    "82BC7B90", # tick attack miner
+    "82BC80E8", # leave attack miner
+    "82BC81C8", # attack miner hears of end
+    "82BC82A8", # attack miner takes
+    "82BC70A8", # enter attack flirt
+    "82BC67A8", # tick attack flirt
+    "82BC6DD0", # move by attack flirt
+    "82BC7320", # leave attack flirt
+    "82BC7400", # attack flirt hears of end
+    "82BC75E0", # attack flirt takes
+    "82BD9168", # the attack with a name that somebody is at
+    "82BC6610", # how far the first animation of a child takes somebody
+    "82BC7718", # where somebody comes out who goes around a place at a distance, along everything
+    "82BCA2E8", # turn by blow
+    "82BC54D8", # set rates
+    "82BCA038", # begin plain
+    "82BCA1A8", # begin special
+    "82BCB3F0", # begin jump
+    "82BCB570", # begin grab
+    "82BCB210", # begin pulling out
+    "82BC9C00", # begin enemys blow
+    "82BCB038", # begin screamers blow
+    "82BCA890", # move by jump
+    "82BC9078", # move by blow
+    "82BC96F8", # enter attack npc
+    "82BC8EB0", # tick attack npc
+    "82BC9828", # leave attack npc
+    "82BC98D0", # attack npchears of end
+    "82BC9A40", # attack npctakes
+    "82BCACF8", # enter attack screamer
+    "82BCA7A8", # tick attack screamer
+    "82BCA818", # move by attack screamer
+    "82BCAD00", # leave attack screamer
+    "82BCAD50", # attack screamer hears of end
+    "82BCAF70", # attack screamer takes
+    "82BC9E70", # along the ground, to where the blow goes
+    "82BCA420", # to where the blow goes, or will go in `seconds` if who it is for goes on like th
+    "82BC9D40", # somebody turns to the enemy first. Whether they do.
+    "82BDAF20", # enter miner jump
+    "82BDB120", # leave miner jump
+    "82BDB1F0", # miner jump hears of end
+    "82BD85F8", # step along
+    "82BD84B8", # enter miner crawl
+    "82BD83B8", # tick miner crawl
+    "82BD8A48", # leave miner crawl
+    "82BD8AC0", # miner crawl hears of end
+    "82BD8C90", # miner crawl answers
+    "82BDC338", # enter move shade mass
+    "82BDBEB0", # tick move shade mass
+    "82BD90F0", # a cast to an attack with a name
+    "824EE430", # the weights of animations laid over each other
+]
+
+[[subsystem]]
+# Not yet compared with the original one by one.
+name = "Shadow monsters, and what animations tell monsters"
+state = "written"
+files = ["engine/shadow_people.cpp", "engine/animation_notes.cpp", "engine/speech.cpp", "engine/things_used.cpp"]
+test = "native_character_monsters"
+functions = [
+    "82C28920", # a shadow's turn
+    "82C289C0", # it comes into sight or goes out of it
+    "82C28998", # SetVisibilityState
+    "82C289A8", # GetVisibilityState
+    "82C289B8", # SetVisibility
+    "82B897D0", # the same for scripts: UpdateShadowVisibility
+    "82B89868", # UpdateLightingDecal
+    "82B89888", # SetVisibilityState
+    "82B89928", # SetVisibility
+    "82B899C0", # GetVisibilityState
+    "82C28C70", # what hurts a shadow hurts who throws it
+    "82C29130", # a scream begins
+    "82C291E0", # and ends
+    "82C39628", # the same for the screamer
+    "82C72C90", # an animation in which somebody is hurt
+    "82703350", # a footstep
+    "827030B0", # an animation of the face
+    "82BB49D8", # the meshes of a thing hang on a bone
+    "82BB48E0", # a component is lit with somebody
+    "82C0DD50", # what is said where a thing is
+]
+
+[[subsystem]]
+# Not yet compared with the original one by one.
+name = "Animations that move the camera, and turning to a target"
+state = "written"
+files = ["engine/animations.cpp", "engine/animation_turns.cpp", "engine/animation_trees.cpp"]
+test = "native_character_monsters"
+functions = [
+    "82BF4C58", # a node that turns towards a target
+    "824ED458", # all animations below a node begin again
+    "824E7AC0", # the camera that an animation moves
+    "824E7D18", # its film begins
+    "824E7CA8", # the animation ends
+    "824E7CF8", # or something else plays
+    "824E4498", # a node's own end
+]
+
+[[subsystem]]
+# Not yet compared with the original one by one.
+name = "Ways over low things and along the ceiling"
+state = "written"
+files = ["engine/pawn_moves.cpp", "engine/actor_moves.cpp", "engine/world_checks.cpp", "engine/character_states.cpp", "engine/character_miners.cpp"]
+test = "native_character_monsters"
+functions = [
+    "8268D770", # who does not want to go on slows down
+    "8268EC98", # over what is low, else along it
+    "82C26DE8", # how high the ceiling is
+    "82C26AE0", # along the ceiling
+    "82C27A18", # nobody is in the way of a miner who jumps
+    "824A8C78", # who ignores a thing that was part of the level
+    "8277E4E0", # who ignores a body that breaks or falls
+    "829485A8", # what only the camera meets
+    "82BEA360", # a miner stands
+    "82BEA370", # now and then only
+    "82BEA3A0", # it begins to stand
+]
+
+[[subsystem]]
+# Not yet compared with the original one by one.
+name = "Smaller things for scripts"
+state = "written"
+files = ["engine/animations.cpp", "engine/actions.cpp", "engine/ai_orders.cpp"]
+test = "native_found_things"
+functions = [
+    "823342D0", # a direction as a rotation
+    "827127E8", # GetSocketWorldLocationAndRotation
+    "82B887A8", # GetTargetPosition
+    "82CDF3D8", # a service learns other settings
+]

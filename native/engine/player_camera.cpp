@@ -1403,9 +1403,9 @@ namespace Native
     }
     ScriptObject* PlayCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& camera, const CameraFilm& how)
     {
-        return PlayFilm(m, state, camera, how.film, { .blend_in = how.blend_in, .blend_out = how.blend_out, .loops = how.loops, .lasts = how.lasts }, true);
+        return PlayFilm(m, state, camera, how.film, { .rate = how.rate, .scale = how.scale, .blend_in = how.blend_in, .blend_out = how.blend_out, .loops = how.loops, .anywhere = how.anywhere, .lasts = how.lasts }, how.only_once);
     }
-    void StopCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& film) { Stop(m, state, film, true); }
+    void StopCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& film, bool at_once) { Stop(m, state, film, at_once); }
 
     void RegisterPlayerCamera(ScriptMachine& machine, EngineState& state)
     {

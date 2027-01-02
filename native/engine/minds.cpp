@@ -431,8 +431,12 @@ namespace Native
 
     ScriptObject* BuildPlan(ScriptMachine& m, EngineState& state, ScriptObject& plan)
     {
-        ScriptObject* const root = Field<ScriptObject*>(m, plan, u"m_EditorSpecificData");
-        return root ? As(m, Builder(m, state).Build(root, {}), u"OurGameAI.AIBrainWrapper") : nullptr;
+        return As(m, BuildPart(m, state, plan), u"OurGameAI.AIBrainWrapper");
+    }
+    ScriptObject* BuildPart(ScriptMachine& m, EngineState& state, ScriptObject& resource)
+    {
+        ScriptObject* const root = Field<ScriptObject*>(m, resource, u"m_EditorSpecificData");
+        return root ? Builder(m, state).Build(root, {}) : nullptr;
     }
 
     void InitMind(ScriptMachine& m, ScriptObject& mind, ScriptObject* bridge)

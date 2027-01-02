@@ -124,6 +124,13 @@ namespace Native
                     x *= by;
     }
 
+    Rotator ToRotator(const Vector& v)
+    {
+        const auto angle = [](float radians) { return int32_t(Floor(double(float(double(radians * 65535.0f) * 0x1.45f306dc9c883p-3) + 0.5f))); };
+        const int32_t yaw = angle(float(Atan2(v.y, v.x)));
+        return { angle(float(Atan2(v.z, std::sqrt(MulAdd(v.y, v.y, v.x * v.x))))), yaw, 0 };
+    }
+
     // sub_82350350, and sub_825D87B8 with numbers near 0 left out
     Rotator Matrix::ToRotator(float least) const
     {

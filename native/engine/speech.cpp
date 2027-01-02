@@ -39,13 +39,52 @@ namespace Native
 
         bool Stops(ScriptMachine& m, ScriptObject& op) { return Links(m, op, u"InputLinks").count > 1 && HasImpulse(m, op, 1); }
 
-        ScriptObject* Speaker(ScriptMachine& m, ScriptObject& op)
+        ScriptObject* SpeaksFrom(ScriptMachine& m, ScriptObject& op) // somebody, or a thing
         {
             const ScriptArray& targets = Field<ScriptArray>(m, op, u"Targets");
             ScriptObject* target = As(m, targets.count ? At(targets, 0) : nullptr, u"Engine.Actor");
             if (target && Is(m, *target, u"Engine.Controller"))
                 target = Field<ScriptObject*>(m, *target, u"Pawn");
-            return As(m, target, u"SHGame.SHPawn");
+            return m.Use(target);
+        }
+        ScriptObject* Speaker(ScriptMachine& m, ScriptObject& op) { return As(m, SpeaksFrom(m, op), u"SHGame.SHPawn"); }
+
+        // 82C0DD50: what is said where a thing is, with no mouth that moves
+        void SayFrom(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject& thing, ScriptName says)
+        {
+            const std::optional<Members> line = LineNamed(m, state, Line(m, op, false));
+            if (!line)
+                return;
+            const bool stops = says == m.NameFrom(kStop);
+            ScriptObject *const wave = m.Use(line->Get<ScriptObject*>(u"Sound")), *const cue = m.Use(line->Get<ScriptObject*>(u"SoundCue"));
+            if (wave && cue && stops)
+            {
+                const ScriptArray& parts = Field<ScriptArray>(m, thing, u"Components");
+                for (int32_t i = 0; i < parts.count; i++)
+                    if (ScriptObject* const sound = As(m, At(parts, i), u"Engine.AudioComponent"); sound && Field<ScriptObject*>(m, *sound, u"SoundCue") == cue)
+                    {
+                        HaltSound(m, state, *sound);
+                        break;
+                    }
+            }
+            else if (wave && cue)
+                if (ScriptObject* const sound = MakeSound(m, state, cue, &thing, false, true))
+                {
+                    Field<float>(m, *cue, u"Duration") = Field<float>(m, *wave, u"Duration");
+                    SetSoundWave(m, *sound, m.NameFrom(u"SpeechSoundCueWave"), wave);
+                    for (const char16_t* flag : { u"bAlwaysPlay", u"bUseOwnerLocation", u"bAutoDestroy", u"bShouldRemainActiveIfDropped", u"bAllowSpatialization" })
+                        Field<bool>(m, *sound, flag) = true;
+                    Field<bool>(m, *sound, u"bStopWhenOwnerDestroyed") = false;
+                    StartSound(m, state, *sound);
+                }
+            const float letters = float(line->Get<std::u16string>(u"Text").size());
+            ScriptObject* const notices = letters > 0.0f ? Notices(m, state) : nullptr;
+            if (!notices)
+                return;
+            if (stops)
+                HideSubtitle(m, *notices, Line(m, op, false));
+            else
+                ShowSubtitle(m, state, *notices, says, wave ? float(MulAdd(double(Field<float>(m, *wave, u"Duration")), 1.25, 0.5)) : MulAdd(letters, 0.05f, 0.5f), 0.0f);
         }
 
         // 82C0DB80: lines that people think, not say, make everything else quieter for as long as they last
@@ -333,14 +372,20 @@ namespace Native
         {
             constexpr uint8_t kPriority = 3;
             constexpr int32_t kImportance = 2;
-            ScriptObject* person = Speaker(m, op);
-            if (!person)
-                throw NotWritten("speech without a person");
-            ScriptObject& command = MakeThought(m, state, u"SHGameAI.SHAICommandSpeech"); // 82C075E0
-            Field<ScriptName>(m, command, u"m_ID") = Line(m, op, stops);
-            Field<int32_t>(m, command, u"m_Priority") = kImportance;
-            Field<bool>(m, command, u"m_Generic") = Field<bool>(m, op, u"IsGenericSpeech");
-            GiveOrder(m, *person, RequestFor(m, state, command, kPriority));
+            const ScriptName says = Line(m, op, stops);
+            if (ScriptObject* const person = Speaker(m, op); !person)
+            {
+                if (ScriptObject* const from = SpeaksFrom(m, op))
+                    SayFrom(m, state, op, *from, says);
+            }
+            else
+            {
+                ScriptObject& command = MakeThought(m, state, u"SHGameAI.SHAICommandSpeech"); // 82C075E0
+                Field<ScriptName>(m, command, u"m_ID") = says;
+                Field<int32_t>(m, command, u"m_Priority") = kImportance;
+                Field<bool>(m, command, u"m_Generic") = Field<bool>(m, op, u"IsGenericSpeech");
+                GiveOrder(m, *person, RequestFor(m, state, command, kPriority));
+            }
         }
         if (passed(u"VODuckingEndTime") && state.audio)
             ClearSoundMode(m, state, m.NameFrom(kDucking));

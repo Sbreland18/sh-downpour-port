@@ -1,5 +1,6 @@
 #include "thinking.h"
 #include "conditions.h"
+#include "ai_commands.h"
 #include "ai_orders.h"
 #include "behaviour_parts.h"
 #include "behaviours.h"
@@ -572,7 +573,22 @@ namespace Native
                 return status = kDone, true;
             }
             if (Is(m, request, u"SHGameAI.SHAIServiceRequestSynchronizedCommands"))
-                throw NotWritten("what several characters are to do together");
+            {
+                constexpr uint8_t kBeforeOthers = 3; // m_CommandPriority
+                const Members all = Inside(m, request, u"m_Commands");
+                for (int32_t i = 0; i < all.Get<ScriptArray>(u"m_Commands").count; i++)
+                {
+                    const Members one = all.InList(u"m_Commands", i);
+                    ScriptObject* const person = As(m, Field<ScriptObject*>(m, The(m, one.Get<ScriptObject*>(u"m_Target")), u"m_WrappedObject"), u"SHGame.SHPawn");
+                    if (!person)
+                        throw ScriptError("a command for somebody who is no person");
+                    const CommandPlace command(one.Inside(u"m_Command"));
+                    if (ScriptObject* controller = TakesOrders(m, person))
+                        PassOrder(m, *controller, RequestFor(m, state, The(m, command.command), kBeforeOthers, command.status));
+                }
+                Append(m, memory, u"m_SynchroRequest", &request);
+                return true;
+            }
             return false;
         }
 
@@ -595,10 +611,7 @@ namespace Native
                 bool busy = false;
                 for (int32_t k = 0; k < all.Get<ScriptArray>(u"m_Commands").count && !busy; k++)
                 {
-                    const Members command = all.InList(u"m_Commands", k).Inside(u"m_Command");
-                    if (command.Get<ScriptObject*>(u"m_AICommand")) // 82A6A450
-                        throw NotWritten("whether a command still goes on");
-                    busy = command.Get<uint8_t>(u"m_Status") == 1 || command.Get<uint8_t>(u"m_Status") == 2;
+                    busy = IsUnderWay(LookAfter(m, CommandPlace(all.InList(u"m_Commands", k).Inside(u"m_Command"))));
                 }
                 if (!busy)
                     Status(m, *At(together, i)) = kDone;

@@ -9,6 +9,7 @@
 #include "marks.h"
 #include "menu_water.h"
 #include "newcomers.h"
+#include "pawn_moves.h"
 #include "pickups.h"
 #include "scalar_math.h"
 #include "solid_bodies.h"
@@ -306,7 +307,7 @@ namespace Native
                 if (blocked)
                     return false;
                 if (regardless || (Field<bool>(m, actor, u"bNoEncroachCheck") && Field<bool>(m, *o, u"bNoEncroachCheck")) ||
-                    !Stops(m, *o, actor, Field<ScriptObject*>(m, actor, u"CollisionComponent")))
+                    !Stops(m, state, *o, actor, Field<ScriptObject*>(m, actor, u"CollisionComponent")))
                     continue;
                 // Is it in the actor now?
                 ScriptObject*& base = Field<ScriptObject*>(m, *o, u"Base");
@@ -342,7 +343,7 @@ namespace Native
         // Touches what a part of an actor met on its way.
         void TouchMet(ScriptMachine& m, EngineState& state, ScriptObject& actor, const LineHit& hit, ScriptObject* own, bool without_base)
         {
-            if ((without_base && StandsOn(m, &actor, hit.actor)) || Stops(m, actor, *hit.actor, hit.component) || hit.actor == &actor)
+            if ((without_base && StandsOn(m, &actor, hit.actor)) || Stops(m, state, actor, *hit.actor, hit.component) || hit.actor == &actor)
                 return;
             if (BeginTouch(m, state, actor, *hit.actor, hit.component, hit.location, hit.normal))
                 BeginTouch(m, state, *hit.actor, actor, own ? own : Field<ScriptObject*>(m, actor, u"CollisionComponent"), hit.location, hit.normal);
@@ -504,7 +505,7 @@ namespace Native
                         if ((flags & kMoveCarried) != 0 && base(*one.actor) && StandsOn(m, &actor, base(*one.actor)) && StandsOn(m, one.actor, base(actor)) && base(actor))
                             continue;
                         met = true;
-                        if (Stops(m, actor, *one.actor, one.component))
+                        if (Stops(m, state, actor, *one.actor, one.component))
                         {
                             hit = one;
                             break;
@@ -600,7 +601,10 @@ namespace Native
         const Vector direction = Unit(way);
         const float down = MulSub(direction.x + direction.y, 0.0f, direction.z), left = 1.0f - hit.time;
         if (std::fabs(hit.normal.z) < 0x1.99999ap-3f && down < 0.5f && down > -0x1.99999ap-3f)
-            throw NotWritten("stepping over something"); // function 548: 8268EC98, 8268E6D0
+        {
+            StepOver(m, state, actor, { 0.0f, 0.0f, -1.0f }, direction, { way.x * left, way.y * left, way.z * left }, hit);
+            return moved;
+        }
         const Vector wall = hit.normal;
         const float into = MulAdd(way.z, wall.z, MulAdd(way.y, wall.y, way.x * wall.x));
         Vector aside{ (way.x - into * wall.x) * left, (way.y - into * wall.y) * left, (way.z - into * wall.z) * left };

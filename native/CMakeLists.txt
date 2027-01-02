@@ -46,7 +46,7 @@ add_library(DownpourNative STATIC
     engine/scene_steps.cpp
     engine/map_marks.cpp engine/static_cameras.cpp engine/doors.cpp
     engine/camera_turns.cpp engine/character_acts.cpp engine/character_hands.cpp
-    engine/character_attack.cpp engine/character_contests.cpp engine/character_deaths.cpp engine/character_doors.cpp engine/character_fire.cpp engine/character_harm.cpp engine/character_items.cpp engine/character_paths.cpp engine/character_points.cpp engine/character_pushes.cpp engine/character_slides.cpp engine/character_rides.cpp engine/character_states.cpp engine/character_stays.cpp engine/character_walks.cpp engine/character_dodges.cpp engine/ultraviolet.cpp
+    engine/character_attack.cpp engine/character_contests.cpp engine/character_deaths.cpp engine/character_doors.cpp engine/character_fire.cpp engine/character_harm.cpp engine/character_items.cpp engine/character_paths.cpp engine/character_points.cpp engine/character_pushes.cpp engine/character_slides.cpp engine/character_rides.cpp engine/character_states.cpp engine/character_stays.cpp engine/character_walks.cpp engine/character_dodges.cpp engine/character_enemies.cpp engine/character_miners.cpp engine/character_monsters.cpp engine/shadow_people.cpp engine/ultraviolet.cpp
     engine/camera_frame.cpp
     engine/camera_views.cpp
     engine/player_camera.cpp
@@ -384,6 +384,9 @@ add_test(NAME native_character_states COMMAND NativeCharacterStatesTest)
 add_executable(NativeCharacterFightsTest engine/character_fights_test.cpp)
 target_link_libraries(NativeCharacterFightsTest PRIVATE DownpourNative)
 add_test(NAME native_character_fights COMMAND NativeCharacterFightsTest)
+add_executable(NativeCharacterMonstersTest engine/character_monsters_test.cpp)
+target_link_libraries(NativeCharacterMonstersTest PRIVATE DownpourNative)
+add_test(NAME native_character_monsters COMMAND NativeCharacterMonstersTest)
 set_tests_properties(native_character_fights PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(NativeCharacterPathsTest engine/character_paths_test.cpp)
 target_link_libraries(NativeCharacterPathsTest PRIVATE DownpourNative)
