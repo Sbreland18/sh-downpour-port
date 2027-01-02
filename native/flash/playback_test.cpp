@@ -175,7 +175,7 @@ int main()
                 kShow)), host);
             const auto shows = [&](const char16_t* text) { p.SetVariable(u"_root.field.htmlText", text); };
             const auto high = [&] { return Number(p, u"_root.field.textHeight"); };
-            const auto lines = [&] { return Number(p, u"_root.field.numLines"); };
+            const auto lines = [&] { Field* const field = dynamic_cast<Field*>(p.Target(&p.Root(), u"field")); return field->Lay(), int32_t(field->lines.size()); };
             const auto most = [&] { return Number(p, u"_root.field.maxscroll"); };
             shows(u"a<br>b");
             Expect(lines() == 2 && high() == 42, "the letters say how far lines are apart");

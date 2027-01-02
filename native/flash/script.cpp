@@ -261,7 +261,7 @@ namespace Native::Flash
         Function* const one = MakeFunction(std::move(code));
         Object* const prototype = Make<Object>();
         prototype->parent = of ? of : object_prototype;
-        prototype->Put(u"constructor", one, Property::Hidden);
+        prototype->own.Hold({ u"__proto__" }), prototype->Put(u"constructor", one, Property::Hidden);
         one->Put(u"prototype", prototype, Property::Hidden);
         in->Put(name, one, Property::Hidden);
         return one;

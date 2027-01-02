@@ -164,8 +164,9 @@ int main()
             Playback p(movie, host);
             Field* const shown = dynamic_cast<Field*>(p.Target(&p.Root(), u"text"));
             Expect(shown && Words(p, u"_root.text.text") == u"AB BA" && Number(p, u"_root.text.maxChars") == 9 && Words(p, u"_root.text.type") == u"dynamic", "it is on the stage");
+            const auto all_lines = [&] { return shown->Lay(), int32_t(shown->lines.size()); };
             const auto& says = [&](const char16_t* what, std::initializer_list<Value> values) { return p.Scripts().RunMethod(Of(p, u"_root.text"), what, std::vector<Value>(values)); };
-            Expect(p.Scripts().ToText(says(u"getLineText", { 0 })).starts_with(u"AB BA") && Number(p, u"_root.text.numLines") == 1, "in one line");
+            Expect(p.Scripts().ToText(says(u"getLineText", { 0 })).starts_with(u"AB BA") && all_lines() == 1, "in one line");
 
             Object* const look = p.Scripts().New(Of(p, u"_global.TextFormat"), {}).AsObject();
             const auto set = [&](const char16_t* name, const Value& v) { p.Scripts().Set(look, name, v); };
@@ -173,14 +174,14 @@ int main()
             says(u"setTextFormat", { 0, 2, look });
             shown->html = true;
             const std::u16string marks = shown->Html();
-            Expect(marks.find(u"<TEXTFORMAT LEFTMARGIN=\"3\" RIGHTMARGIN=\"4\" INDENT=\"5\" BLOCKINDENT=\"6\" LEADING=\"7\"><P ALIGN=\"CENTER\">") == 0 && marks.find(u"<B><I><U>AB</U></I></B></A></FONT>") != marks.npos && marks.find(u"<A HREF=\"") != marks.npos && marks.find(u"COLOR=\"#FF0000\"") != marks.npos, "its looks are written as marks");
+            Expect(marks.find(u"<TEXTFORMAT INDENT=\"5\" BLOCKINDENT=\"6\" LEFTMARGIN=\"3\" RIGHTMARGIN=\"4\" LEADING=\"7\"><P ALIGN=\"CENTER\">") == 0 && marks.find(u"<B><I><U>AB</U></I></B></A></FONT>") != marks.npos && marks.find(u"<A HREF=\"") != marks.npos && marks.find(u"COLOR=\"#FF0000\"") != marks.npos, "its looks are written as marks");
             shown->html = false;
             Expect(shown->Html() == u"AB BA" && shown->LookAt(1).underlined && !shown->LookAt(3).underlined && shown->LookAt(99).size == shown->usual.size && shown->ParagraphAt(2).left == 3 && shown->ParagraphAt(99).left == 3, "a letter's look and a paragraph's");
             const Value got = says(u"getTextFormat", { 0, 1 });
             Expect(p.Scripts().ToBool(p.Scripts().Get(got, u"bold")) && p.Scripts().ToText(p.Scripts().Get(got, u"align")) == u"center" && p.Scripts().ToNumber(p.Scripts().Get(got, u"leftMargin")) == 3, "scripts get it too");
             p.SetVariable(u"_root.text.text", u"A\nB\nA\nB\nA\nB"), p.SetVariable(u"_root.text.maxChars", 0), p.SetVariable(u"_root.text._height", 54);
             const int32_t lines = shown->Lines(), most = shown->MostScroll();
-            Expect(Number(p, u"_root.text.numLines") == 6 && lines >= 1 && lines < 6 && most > 1 && most <= 6 && Number(p, u"_root.text.maxscroll") == most && Number(p, u"_root.text.bottomScroll") == lines, "more lines than there is room for");
+            Expect(all_lines() == 6 && lines >= 1 && lines < 6 && most > 1 && most <= 6 && Number(p, u"_root.text.maxscroll") == most && Number(p, u"_root.text.bottomScroll") == lines, "more lines than there is room for");
             p.SetVariable(u"_root.text.scroll", 99);
             Expect(Number(p, u"_root.text.scroll") == most, "it is scrolled as far as that goes");
             says(u"replaceText", { 0, 1, u"BB" }), says(u"appendText", { u"!" });

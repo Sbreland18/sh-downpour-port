@@ -118,6 +118,7 @@ namespace Native::Flash
         uint8_t align = 0; // left, right, center, justify
         float left = 0, right = 0, indent = 0, block_indent = 0, leading = 0;
         bool bullet = false, spaced = false; // spaced: its leading is given, and that of its letters doesn't count
+        uint8_t given = 0; // which others are, also as 0; scripts see nothing for the rest. 1 left, 2 right, 4 indent, 8 block_indent
         bool operator==(const ParagraphLook&) const = default;
     };
     struct TextRun // letters that look the same
@@ -129,6 +130,7 @@ namespace Native::Flash
     {
         std::vector<TextRun> runs;
         ParagraphLook look;
+        std::optional<TextLook> blank{}; // what letters in it would look like, if it has none
     };
 
     struct FontUse // a font of a movie, or one that the host gives
@@ -168,6 +170,7 @@ namespace Native::Flash
         size_t Length() const;
         // The looks from one letter to another, each changed; and those that a new letter or paragraph has
         void Change(size_t from, size_t to, const std::function<void(TextLook&)>& look, const std::function<void(ParagraphLook&)>& paragraph);
+        void Replace(size_t from, size_t to, const std::u16string& text); // the new letters look as the first of those that go
         const TextLook& LookAt(size_t at) const;
         const ParagraphLook& ParagraphAt(size_t at) const;
         int32_t Lines(); // as many as are seen at once
@@ -181,7 +184,7 @@ namespace Native::Flash
         TextLook usual;
         ParagraphLook usual_paragraph;
         std::u16string variable;
-        bool html = false, wraps = false, multiline = false, password = false, selectable = true, input = false, embedded = true, border = false, filled = false, translates = true;
+        bool html = false, wraps = false, multiline = false, password = false, selectable = true, input = false, embedded = true, border = false, filled = false, translates = true, condenses = false;
         Color border_color{ 0, 0, 0, 255 }, fill_color{ 255, 255, 255, 255 };
         uint8_t auto_size = 0;     // none, left, right, center
         uint8_t vertical = 0;      // top, center, bottom

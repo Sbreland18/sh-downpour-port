@@ -506,7 +506,7 @@ namespace Native::Flash
             field->usual.font = FontName(origin.movie, text->font), field->usual.size = text->height / kTwips, field->usual.color = text->color;
             if (const Font* const font = Resolve(origin.movie, text->font).movie ? std::get_if<Font>(Resolve(origin.movie, text->font).Get()) : nullptr)
                 field->usual.bold = font->bold, field->usual.italic = font->italic;
-            field->usual_paragraph = { .align = uint8_t(text->align == 1 ? 1 : text->align), .left = text->left / kTwips, .right = text->right / kTwips, .indent = text->indent / kTwips, .block_indent = 0, .leading = text->leading / kTwips, .bullet = false, .spaced = text->spaced };
+            field->usual_paragraph = { .align = uint8_t(text->align == 1 ? 1 : text->align), .left = text->left / kTwips, .right = text->right / kTwips, .indent = text->indent / kTwips, .block_indent = 0, .leading = text->leading / kTwips, .bullet = false, .spaced = text->spaced, .given = uint8_t(text->spaced ? 7 : 0) };
             item = field;
         }
         else
@@ -930,18 +930,21 @@ namespace Native::Flash
             queue->erase(queue->begin());
             if (one.item && one.item->gone)
                 continue;
+            std::exception_ptr missing; // thrown on from outside the handler: inside of one, the memory checks of Windows fail
             try
             {
                 one.what();
             }
             catch (const NotWritten&)
             {
-                throw;
+                missing = std::current_exception();
             }
             catch (const ScriptError& e)
             {
                 Warn(e.what());
             }
+            if (missing)
+                std::rethrow_exception(missing);
         }
     }
 
@@ -1299,7 +1302,7 @@ namespace Native::Flash
     }
     Object* Playback::Child(Object* from, const std::u16string& path)
     {
-        Item* at = dynamic_cast<Item*>(from);
+        Item* at = from ? dynamic_cast<Item*>(from) : m_root;
         size_t i = 0;
         if (!path.empty() && path[0] == u'/')
             at = m_root, i = 1;
