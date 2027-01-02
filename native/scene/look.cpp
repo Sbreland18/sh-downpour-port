@@ -49,6 +49,7 @@ int main(int count, char** given)
     std::vector<Lamp> lamps, effects;
     std::vector<std::pair<int, int>> presses;
     std::vector<std::pair<int, std::u16string>> steps;
+    std::vector<std::string> known;
     float splash = 0, splash_radius = 0;
     for (int i = 1; i < count; i++)
         if (!std::strcmp(given[i], "--turns") && i + 1 < count)
@@ -94,6 +95,8 @@ int main(int count, char** given)
             draws = std::atoi(given[++i]);
         else if (!std::strcmp(given[i], "--parts") && i + 1 < count)
             least_parts = size_t(std::atoi(given[++i]));
+        else if (!std::strcmp(given[i], "--known") && i + 1 < count) // something that is known not to be drawn yet, which does not make this fail
+            known.push_back(given[++i]);
         else if (!std::strcmp(given[i], "--colors") && i + 1 < count)
             least_colors = size_t(std::atoi(given[++i]));
         else if (!std::strcmp(given[i], "--tones") && i + 1 < count) // SceneHighLights, SceneMidTones and SceneDesaturation, for a level that is seen without the chapter that sets them
@@ -199,7 +202,7 @@ int main(int count, char** given)
         std::ifstream shaders(folder / "GlobalShaderCache-Xbox360.bin", std::ios::binary);
         const std::vector<uint8_t> general{ std::istreambuf_iterator<char>(shaders), {} };
         int troubles = 0;
-        Scene::SceneRenderer renderer(*window.device, m, game.State(), outside, ReadGlobalShaders(general), [&](const std::string& what) { std::printf("  %s\n", what.c_str()), troubles++; });
+        Scene::SceneRenderer renderer(*window.device, m, game.State(), outside, ReadGlobalShaders(general), [&](const std::string& what) { std::printf("  %s\n", what.c_str()), troubles += std::ranges::none_of(known, [&](const std::string& one) { return what.find(one) != std::string::npos; }); });
         renderer.Ripples(ripples);
         if (const auto seen = placed || point >= 0 ? std::nullopt : Scene::ViewOfPlayer(m, game.State()))
         {

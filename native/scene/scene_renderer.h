@@ -7,6 +7,7 @@
 #include "drawn_marks.h"
 #include "drawn_meshes.h"
 #include "drawn_beams.h"
+#include "drawn_copies.h"
 #include "drawn_films.h"
 #include "drawn_particles.h"
 #include "falling_light.h"
@@ -87,6 +88,8 @@ namespace Native::Scene
         {
             std::vector<Level> levels;
             std::vector<BoneAtom> to_bones; // DrawnMesh
+            Vector middle;    // of a ball around it
+            float radius = 0;
             int32_t light_set = 0; // which of a corner's places are those on pictures of light
         };
         struct Lit // a component's own
@@ -123,6 +126,7 @@ namespace Native::Scene
         {
             DrawnParticles drawn;
             bool flare = false;  // ... or the four corners of a lamp's glow (FlareCorner)
+            bool copies = false; // ... or copies of a mesh (CopyCorner)
             float uncovered = 1; // how much of that lamp
             std::unique_ptr<Rhi::Buffer> corners, order; // as large as they have ever had to be
         };
@@ -198,7 +202,7 @@ namespace Native::Scene
         bool Fit(Canvas& canvas, uint32_t width, uint32_t height);
         bool Scene_(const View& view, const Seeing& from, const Shown& shown); // onto m_canvas
         bool Captures(const View& view, const Seeing& from); // pictures of the scene that things in it show
-        enum class What : uint8_t { Nothing, LevelEffects, Particles, Flare, Ground, Water, Skin, Mesh, Mirror, Camera };
+        enum class What : uint8_t { Nothing, LevelEffects, Particles, Flare, Ground, Water, Skin, Mesh, Copies, Mirror, Camera, Above };
         What WhatIs(const ObjectType& type); // for the picture
         void Look(); // what is there: fills m_there
         bool IsSeen(ScriptObject& component);
@@ -226,6 +230,7 @@ namespace Native::Scene
         bool MakeBoxOrder();
         bool DrawPattern(const Lamp& lamp, const View& view);
         void Flare_(ScriptObject& flare, const View& view, const Matrix& view_projection, std::vector<Piece>& clear);
+        void Copies_(ScriptObject& component, const View& view, std::deque<FallingLight>& falling, std::vector<Piece>& solid, std::vector<Piece>& clear);
         bool SendFlock(Flock& flock, const void* corners, size_t bytes);
         bool DrawDarkening(const std::vector<Piece>& clear, const View& view, const Matrix& view_projection);
         bool DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection);
@@ -271,6 +276,7 @@ namespace Native::Scene
         Canvas m_canvas, m_other; // the second: while a picture that is in the scene is drawn, that of the scene, and otherwise that of the last such picture
         std::unique_ptr<Rhi::Texture> m_between, m_picture;
         std::unordered_map<const ScriptObject*, float> m_captured; // when each of those pictures was last drawn
+        bool HowFar(const View& view, ScriptObject& capture);
         bool m_color_is_seen = false, m_depth_is_seen = false; // in this picture
         std::unique_ptr<Rhi::Texture> m_shadow, m_shadow_beside; // the picture of a shadow, and what stands next to it as a target
         std::vector<std::unique_ptr<Rhi::Buffer>> m_shadow_boxes;

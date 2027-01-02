@@ -4143,7 +4143,10 @@ namespace
             m_current_rt2 = s.rtv >= 0 ? &s : nullptr;
         }
 
-        void SetViewport(float x, float y, float width, float height) override { m_viewport = {x, y, width, height, 0.0f, 1.0f}; }
+        void SetViewport(float x, float y, float width, float height, float nearest, float farthest) override
+        {
+            m_viewport = {x, y, width, height, nearest, farthest};
+        }
 
         void SetScissor(int32_t left, int32_t top, int32_t right, int32_t bottom) override
         {
