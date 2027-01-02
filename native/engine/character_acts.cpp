@@ -137,7 +137,7 @@ namespace Native
                     const float gravity = Gravity(m, state, person);
                     const Vector from{ place[0], place[1], place[2] }, to{ time * velocity.x + from.x, velocity.y * time + from.y, velocity.z * time + from.z + gravity * time * time * 0.5f };
                     for (const LineHit& hit : WorldHits(m, state, &person, from, to, {}, 8351)) // 82BD9820
-                        if (!hit.actor || Stops(m, person, *hit.actor, hit.component))
+                        if (!hit.actor || Stops(m, state, person, *hit.actor, hit.component))
                         {
                             PlayOnBranch(m, state, *tree, child, 0.1f, true, false, false);
                             near = true;

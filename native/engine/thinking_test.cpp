@@ -122,7 +122,7 @@ namespace
         t.Class("SHAIServiceRequestGroupAttacker", about, { Real("m_WeightBase"), Real("m_WeightIncrementPerSecond"), Real("m_WeightMax"), Of("m_ExclusiveTimeWhenSelected", chance), Of("m_TimeAfterExclusive", chance), Flag("m_ForcedChange") });
         t.Class("SHAIServiceRequestGroupPosition", about, { Real("m_MaximalDistance") });
         t.Class("AIRequestPath", request, { Flag("m_Suspended") });
-        const int32_t command = t.Structure("TAICommand", { One("m_AICommand", anything), Byte("m_Status") }), target = t.Structure("SCommandWithItsTarget", { One("m_Target", anything), Of("m_Command", command) });
+        const int32_t command = t.Structure("TAICommand", { One("m_AICommand", anything), Byte("m_Status"), Flag("m_ReferenceCountingEnabled") }), target = t.Structure("SCommandWithItsTarget", { One("m_Target", anything), Of("m_Command", command) });
         t.Class("SHAIServiceRequestSynchronizedCommands", request, { Of("m_Commands", t.Structure("Commands", { t.List("m_Commands", "StructProperty", target) })) });
         t.Class("SHAIGlobalServiceMemory", anything, { t.Things("m_NewRequests"), t.Things("m_Reservation"), t.Things("m_SynchroRequest"), t.Things("m_InfluenceAgents") });
         const int32_t rivals = t.Structure("GroupHolderAttacker", { t.Things("m_GroupAttackerRequests"), Real("m_LastTimeStamp"), Real("m_ExclusiveTime"), Real("m_NormalTime"), Flag("m_UpdateNeeded"), Flag("m_Forced") });
@@ -383,8 +383,10 @@ int main()
         commands.InList(u"m_Commands", 1).Inside(u"m_Command").Get<uint8_t>(u"m_Status") = 2;
         think();
         Expect(has(memory, u"m_Reservation", { &open }) && has(memory, u"m_SynchroRequest", { &both }) && byte(over, u"m_Status") == 1, "requests that are answered go");
-        commands.InList(u"m_Commands", 0).Inside(u"m_Command").Get<ScriptObject*>(u"m_AICommand") = &thing;
-        Expect(refused(think), "commands that go on are not there yet");
+        for (int32_t i = 0; i < 2; i++)
+            commands.InList(u"m_Commands", i).Inside(u"m_Command").Get<uint8_t>(u"m_Status") = uint8_t(3 + i);
+        think();
+        Expect(list(memory, u"m_SynchroRequest").count == 0 && byte(both, u"m_Status") == 1, "commands of several characters are over once the last one is");
         put(memory, u"m_SynchroRequest", {}), put(memory, u"m_NewRequests", { &open });
         think();
         Expect(byte(open, u"m_Status") == 2 && list(memory, u"m_NewRequests").count == 0, "what it does not understand it refuses");

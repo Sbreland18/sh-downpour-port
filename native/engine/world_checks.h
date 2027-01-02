@@ -67,9 +67,10 @@ namespace Native
     // `shift`: how far the actor would be from where it is.
     bool ActorsOverlap(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& other, LineHit& hit, ScriptObject* theirs, ScriptObject* own, const Vector& shift);
 
+    std::optional<LineHit> FirstBlocker(ScriptMachine& m, EngineState& state, const Vector& from, const Vector& to, const Vector& extent); // 82A02428: what stops everybody, other than a thing to pick up
     bool Pushes(ScriptMachine& m, ScriptObject& actor);                                               // 824D5650: whether it pushes others out of its way
-    bool Stops(ScriptMachine& m, ScriptObject& a, ScriptObject& b, ScriptObject* component); // 824A88A8: whether `b`, met at `component`, stops `a`
-    bool Ignores(ScriptMachine& m, ScriptObject& a, ScriptObject& other);                          // function 368: whether `other` is never in the way of `a`
+    bool Stops(ScriptMachine& m, EngineState& state, ScriptObject& a, ScriptObject& b, ScriptObject* component); // 824A88A8: whether `b`, met at `component`, stops `a`
+    bool Ignores(ScriptMachine& m, EngineState& state, ScriptObject& a, ScriptObject& other);                          // function 368: whether `other` is never in the way of `a`
     bool StandsOn(ScriptMachine& m, ScriptObject* actor, const ScriptObject* base);                    // itself, or through others
 
     // One component alone. False if the line passes it.

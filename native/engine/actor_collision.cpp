@@ -257,7 +257,7 @@ namespace Native
         std::vector<ScriptObject*> here;
         for (const LineHit& hit : WorldOverlaps(m, state, actor, Field<Vector>(m, actor, u"Location"), kFlags))
         {
-            if (StandsOn(m, hit.actor, &actor) || hit.actor == world || Stops(m, actor, *hit.actor, hit.component) || (hit.component && !Field<bool>(m, *hit.component, blocks)))
+            if (StandsOn(m, hit.actor, &actor) || hit.actor == world || Stops(m, state, actor, *hit.actor, hit.component) || (hit.component && !Field<bool>(m, *hit.component, blocks)))
                 continue;
             const Vector own = Field<Vector>(m, actor, u"Location"), at = zero(hit.location) ? own : hit.location;
             Vector normal = zero(hit.normal) ? Vector{ own.x - at.x, own.y - at.y, own.z - at.z } : hit.normal;

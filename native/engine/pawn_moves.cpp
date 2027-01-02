@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 
 namespace Native
 {
@@ -21,6 +22,7 @@ namespace Native
             kFalling = 2,
             kSwimming = 3,
             kInterpolating = 7,
+            kSpider = 8,
             kRigidBody = 10,
         };
         // How a mesh gives the movement of its animations to its actor
@@ -97,7 +99,7 @@ namespace Native
             const Vector at = Field<Vector>(m, pawn, u"Location");
             floor = {};
             for (const LineHit& one : WorldHits(m, state, &pawn, at, { at.x, at.y, at.z - reach }, ActorExtent(m, pawn), kFloorKinds))
-                if (!one.actor || Stops(m, pawn, *one.actor, one.component))
+                if (!one.actor || Stops(m, state, pawn, *one.actor, one.component))
                 {
                     floor = one;
                     return true;
@@ -273,6 +275,17 @@ namespace Native
             velocity.z = 0.0f;
         }
 
+        // Function 508 of an actor that is no pawn, 8268F268
+        void ActorHitWall(ScriptMachine& m, ScriptObject& actor, const LineHit& hit)
+        {
+            ScriptObject* const wall = m.Use(hit.actor);
+            if (wall && Is(m, *wall, u"Engine.PortalTeleporter")) // 826B7DE0
+                throw NotWritten("something that goes through a portal");
+            if (wall && Flag(m, actor, u"bBlockActors") && Is(m, *wall, u"Engine.Pawn") && !Pushes(m, *wall))
+                return;
+            m.Tell(actor, u"HitWall", hit.normal, wall, hit.component);
+        }
+
         // 8268F070: whether there would be room for the pawn if it crouched. Then it wants to.
         bool CouldCrouch(ScriptMachine& m, EngineState& state, ScriptObject& pawn, const Vector& from, const Vector& to, ScriptObject* wall)
         {
@@ -335,8 +348,26 @@ namespace Native
 
         bool IsNearlyZero(const Vector& v) { return std::fabs(v.x) < 0x1.a36e2ep-14f && std::fabs(v.y) < 0x1.a36e2ep-14f && std::fabs(v.z) < 0x1.a36e2ep-14f; }
 
-        // Function 1220, 8268D948, as swimming asks for it: nothing slows it but the water. `ahead`: where it wants to go.
-        void FloatingVelocity(ScriptMachine& m, EngineState& state, ScriptObject& pawn, Vector& ahead, float seconds, float fastest, float friction)
+        // Function 1216, 8268D770: who does not want to go on slows down, in steps that do not depend on the length of a frame.
+        void Brake(Vector& velocity, float seconds, float friction)
+        {
+            constexpr float kStep = 0x1.eb851ep-6f, kStill = 100.0f; // 0.03
+            const Vector before = velocity;
+            Vector now = velocity, sum;
+            for (float left = seconds; left > 0.0f;)
+            {
+                const float by = left > kStep ? kStep : left;
+                left -= by;
+                now = now - now * 2.0f * by * friction;
+                if (MulAdd(now.x, before.x, MulAdd(now.z, before.z, now.y * before.y)) > 0.0f)
+                    sum = now * by * (1.0f / seconds) + sum;
+            }
+            const bool back = MulAdd(sum.x, before.x, MulAdd(sum.y, before.y, sum.z * before.z)) < 0.0f;
+            velocity = back || MulAdd(sum.x, sum.x, MulAdd(sum.y, sum.y, sum.z * sum.z)) < kStill ? Vector{} : sum;
+        }
+
+        // Function 1220, 8268D948. `ahead`: where it wants to go. In water nothing slows it but the water.
+        void FreeVelocity(ScriptMachine& m, EngineState& state, ScriptObject& pawn, Vector& ahead, float seconds, float fastest, float friction, bool in_water)
         {
             Vector &velocity = Field<Vector>(m, pawn, u"Velocity"), &acceleration = Field<Vector>(m, pawn, u"Acceleration"), &kept = Field<Vector>(m, pawn, u"RMVelocity");
             if (Flag(m, pawn, u"bForceRMVelocity"))
@@ -371,7 +402,7 @@ namespace Native
                 return;
             }
             if (ScriptObject* const controller = ControllerOf(m, pawn); controller && Flag(m, *controller, u"bPreciseDestination"))
-                throw NotWritten("swimming to an exact place");
+                throw NotWritten("swimming or climbing to an exact place");
             if (Flag(m, pawn, u"bForceMaxAccel"))
             {
                 if (!IsNearlyZero(acceleration))
@@ -391,13 +422,108 @@ namespace Native
                 acceleration = ahead * rate;
             if (const float squared = SquareZXY(acceleration); squared > rate * rate)
                 acceleration = Unit(acceleration, squared) * rate;
-            const float speed = std::sqrt(MulAdd(velocity.x, velocity.x, MulAdd(velocity.y, velocity.y, velocity.z * velocity.z)));
-            velocity = velocity - (velocity - ahead * speed) * seconds * friction;
-            velocity = velocity * LessMul(1.0f * seconds, friction, 1.0f) + acceleration * seconds;
-            velocity.z = MulAdd(Gravity(m, state, pawn) * (1.0f - Field<float>(m, pawn, u"Buoyancy")), seconds, velocity.z);
+            if (!in_water && acceleration.x == 0.0f && acceleration.y == 0.0f && acceleration.z == 0.0f)
+                Brake(velocity, seconds, friction);
+            else
+            {
+                const float speed = std::sqrt(MulAdd(velocity.x, velocity.x, MulAdd(velocity.y, velocity.y, velocity.z * velocity.z)));
+                velocity = velocity - (velocity - ahead * speed) * seconds * friction;
+            }
+            velocity = velocity * (in_water ? LessMul(1.0f * seconds, friction, 1.0f) : 1.0f) + acceleration * seconds;
+            if (in_water)
+                velocity.z = MulAdd(Gravity(m, state, pawn) * (1.0f - Field<float>(m, pawn, u"Buoyancy")), seconds, velocity.z);
             if (const float squared = MulAdd(velocity.x, velocity.x, MulAdd(velocity.y, velocity.y, velocity.z * velocity.z)); squared > most * most)
                 velocity = Unit(velocity, squared) * most;
             kept = velocity;
+        }
+
+        constexpr float kNoCeiling = 0x1.fffffep+127f;
+        // Function 1512 of a miner, 82C26DE8: how high the ceiling is where it goes, and how it leans there (Floor). `part`: how much further than its body it looks.
+        float FindCeiling(ScriptMachine& m, EngineState& state, ScriptObject& pawn, Vector way, float part, float seconds)
+        {
+            constexpr float kAbove = 500.0f;
+            constexpr double kLevel = 0x1.921fb6p-1; // an eighth of a turn
+            const float level = float(Cos(kLevel));
+            if (IsNearlyZero(way))
+                way = Persons::Ahead(Field<Rotator>(m, pawn, u"Rotation")), part = 0.0f;
+            if (const float square = SquareZXY(way); square > kTiny) // 82343A08
+                way = way * float(1.0 / std::sqrt(double(square)));
+            ScriptObject& body = *m.Use(Field<ScriptObject*>(m, pawn, u"CylinderComponent"));
+            const float radius = Field<float>(m, body, u"CollisionRadius"), height = Field<float>(m, body, u"CollisionHeight");
+            Vector& lean = Field<Vector>(m, pawn, u"Floor");
+            const Vector from = way + Field<Vector>(m, pawn, u"Location");
+            LineHit hit;
+            const auto blocked = [&](const Vector& a, const Vector& b) {
+                const std::optional<LineHit> what = FirstBlocker(m, state, a, b, { 1.0f, 1.0f, 1.0f });
+                if (what)
+                    hit = *what;
+                return what.has_value();
+            };
+            const auto is_level = [&] { return -hit.normal.z > level; };
+            Vector sum;
+            float ceiling = kNoCeiling;
+            const auto count = [&] {
+                sum = hit.normal + sum;
+                ceiling = hit.location.z - ceiling >= 0.0f ? ceiling : hit.location.z;
+            };
+
+            // To the front, and further on while it meets a wall
+            const Vector to = (way * ((part + 1.0f) * radius) - lean * height) * 3.0f + from;
+            Vector on;
+            bool met = blocked(from, to);
+            for (float i = 0.0f; met && -hit.normal.z < level && i < 10.0f;)
+            {
+                i += 1.0f;
+                on = way * i * 5.0f + on;
+                met = blocked(on + from, to + on);
+            }
+            if (is_level())
+                count();
+            if (blocked(from, from - lean * height * kAbove) && is_level())
+                count();
+            if (blocked(from, (way * -radius - lean * height) * 3.0f + from) && is_level())
+                count();
+            if (sum.x != 0.0f || sum.y != 0.0f || sum.z != 0.0f)
+            {
+                if (const float square = SquareZXY(sum); square > kTiny)
+                    sum = sum * float(1.0 / std::sqrt(double(square)));
+                const float share = seconds * 8.0f;
+                lean = lean * (1.0f - share) + sum * share;
+            }
+            return ceiling;
+        }
+
+        // Function 1156 of a miner, 82C26AE0: along the ceiling
+        void Climb(ScriptMachine& m, EngineState& state, ScriptObject& pawn, float seconds, int32_t turn)
+        {
+            constexpr float kLongest = 0x1.99999ap-5f; // 0.05
+            if (!Is(m, pawn, u"SHGame.SHPawnMinerBase")) // 82695A98
+                throw NotWritten("a pawn that climbs on walls");
+            if (!ControllerOf(m, pawn))
+                return;
+            const Vector wish = Field<Vector>(m, pawn, u"Acceleration");
+            Vector ahead = Unit(wish, SquareZXY(wish));
+            ScriptObject* const volume = m.Use(Field<ScriptObject*>(m, pawn, u"PhysicsVolume"));
+            if (!volume)
+                throw ScriptError("a pawn outside of all volumes");
+            FreeVelocity(m, state, pawn, ahead, seconds, Field<float>(m, pawn, u"GroundSpeed"), Field<float>(m, *volume, u"GroundFriction"), false);
+
+            const Vector& at = Field<Vector>(m, pawn, u"Location");
+            ScriptObject& body = *m.Use(Field<ScriptObject*>(m, pawn, u"CylinderComponent"));
+            Vector to = Field<Vector>(m, pawn, u"Velocity") + at; // where it would be after a second
+            for (float left = seconds; left > 0.0f && ++turn < kMostParts;)
+            {
+                const float step = Field<float>(m, pawn, u"MaxStepHeight"), radius = Field<float>(m, body, u"CollisionRadius"), most = radius - step >= 0.0f ? step : radius;
+                const Vector way = to - at;
+                float part = left;
+                if (left > kLongest && MulAdd(way.z, way.z, MulAdd(way.y, way.y, way.x * way.x)) * left * left > most * most)
+                    part = kLongest - left * 0.5f >= 0.0f ? left * 0.5f : kLongest;
+                left -= part;
+                if (const float ceiling = FindCeiling(m, state, pawn, way * part, 0.5f, part); ceiling < kNoCeiling)
+                    to.z = ceiling - Field<float>(m, body, u"CollisionHeight");
+                LineHit hit; // stfs f9,104(r1): at once as high as the ceiling
+                MoveActor(m, state, pawn, { (to.x - at.x) * part, (to.y - at.y) * part, to.z - at.z }, Field<Rotator>(m, pawn, u"Rotation"), kMoveRegardless, hit);
+            }
         }
 
         bool IsInWater(ScriptMachine& m, ScriptObject& pawn)
@@ -453,64 +579,6 @@ namespace Native
             return outside;
         }
 
-        // Function 548, 8268E6D0: over what is in the way, if it is no higher than a step, and otherwise along it. `down`: where to
-        void StepOver(ScriptMachine& m, EngineState& state, ScriptObject& pawn, const Vector& down, const Vector& wanted, const Vector& way, LineHit& hit)
-        {
-            constexpr float kSteep = 0x1.47ae14p-4f; // 0.08
-            const uint8_t& physics = Field<uint8_t>(m, pawn, u"Physics");
-            const auto move = [&](const Vector& by) {
-                const Rotator turned = Field<Rotator>(m, pawn, u"Rotation");
-                MoveActor(m, state, pawn, by, turned, 0, hit);
-            };
-            const Vector drop = down * (Field<float>(m, pawn, u"MaxStepHeight") + 2.0f);
-            const auto against = [&] { return MulAdd(hit.normal.y, down.y, MulAdd(down.z, hit.normal.z, down.x * hit.normal.x)) * -1.0f; };
-            bool lifted = true;
-            if (against() < kSteep || !(hit.normal.z < Field<float>(m, pawn, u"WalkableFloorZ")))
-                move(drop * -1.0f), move(way);
-            else if (physics != kWalking)
-            {
-                const float length = std::sqrt(MulAdd(way.z, way.z, MulAdd(way.x, way.x, way.y * way.y)));
-                move({ way.x, way.y, length * hit.normal.z + way.z });
-                lifted = false;
-            }
-            if (hit.time < 1.0f)
-            {
-                if (hit.actor && hit.actor != Field<ScriptObject*>(m, pawn, u"Base"))
-                    RefuseLoose(m, state, hit);
-                const bool may = !hit.actor || (Flag(m, *hit.actor, u"bCanStepUpOn") &&
-                                                (!Is(m, *hit.actor, u"Engine.StaticMeshCollectionActor") || !hit.component || Flag(m, *hit.component, u"CanStepUpOn")));
-                const float far = MulAdd(way.x, way.x, MulAdd(way.y, way.y, way.z * way.z)) * hit.time;
-                if (MulAdd(hit.normal.z, down.z, MulAdd(hit.normal.y, down.y, down.x * hit.normal.x)) * -1.0f < kSteep && far > 144.0f && may)
-                {
-                    if (lifted)
-                        move(drop);
-                    return StepOver(m, state, pawn, down, wanted, way * (1.0f - hit.time), hit);
-                }
-                PawnHitWall(m, state, pawn, hit);
-                if (physics == kFalling)
-                    return;
-                hit.normal.z = 0.0f;
-                hit.normal = Unit(hit.normal, SquareZXY(hit.normal));
-                const Vector first = hit.normal;
-                const float into = MulAdd(hit.normal.z, way.z, MulAdd(hit.normal.x, way.x, hit.normal.y * way.y));
-                Vector aside = (way - hit.normal * into) * (1.0f - hit.time);
-                if (!(MulAdd(aside.y, way.y, MulAdd(aside.x, way.x, aside.z * way.z)) < 0.0f))
-                {
-                    move(aside);
-                    if (hit.time < 1.0f)
-                    {
-                        PawnHitWall(m, state, pawn, hit);
-                        if (physics == kFalling)
-                            return;
-                        AlongTwoWalls(wanted, aside, hit.normal, first, hit.time);
-                        move(aside);
-                    }
-                }
-            }
-            if (lifted)
-                move(drop);
-        }
-
         // Function 540, 82693110: how much the water carries and slows it, by how deep it is in there. Nothing outside of water
         struct Lift
         {
@@ -550,7 +618,7 @@ namespace Native
             Vector start = at;
             Vector ahead = Unit(acceleration, SquareZXY(acceleration));
             const auto volume = [&]() -> ScriptObject& { return *m.Use(Field<ScriptObject*>(m, pawn, u"PhysicsVolume")); };
-            FloatingVelocity(m, state, pawn, ahead, seconds, Field<float>(m, pawn, u"WaterSpeed"), Field<float>(m, volume(), u"FluidFriction") * 0.5f);
+            FreeVelocity(m, state, pawn, ahead, seconds, Field<float>(m, pawn, u"WaterSpeed"), Field<float>(m, volume(), u"FluidFriction") * 0.5f, true);
             float up = velocity.z;
             const Vector stream = Field<Vector>(m, volume(), u"ZoneVelocity"); // function 908
             const Vector way = (velocity + stream * 25.0f * seconds) * seconds;
@@ -844,9 +912,10 @@ namespace Native
         case kFalling: return Fall(m, state, pawn, seconds, turn);
         case kSwimming: return Swim(m, state, pawn, seconds, turn);
         case kInterpolating: return Interpolate(m, state, pawn, seconds);
+        case kSpider: return Climb(m, state, pawn, seconds, turn);
         case kRigidBody: return MoveWithBody(m, state, pawn, seconds);
         case 5: case 6: case 13: return SetPhysics(m, state, pawn, kNone);
-        default: throw NotWritten("a pawn that flies or climbs");
+        default: throw NotWritten("a pawn that flies or is on a ladder");
         }
     }
 
@@ -905,6 +974,67 @@ namespace Native
         float& average = Field<float>(m, pawn, u"AvgPhysicsTime");
         average = MulAdd(seconds, 0x1.99999ap-3f, average * 0x1.99999ap-1f);
         TellOfTouch(m, pawn);
+    }
+
+    void StepOver(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& down, const Vector& ahead, const Vector& left, LineHit& hit)
+    {
+        constexpr float kUpright = 0x1.47ae14p-4f, kHigh = 35.0f, kLeast = 144.0f; // 0.08, and 12 units
+        const bool pawn = Is(m, actor, u"Engine.Pawn");
+        const auto move = [&](const Vector& by) {
+            const Rotator turned = Field<Rotator>(m, actor, u"Rotation");
+            MoveActor(m, state, actor, by, turned, 0, hit);
+        };
+        const Vector lower = down * (pawn ? Field<float>(m, actor, u"MaxStepHeight") + 2.0f : kHigh);
+        bool raised = true;
+        Vector n = hit.normal;
+        if ((pawn ? MulAdd(n.y, down.y, MulAdd(down.z, n.z, down.x * n.x)) * -1.0f : std::fabs(n.z)) < kUpright || (pawn && hit.normal.z >= Field<float>(m, actor, u"WalkableFloorZ")))
+            move(lower * -1.0f), move(left);
+        else if (!pawn || Field<uint8_t>(m, actor, u"Physics") != kWalking) // up a slope
+        {
+            move({ left.x, left.y, MulAdd(std::sqrt(MulAdd(left.z, left.z, MulAdd(left.x, left.x, left.y * left.y))), hit.normal.z, left.z) });
+            raised = !pawn;
+        }
+        if (hit.time < 1.0f)
+        {
+            if (pawn && hit.actor && hit.actor != Field<ScriptObject*>(m, actor, u"Base"))
+                RefuseLoose(m, state, hit);
+            const float squared = MulAdd(left.x, left.x, MulAdd(left.y, left.y, left.z * left.z));
+            const auto lets = [&] { // 826A2C38
+                return !hit.actor || (Flag(m, *hit.actor, u"bCanStepUpOn") &&
+                                      (!Is(m, *hit.actor, u"Engine.StaticMeshCollectionActor") || !hit.component || Flag(m, *hit.component, u"CanStepUpOn")));
+            };
+            n = hit.normal;
+            if ((pawn ? MulAdd(n.z, down.z, MulAdd(n.y, down.y, down.x * n.x)) * -1.0f : std::fabs(n.z)) < kUpright && squared * hit.time > kLeast && (!pawn || lets()))
+            {
+                if (raised)
+                    move(lower);
+                return StepOver(m, state, actor, down, ahead, left * (1.0f - hit.time), hit);
+            }
+            const auto falls = [&] {
+                pawn ? PawnHitWall(m, state, actor, hit) : ActorHitWall(m, actor, hit);
+                return Field<uint8_t>(m, actor, u"Physics") == kFalling;
+            };
+            if (falls())
+                return;
+            hit.normal.z = 0.0f;
+            hit.normal = Unit(hit.normal, SquareZXY(hit.normal));
+            const Vector wall = hit.normal;
+            const float into = pawn ? MulAdd(left.z, wall.z, MulAdd(left.x, wall.x, left.y * wall.y)) : MulAdd(wall.x, left.x, MulAdd(wall.y, left.y, wall.z * left.z));
+            Vector aside = (left - wall * into) * (1.0f - hit.time);
+            if (!(MulAdd(aside.y, left.y, MulAdd(aside.x, left.x, aside.z * left.z)) < 0.0f))
+            {
+                move(aside);
+                if (hit.time < 1.0f)
+                {
+                    if (falls())
+                        return;
+                    AlongTwoWalls(ahead, aside, hit.normal, wall, hit.time);
+                    move(aside);
+                }
+            }
+        }
+        if (raised)
+            move(lower);
     }
 
     void PawnHitWall(ScriptMachine& m, EngineState& state, ScriptObject& pawn, const LineHit& hit)

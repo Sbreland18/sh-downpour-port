@@ -5,6 +5,7 @@
 #include "machine.h"
 #include "scalar_math.h"
 #include "text.h"
+#include "value_lines.h"
 #include "vector_math.h"
 
 #include <algorithm>
@@ -538,8 +539,10 @@ namespace Native
             return is_class && cls->path == u"Core.Class" ? object : nullptr;
         if (!cls->stored)
             throw NotWritten("finding an object of a class that no package has");
+        if (object->stored && m.Program().Kind(m.Program().FindObject(path)) == u"Package") // it is of no other kind
+            return cls->path == u"Core.Package" ? object : nullptr;
         if (!m.Use(object)->type)
-            throw NotWritten("finding an object without variables");
+            throw NotWritten("finding an object without variables: " + PlainText(path));
         return m.Program().IsA(object->type->id, cls->stored) ? object : nullptr;
     }
 

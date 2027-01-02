@@ -77,11 +77,11 @@ namespace Native::Persons
             return child != -1;
         }
         // Function 520, 82A9EDE8: what is below a child does not play any more, except for one node.
-        void StopBelow(ScriptMachine& m, ScriptObject& tree, int32_t child, const ScriptObject* but)
+        void StopBelow(ScriptMachine& m, EngineState& engine, ScriptObject& tree, int32_t child, const ScriptObject* but)
         {
             for (ScriptObject* one : SequencesBelow(m, tree, child))
                 if (one != but)
-                    StopAnimation(m, *one);
+                    StopAnimation(m, engine, *one);
         }
 
         // The name of the animations for a thing that somebody carries, or that is only known by its text
@@ -411,7 +411,7 @@ namespace Native::Persons
                     hold({});
                 if (ScriptObject* tree = swaps ? Tree(m, *who.stage) : nullptr)
                     for (const char16_t* one : { u"Equip", u"Unequip" })
-                        StopBelow(m, *tree, ChildNamed(m, *tree, Named(m, one), false), nullptr);
+                        StopBelow(m, engine, *tree, ChildNamed(m, *tree, Named(m, one), false), nullptr);
             }
             if (unequips && held) // still
                 hold(Field<ScriptName>(m, state, u"OrigItemName"));
@@ -438,7 +438,7 @@ namespace Native::Persons
         const int32_t child = ChildOf(m, branch, node);
         const ScriptName link = LinkTo(m, branch, node);
         const auto is = [&](const char16_t* name) { return link == Named(m, name); };
-        const auto stop_others = [&] { StopBelow(m, branch, child, Is(m, node, u"Engine.AnimNodeSequence") ? &node : nullptr); };
+        const auto stop_others = [&] { StopBelow(m, engine, branch, child, Is(m, node, u"Engine.AnimNodeSequence") ? &node : nullptr); };
         ScriptObject* const action = ActionOf(m, stage);
         if (is(u"PickUpLow") || is(u"PickUpLowLeft") || is(u"PickUpMid") || is(u"PickUpMidLeft") || is(u"PickUpHigh") || is(u"PickUpHighLeft")) // 82BEF8D0
         {
@@ -518,7 +518,7 @@ namespace Native::Persons
         // What put the first thing away stops
         int32_t stops = -1;
         if (ScriptObject* branch = BranchAbove(m, node, stops); branch && stops != -1)
-            StopBelow(m, *branch, stops, nullptr);
+            StopBelow(m, engine, *branch, stops, nullptr);
 
         // 82BDE178: and the other one comes, from the moment on at which its own animation says so
         ScriptObject *const tree = Tree(m, *who.stage), *const mesh = TitleMesh(m, who.mesh);

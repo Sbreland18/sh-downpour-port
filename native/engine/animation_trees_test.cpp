@@ -81,6 +81,8 @@ namespace
             Whole("NodeTickTag"), Whole("TickArrayIndex"), { "Passing", "IntProperty", 0x2000 }, Whole("SearchTag"), Flag("bJustBecameRelevant"), Flag("bCallScriptEventOnInit") }, { { "OnInit", 3 } }, note, false);
         t.Class("AnimNodeSequence", node, { Named("AnimSeqName"), One("AnimSeq", root), Whole("AnimLinkupIndex"), Real("CurrentTime"), Real("PreviousTime"), Real("Rate"), Named("SynchGroupName"), Flag("bPlaying"), Flag("bLooping"), Flag("bIsIssuingNotifies"),
             Flag("bForceRefposeWhenNotPlaying"), Flag("bCauseActorAnimPlay"), One("CameraAnim", root), One("ActiveCameraAnimInstance", root) });
+        t.Class("InterpGroupInst", root, { One("Group", root) });
+        t.Class("CameraAnimInst", root, { One("InterpGroupInst", root), One("SourceAnimNode", root), One("MoveTrack", root), One("MoveInst", root), Real("BlendOutTime"), Real("CurBlendOutTime"), Flag("bFinished"), Flag("bBlendingOut"), Flag("bAutoReleaseWhenFinished") });
         const int32_t blend = t.Class("AnimNodeBlendBase", node, { t.List("Children", "StructProperty", child), Byte("BlendType") });
         t.Class("AnimNodeAdditiveBlending", blend, {});
         t.Class("AnimNodeCrossfader", blend, {});
@@ -304,9 +306,14 @@ int main()
         start(one);
         Expect(!in(one, u"AnimSeq") && count(one, u"AnimLinkupIndex") == -1 && named(one, u"AnimSeqName") == name(u"walk") && size(one, u"NodeTotalWeight") == 0 && count(one, u"NodeTickTag") == 9 && heard == std::vector<int32_t>{ 3 },
             "a sequence forgets what it played, but not the name, and tells scripts");
-        in(one, u"ActiveCameraAnimInstance") = &person;
-        Expect(refused([&] { start(one); }) == 1, "not with a camera");
-        in(one, u"ActiveCameraAnimInstance") = nullptr, yes(one, u"bCallScriptEventOnInit") = false;
+        ScriptObject& film = make(u"Engine.CameraAnimInst");
+        in(film, u"InterpGroupInst") = &make(u"Engine.InterpGroupInst");
+        const auto ends = [&](ScriptObject& node, const auto& how) { // its film for the camera too
+            in(node, u"ActiveCameraAnimInstance") = &film, yes(film, u"bFinished") = yes(film, u"bAutoReleaseWhenFinished") = false, how();
+            return !in(node, u"ActiveCameraAnimInstance") && yes(film, u"bFinished") && yes(film, u"bAutoReleaseWhenFinished");
+        };
+        Expect(ends(one, [&] { start(one); }), "one that begins anew has no film any more");
+        yes(one, u"bCallScriptEventOnInit") = false;
 
         ScriptObject& own = playing(u"OurGameAnim.AnimNodeCustomSequence", u"walk");
         size(own, u"AnimEndPct") = 1.5f, more(own, u"CustomSequenceQueue");
@@ -349,7 +356,7 @@ int main()
         children(both, { &one, nullptr, &own }), yes(mesh, u"bNeedsReattach") = false;
         PlayAnimation(machine, state, both, false, 1, 0.25f);
         Expect(size(one, u"CurrentTime") == 0.25f && !yes(one, u"bLooping") && yes(own, u"bPlaying") && size(own, u"CurrentTime") == 0.25f && !yes(mesh, u"bNeedsReattach"), "all below a node");
-        StopAnimation(machine, both);
+        StopAnimation(machine, state, both);
         Expect(!yes(one, u"bPlaying") && !yes(own, u"bPlaying") && size(own, u"CurrentTime") == 0.25f, "and stopped");
         in(own, u"AnimSeq") = &walk, size(own, u"AnimStartOffset") = 0.75f;
         PlayAnimation(machine, state, own, true, 1, 1);
@@ -376,13 +383,12 @@ int main()
         fill(mesh, u"AnimAlwaysTickArray", Objects{ &one }), yes(own, u"bStopTickingOnStop") = true;
         PlayAnimation(machine, state, own, false, 1, 0);
         const bool ticks = list(mesh, u"AnimAlwaysTickArray", object) == Objects{ &one, &own };
-        StopAnimation(machine, own);
+        StopAnimation(machine, state, own);
         Expect(ticks && list(mesh, u"AnimAlwaysTickArray", object) == Objects{ &one }, "one that only ticks while it plays");
         PlayAnimation(machine, state, make(u"OurGameAnim.AnimNodeUV"), true, 1, 0);
-        in(one, u"CameraAnim") = &person, in(own, u"ActiveCameraAnimInstance") = &person;
         size(own, u"AnimStartOffset") = 1, size(walk, u"SequenceLength") = 0;
-        Expect(refused([&] { PlayAnimation(machine, state, one, true, 1, 0); }) == 1 && refused([&] { StopAnimation(machine, own); }) == 1 && refused([&] { PlayAnimation(machine, state, own, true, 1, 1); }) == 2, "cameras, and one without a length");
-        in(one, u"CameraAnim") = in(own, u"ActiveCameraAnimInstance") = nullptr, size(own, u"AnimStartOffset") = 0, size(walk, u"SequenceLength") = 2;
+        Expect(ends(own, [&] { StopAnimation(machine, state, own); }) && refused([&] { PlayAnimation(machine, state, own, true, 1, 1); }) == 2, "cameras, and one without a length");
+        size(own, u"AnimStartOffset") = 0, size(walk, u"SequenceLength") = 2;
 
         // ---- By chance ----
         ScriptObject &chance = make(u"Engine.AnimNodeRandom"), &first = playing(u"Engine.AnimNodeSequence", u"walk"), &second = playing(u"Engine.AnimNodeSequence", u"run"), &third_one = playing(u"Engine.AnimNodeSequence", u"run");
@@ -951,8 +957,8 @@ int main()
             GiveTree(machine, state, mesh, nullptr);
             Expect(!in(mesh, u"Animations") && !in(mesh, u"AnimTreeTemplate") && !yes(mesh, u"bAnimTreeInitialised") && list(mesh, u"AnimTickArray", object).empty() && list(mesh, u"SkelControlTickArray", object).empty() && heard == std::vector<int32_t>{ 4 }, "or none");
             in(mesh, u"Owner") = nullptr, heard.clear(), GiveTree(machine, state, mesh, nullptr), in(mesh, u"Owner") = &person;
-            in(waits, u"ActiveCameraAnimInstance") = &person, fill(mesh, u"AnimTickArray", Objects{ &gap, nullptr, &waits });
-            Expect(heard.empty() && refused([&] { GiveTree(machine, state, mesh, nullptr); }) == 1, "nobody to tell, and a camera");
+            fill(mesh, u"AnimTickArray", Objects{ &gap, nullptr, &waits });
+            Expect(heard.empty() && ends(waits, [&] { GiveTree(machine, state, mesh, nullptr); }), "nobody to tell, and a film for the camera that ends");
         }
     }
     catch (const std::exception& e)

@@ -473,10 +473,10 @@ namespace
                 Thing one = thing_with_bones(u);
                 put(*u.action, u"OtherMeshes", one.mesh), begins(u), real(*u.state, u"MoveTime2Go") = 0.4f, passes(u, 0.1f);
                 Expect(Near(real(*one.points.plays[kMain2], u"Rate"), 0.625f), "a thing is as slow as the person");
-                Persons::TeleportActionPoint(machine, *u.state, true);
+                Persons::TeleportActionPoint(machine, u.p().state, *u.state, true);
                 Expect(!yes(*u.points.plays[kMain2], u"bPlaying") && !yes(*one.points.plays[kMain2], u"bPlaying") && yes(*u.state, u"bTeleported") && real(*u.state, u"MoveTime2Go") == 0 && vector(*u.state, u"SlideDeltaLocation") == Vector{} && Field<Rotator>(machine, *u.state, u"SlideDeltaRotation") == Rotator{}, "somebody who is elsewhere at once is there");
                 yes(*u.state, u"bWalkToTarget") = true, real(*u.state, u"MoveTime2Go") = 3, vector(*u.state, u"MoveDelta") = { 1, 1, 1 }, yes(*u.points.plays[kMain2], u"bPlaying") = true;
-                Persons::TeleportActionPoint(machine, *u.state, false);
+                Persons::TeleportActionPoint(machine, u.p().state, *u.state, false);
                 Expect(yes(*u.points.plays[kMain2], u"bPlaying") && real(*u.state, u"MoveTime2Go") == 0 && vector(*u.state, u"MoveDelta") == Vector{} && vector(*u.state, u"EndPos") == place(u), "and does not walk back");
             }
             {
@@ -653,7 +653,7 @@ namespace
             Persons::EnterActionPoint(machine, u.p().state, *u.state);
             Pose pose;
             yes(*u.state, u"bWalkToTarget") = true;
-            Expect(over(u) && fails([&] { Persons::PoseOfActionPoint(machine, u.p().state, *u.state, pose); }, "nobody walks") && fails([&] { Persons::TeleportActionPoint(machine, *u.state, false); }, "nobody is somewhere"), "who does not walk");
+            Expect(over(u) && fails([&] { Persons::PoseOfActionPoint(machine, u.p().state, *u.state, pose); }, "nobody walks") && fails([&] { Persons::TeleportActionPoint(machine, u.p().state, *u.state, false); }, "nobody is somewhere"), "who does not walk");
             in(*u.state, u"m_AnimStageNode") = nullptr;
             Expect(fails([&] { Persons::ActionPointForbids(machine, *u.state); }, "without a stage"), "or on no stage");
 

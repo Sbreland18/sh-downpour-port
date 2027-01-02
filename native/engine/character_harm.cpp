@@ -84,7 +84,7 @@ namespace Native::Persons
                 const Vector from{ place.x + along(0), place.y + along(1), place.z + along(2) };
                 one = { from.x, from.y, from.z - (Field<float>(m, body, u"CollisionHeight") + kDepth) };
                 for (const LineHit& hit : WorldHits(m, engine, &person, from, one, {}, 8351)) // 82BD9820
-                    if (!hit.actor || Stops(m, person, *hit.actor, hit.component))
+                    if (!hit.actor || Stops(m, engine, person, *hit.actor, hit.component))
                     {
                         one = hit.location;
                         break;
@@ -276,7 +276,8 @@ namespace Native::Persons
         if (all.empty())
             return nullptr;
         const int32_t count = int32_t(all.size()), first = (how == Choice::Harm ? m.random.Next() : NextStrike(m, engine)) % count;
-        int32_t &last_child = Field<int32_t>(m, state, how == Choice::Harm ? u"PrevLinkIndex" : u"PrevAttackLinkIndex"), &last_node = Field<int32_t>(m, state, u"PrevSeqNodeIndex"), index = 0;
+        int32_t* const last_child = how == Choice::AnyStrike ? nullptr : &Field<int32_t>(m, state, how == Choice::Harm ? u"PrevLinkIndex" : u"PrevAttackLinkIndex");
+        int32_t &last_node = Field<int32_t>(m, state, u"PrevSeqNodeIndex"), index = 0;
         ScriptObject* chosen = nullptr;
         for (int32_t i = 0; i < count; i++)
         {
@@ -286,7 +287,7 @@ namespace Native::Persons
                 SetSequence(m, engine, one, Field<ScriptName>(m, one, u"AnimSeqName"));
             if (Field<ScriptObject*>(m, one, u"AnimSeq"))
                 chosen = &one, index = at;
-            if (chosen && (last_child != child || last_node != index))
+            if (chosen && ((last_child && *last_child != child) || last_node != index))
                 break;
         }
         if (!chosen)
@@ -303,7 +304,9 @@ namespace Native::Persons
                     break;
                 }
         }
-        last_child = child, last_node = index;
+        if (last_child)
+            *last_child = child;
+        last_node = index;
         return chosen;
     }
 
@@ -590,6 +593,26 @@ namespace Native::Persons
         if (const int32_t child = ByDirection(m, *who.person, *harm, *tree, -1); child != -1)
             PlayOnBranch(m, engine, *tree, child, 0.2f, true, false, false);
         Finish(m, harm);
+        return true;
+    }
+
+    bool MinerFlinches(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action)
+    {
+        constexpr std::pair<uint8_t, const char16_t*> kPoses[] = { { 19, u"Stand" }, { 21, u"Crouch" }, { 22, u"Crawl" } };
+        ScriptObject* const harm = HarmOf(m, action);
+        const Whose who = WhoseIs(m, state);
+        if (!harm || Field<bool>(m, *harm, u"bHasBeenHandled") || !who)
+            return false;
+        ScriptObject* tree = nullptr;
+        for (const auto& [pose, name] : kPoses)
+            if (HasPawnState(m, *who.person, pose))
+                tree = BranchNamed(m, *who.stage, Named(m, name));
+        if (!tree)
+            return false;
+        Field<bool>(m, *harm, u"bHasBeenHandled") = true;
+        if (const int32_t child = ByDirection(m, *who.person, *harm, *tree, -1); child != -1)
+            PlayOnBranch(m, engine, *tree, child, 0.2f, true, false, false);
+        Finish(m, action);
         return true;
     }
 

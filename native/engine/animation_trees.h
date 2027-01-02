@@ -10,7 +10,11 @@ namespace Native
     // Function 304: plays all animations at and below a node, from `start` seconds on, or backwards from as much before their end.
     void PlayAnimation(ScriptMachine& m, EngineState& state, ScriptObject& node, bool loops, float rate, float start);
     // Function 308: stops them where they are.
-    void StopAnimation(ScriptMachine& m, ScriptObject& node);
+    void StopAnimation(ScriptMachine& m, EngineState& state, ScriptObject& node);
+    // An animation of the player can move the camera with a film of its own.
+    ScriptObject* CameraMovedBy(ScriptMachine& m, ScriptObject& node);                   // 824E7AC0: that of the player whose body plays it
+    void StartCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& node);      // 824E7D18
+    void EndCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& node);        // 824E7DE0
     // 82A9E098: a node and all below it, but for what stages carry.
     std::vector<ScriptObject*> NodesBelow(ScriptMachine& m, ScriptObject* node);
     // 82AA0A30: nothing below a branch of the body leads back to a stage any more. 82AA0930: all free places below it do.

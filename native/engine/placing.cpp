@@ -171,7 +171,7 @@ namespace Native
         for (const LineHit& hit : hits)
         {
             ScriptObject& other = *hit.actor;
-            if (!counts(hit) || !Stops(m, actor, other, hit.component))
+            if (!counts(hit) || !Stops(m, state, actor, other, hit.component))
                 continue;
             bool still = true;
             if (Pushes(m, actor) && !Pushes(m, other) && Field<bool>(m, other, u"bPushedByEncroachers"))
@@ -207,7 +207,7 @@ namespace Native
             ScriptObject& other = *hit.actor;
             if (&other == world || !counts(hit))
                 continue;
-            if (Stops(m, actor, other, hit.component))
+            if (Stops(m, state, actor, other, hit.component))
             {
                 m.Event(other, u"EncroachedBy", &actor);
                 continue;

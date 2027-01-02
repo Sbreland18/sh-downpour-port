@@ -102,9 +102,89 @@ namespace Native
                 return;
             play(*one, 1.0f / time * lasts(a)), play(*other, 1.0f / time * lasts(b));
         }
+    }
+
+    // Function 312 of a node: all animations below it begin again. 824E7C60, 824ED458
+    void PlayAll(ScriptMachine& m, EngineState& state, ScriptObject& node)
+    {
+        if (Is(m, node, u"Engine.AnimNodeSequence"))
+            PlayAnimation(m, state, node, Field<bool>(m, node, u"bLooping"), Field<float>(m, node, u"Rate"), 0.0f);
+        else if (Is(m, node, u"Engine.AnimNodeBlendBase"))
+            for (int32_t i = 0; i < Count(m, node, u"Children"); i++)
+                if (ScriptObject* one = Child(m, node, i).Get<ScriptObject*>(u"Anim"))
+                    PlayAll(m, state, *one);
+    }
+
+    namespace
+    {
+        bool Shorten(Vector& v) // 82343A08: to a length of 1
+        {
+            const float square = MulAdd(v.z, v.z, MulAdd(v.x, v.x, v.y * v.y));
+            if (!(square > 1.0e-8f))
+                return false;
+            const float by = float(1.0 / std::sqrt(double(square)));
+            v = { v.x * by, v.y * by, v.z * by };
+            return true;
+        }
+
+        // 82BF4C58: towards the target of an attack, or where somebody looks or goes. The first child stands; two each turn to a side, by a quarter and by half of a whole turn.
+        void BeginTurnToTarget(ScriptMachine& m, EngineState& state, ScriptObject& node)
+        {
+            constexpr int32_t kAll = 5;
+            const Children children(m, node);
+            if (children.Count() < kAll)
+                throw ScriptError("a node that turns to a target without all of its animations");
+            for (int32_t i = 0; i < kAll; i++)
+                children.Weight(i) = 0.0f;
+            ScriptObject* const mesh = Field<ScriptObject*>(m, node, u"SkelComponent");
+            ScriptObject* const person = mesh ? As(m, Field<ScriptObject*>(m, *mesh, u"Owner"), u"SHGame.SHPawn") : nullptr;
+            if (!person)
+                throw ScriptError("a node that turns nobody to a target");
+
+            const auto attack_with = [&](int32_t status) -> ScriptObject* { // 82C03460
+                const ScriptArray& all = Field<ScriptArray>(m, *person, u"m_ActiveActions");
+                for (int32_t i = 0; i < all.count; i++)
+                    if (ScriptObject* one = As(m, m.Use(At(all, i)), u"SHGame.PawnActionAttack"); one && Field<int32_t>(m, *one, u"m_Status") == status)
+                        return one;
+                return nullptr;
+            };
+            ScriptObject* attack = attack_with(2);
+            if (!attack)
+                attack = attack_with(1);
+            Vector to;
+            if (attack && Field<ScriptObject*>(m, *attack, u"m_Target"))
+            {
+                const Vector at = Persons::AimOf(m, state, *attack), &from = Field<Vector>(m, *person, u"Location");
+                to = { at.x - from.x, at.y - from.y, at.z - from.z };
+            }
+            else if (attack)
+                to = Persons::Ahead(Field<Rotator>(m, *person, u"Rotation"));
+            else if (const uint8_t kind = Field<uint8_t>(m, node, u"TurnToTargetType"); kind < 2)
+                to = Field<Vector>(m, *person, kind == 0 ? u"LookDirection" : +u"MoveVelocity");
+            else
+                throw ScriptError("a node that turns to an unknown kind of target");
+            if (Shorten(to))
+            {
+                const Quaternion turn = ToQuaternion(Matrix::FromRotationAndOrigin(Field<Rotator>(m, *person, u"Rotation"), {})); // 8234FF90
+                to = Turned({ -turn.x, -turn.y, -turn.z, turn.w }, to);
+                to.z = 0.0f;
+                Shorten(to);
+            }
+
+            const bool right = to.y >= 0.0f, quarter = !(to.x < 0.0f) && !(to.x > 1.0f);
+            const float part = quarter ? LessMul(float(Cos(double(float(Acos(double(to.x))) * 2.0f))), 0.5f, 0.5f) : LessMul(to.x, 0.5f, 0.5f);
+            const int32_t chosen = (right ? 3 : 1) + (quarter ? 0 : 1);
+            children.Weight(0) = 1.0f - part, children.Weight(chosen) = part;
+            ScriptObject* const one = children.Node(chosen);
+            if (!one)
+                throw ScriptError("a node that turns to a target without an animation for it");
+            PlayAll(m, state, *one);
+        }
 
         void BranchPlays(ScriptMachine& m, EngineState& state, ScriptObject& node)
         {
+            if (Is(m, node, u"SHGame.AnimNodeTurnToTarget"))
+                return BeginTurnToTarget(m, state, node);
             if (Is(m, node, u"OurGameAnim.AnimNodeBlendTurn"))
                 return BeginTurnOnSpot(m, state, node);
             if (Is(m, node, u"OurGameAnim.AnimNodeProcessTurn")) // 82A93338: from how the skeleton rests
@@ -123,7 +203,8 @@ namespace Native
                 return ChooseChild(m, state, node, 0, Field<float>(m, node, u"BlendTime"));
             if (Is(m, node, u"SHGame.AnimNodeStrafeByDirection")) // 82A0BD40
                 return;
-            throw NotWritten("an unusual node that is told when its branch plays");
+            const std::u16string& kind = m.Program().Path(m.Use(&node)->type->id);
+            throw NotWritten("a node that is told when its branch plays: " + std::string(kind.begin(), kind.end()));
         }
 
         // The mesh of a state, if its person is there.
@@ -196,9 +277,9 @@ namespace Native
     uint32_t Forbids(ScriptMachine& m, ScriptObject& state)
     {
         const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
-        constexpr const char16_t *kThree[] = { u"SHGame.AnimStateStand", u"SHGame.AnimStateLocomotionStyle", u"SHGame.AnimStateMove", u"SHGame.AnimStateTurn" }, // 823D2EE8
+        constexpr const char16_t *kThree[] = { u"SHGame.AnimStateStand", u"SHGame.AnimStateStandMiner", u"SHGame.AnimStateLocomotionStyle", u"SHGame.AnimStateMove", u"SHGame.AnimStateTurn" }, // 823D2EE8
                                  *kOne[] = { u"SHGame.AnimStateBlock", u"SHGame.AnimStateStep" }, // 82A84CA8
-                                 *kNothing[] = { u"OurGameAnim.AnimStateVolatile", u"OurGameAnim.AnimStatePlay", u"SHGame.AnimStateBackgroundAdditiveDamage" }; // 82882AD0
+                                 *kNothing[] = { u"OurGameAnim.AnimStateVolatile", u"OurGameAnim.AnimStatePlay", u"SHGame.AnimStateBackgroundAdditiveDamage", u"SHGame.AnimStateMinerDamage" }; // 82882AD0
         if (const Persons::Act* act = Persons::ActOf(m, state))
             return act->forbids(m, state);
         const auto among = [&](const auto& all) { return std::any_of(std::begin(all), std::end(all), [&](const char16_t* one) { return cls == one; }); };
@@ -214,12 +295,14 @@ namespace Native
     void EnterState(ScriptMachine& m, EngineState& engine, ScriptObject& state)
     {
         const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
-        if (cls == u"OurGameAnim.AnimStateVolatile" || cls == u"OurGameAnim.AnimStateTransition" || cls == u"SHGame.AnimStateBackgroundAdditiveDamage") // 82A0BD40
+        if (cls == u"OurGameAnim.AnimStateVolatile" || cls == u"OurGameAnim.AnimStateTransition" || cls == u"SHGame.AnimStateBackgroundAdditiveDamage" || cls == u"SHGame.AnimStateMinerDamage") // 82A0BD40
             return;
         if (cls == u"OurGameAnim.AnimStatePlay")
             return EnterPlay(m, engine, state);
         if (cls == u"SHGame.AnimStateStand")
             return EnterStand(m, engine, state);
+        if (cls == u"SHGame.AnimStateStandMiner")
+            return EnterStandMiner(m, engine, state);
         if (cls == u"SHGame.AnimStateMove")
             return EnterMove(m, state);
         if (cls == u"SHGame.AnimStateBlock")

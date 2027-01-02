@@ -198,10 +198,10 @@ namespace Native
                     HearPages(m, state, *m.Use(book), Field<uint8_t>(m, notify, u"PageAction"));
                 return;
             }
-            for (const char16_t* cls : { u"Engine.AnimNotify_CameraEffect", u"Engine.AnimNotify_Footstep", u"Engine.AnimNotify_Rumble", u"Engine.AnimNotify_Script",
-                     u"Engine.AnimNotify_Scripted", u"Engine.AnimNotify_Trails", u"SHGame.SHAnimNotify_ScreamStart", u"SHGame.SHAnimNotify_ScreamStop",
-                     u"SHGame.SHSpeechAnimNotify", u"SHGame.SHAIMemTagAnimNotify", u"SHGame.SHPawnDamageAnimNotify", u"SHGame.SHPawnMovementAnimNotify",
-                     u"SHGame.AnimNotifyActionPointLink", u"SHGame.AnimNotifyControlAnimEnd", u"SHGame.AnimNotifyToggleVertexWeights" })
+            for (const char16_t* cls : { u"Engine.AnimNotify_CameraEffect", u"Engine.AnimNotify_Rumble", u"Engine.AnimNotify_Script",
+                     u"Engine.AnimNotify_Scripted", u"Engine.AnimNotify_Trails",
+                     u"SHGame.SHSpeechAnimNotify", u"SHGame.SHAIMemTagAnimNotify",
+                     u"SHGame.AnimNotifyControlAnimEnd", u"SHGame.AnimNotifyToggleVertexWeights" })
                 if (is(cls))
                     throw NotWritten("an animation's " + KindName(m, notify));
         }
@@ -587,7 +587,7 @@ namespace Native
         for (const char16_t* kind : { u"Engine.AnimNode", u"Engine.AnimNodeBlendBase", u"Engine.AnimNodeSequence" })
         {
             machine.Register(std::u16string(kind) + u".PlayAnim", [&state](NativeCall& call) { PlayAnimation(call.machine, state, *call.self, call.Get<bool>(0, false), call.Get<float>(1, 1.0f), call.Get<float>(2, 0.0f)); }); // 82550550
-            machine.Register(std::u16string(kind) + u".StopAnim", [](NativeCall& call) { StopAnimation(call.machine, *call.self); });
+            machine.Register(std::u16string(kind) + u".StopAnim", [&state](NativeCall& call) { StopAnimation(call.machine, state, *call.self); });
         }
         machine.Register(u"OurGameAnim.AnimNodeCustomSequence.SetAnim", [&state](NativeCall& call) { SetSequence(call.machine, state, *call.self, call.Get<ScriptName>(0)); });
         machine.Register(u"Engine.AnimNodeSequence.SetPosition", [&state](NativeCall& call) { SetSequencePosition(call.machine, state, *call.self, call.Get<float>(0), call.Get<bool>(1)); }); // 82550E68
@@ -613,7 +613,7 @@ namespace Native
             ScriptObject*& single = Field<ScriptObject*>(m, *call.self, u"AnimSeqNode");
             if (!single)
                 single = m.MakeObject(m.Program().Find(u"Engine.AnimNodeSequence"), mesh, {}, nullptr);
-            DropTree(m, *mesh);
+            DropTree(m, state, *mesh);
             plays = single;
             StartTree(m, state, *mesh, true);
             RenewAnimations(m, state, *mesh);

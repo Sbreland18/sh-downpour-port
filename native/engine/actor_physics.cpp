@@ -65,7 +65,7 @@ namespace Native
         physics = to;
         if (to == kNone || to == kWalking || to == kRotating || to == kSpider)
         {
-            if (!floor || Ignores(m, *floor, actor))
+            if (!floor || Ignores(m, state, *floor, actor))
                 FindBase(m, state, actor);
             else if (Field<ScriptObject*>(m, actor, u"Base") != floor)
                 SetBase(m, state, actor, floor, normal, nullptr, {}, true);

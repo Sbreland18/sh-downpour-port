@@ -37,10 +37,13 @@ namespace Native
         float blend_in = 0.0f, blend_out = 0.0f;
         bool loops = false;
         float lasts = 0.0f;
+        float rate = 1.0f, scale = 1.0f;
+        bool anywhere = false; // begins somewhere in it
+        bool only_once = true; // one that plays already goes on instead
     };
     bool ShakeCamera(ScriptMachine& m, EngineState& state, ScriptObject& camera, int32_t strength); // function 948, 82B46778: with one of its four films
-    ScriptObject* PlayCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& camera, const CameraFilm& how); // function 896, once at a time
-    void StopCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& film);                                   // function 908, at once
+    ScriptObject* PlayCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& camera, const CameraFilm& how); // function 896
+    void StopCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& film, bool at_once = true);              // function 908
 
     ScriptObject* FollowPath(ScriptMachine& m, EngineState& state, ScriptObject& camera, ScriptObject* path); // 82B45BE8
     void LeavePath(ScriptMachine& m, ScriptObject& camera, ScriptObject& path);                               // 82B45D98

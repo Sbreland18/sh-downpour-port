@@ -179,6 +179,7 @@ namespace
                                       "flag: bPlaying bLooping bNoNotifies bIsIssuingNotifies bSynchronize bForceAlwaysSlave bReverseSync bForceRefposeWhenNotPlaying bCauseActorAnimEnd bCauseActorAnimPlay bLoopCameraAnim");
         const int32_t blend = cls("AnimNodeBlendBase", node, "list-Child: Children byte: BlendType"), two = cls("AnimNodeBlend", blend, "real: Child2Weight Child2WeightTarget BlendTimeToGo flag: bSkipBlendWhenNotRendered");
         cls("AnimNodeAdditiveBlending", two, ""), cls("AnimNodeCrossfader", two, "");
+        cls("AnimNodeBlendPerBone", two, "");
         const int32_t list = cls("AnimNodeBlendList", blend, "reals: TargetWeight real: BlendTimeToGo whole: ActiveChildIndex flag: bPlayActiveChild bForceChildFullWeightWhenBecomingRelevant bSkipBlendWhenNotRendered");
         cls("AnimNodeBlendBySpeed", list, "reals: Constraints real: Speed BlendUpTime BlendDownTime BlendDownPerc BlendUpDelay BlendDownDelay BlendDelayRemaining whole: LastChannel flag: bUseAcceleration");
         cls("AnimNodeRandom", list, "list-Chance: RandomInfo one: PlayingSeqNode whole: PendingChildIndex flag: bPickedPendingChildIndex");
@@ -567,7 +568,8 @@ namespace
         cls("SeqAct_SetSlideParams", m.Import("Engine", "SequenceOp"), "one: SlideOnWetSurface SlideOnDrySurface HitWetSurface HitDrySurface Dying WetSurfacePhysicalMaterial DrySurfacePhysicalMaterial");
         const int32_t turn = cls("PawnActionTurn", action, "Vector: m_DesiredDirection"), attack = cls("PawnActionAttack", action, "one: m_Target Vector: m_TargetPosition real: m_PredictionTime flag: m_StoppedDueToCollision");
         (void)turn;
-        cls("PawnActionAttackStandard", attack, "byte: m_Type Vector: m_Direction Vector: m_ThrowProjectileVelocity real: m_FireDispersion m_PowerAttackCharge m_AnimSpeedCoef m_AnimShiftCoef m_WpnReachDiff whole: m_ChainCounter flag: m_SwingPhase m_IsBeingProcessed m_Finishing"), cls("PawnActionAttackName", attack, "flag: m_BreakableByDamage"), cls("PawnActionBlockStart", action, "Vector: m_Direction");
+        const int32_t blow = cls("PawnActionAttackStandard", attack, "byte: m_Type Vector: m_Direction Vector: m_ThrowProjectileVelocity real: m_FireDispersion m_PowerAttackCharge m_AnimSpeedCoef m_AnimShiftCoef m_WpnReachDiff whole: m_ChainCounter flag: m_SwingPhase m_IsBeingProcessed m_Finishing");
+        cls("PawnActionAttackName", blow, "name: m_AttackName flag: m_BreakableByDamage m_BreakableByAttack real: m_AttackPlaybackSpeed"), cls("PawnActionBlockStart", action, "Vector: m_Direction");
          {
             const int32_t kinds = cls("SHDamageType", anything, "whole: HitReaction flag: CanBeBlocked UseRagdoll DisableCamera DisableRagdoll");
             cls("SHDamageType_Stalactite", kinds, "whole: Damage"), cls("SHDamageType_NoAnimReactionNoCamera", kinds, "");
@@ -575,6 +577,24 @@ namespace
         cls("PawnActionPlayGesture", action, "name: m_GestureLinkName flag: m_BreakableByDamage m_BreakableByAttack"), cls("PawnActionDamage", action, "flag: bKill bPermanentKnockDown bHasBeenHandled Harm: m_PawnDamageInfo"), cls("PawnActionLookAt", action, "flag: m_Enable"), cls("PawnActionSwapModelNotify", action, ""), cls("PawnActionStartCloseCombat", action, "one: m_Enemy"), cls("PawnActionSetLocomotionStyle", action, "one: Style");
         for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionNothing", "PawnActionBlockStop", "PawnActionLand", "PawnActionSlideStart", "PawnActionStopStun", "PawnActionAttackReleased", "PawnActionBlocked" })
             cls(one, action, "");
+        // What monsters do
+        for (const auto& [name, members] : { std::pair{ "BogeymanActionAttack", "byte: m_AttackType" }, std::pair{ "MinerActionAttack", "byte: m_AttackType" }, std::pair{ "MinerActionJump", "Vector: m_Destination" }, std::pair{ "FlirtActionAttack", "byte: AttackType" },
+                                             std::pair{ "ScreamerActionAttack", "flag: m_CloseCombatInitPhasePossible byte: m_AttackType" } })
+            cls(name, blow, members);
+        cls("ScreamerActionSpecial", action, "byte: m_ActionType Vector: m_Direction list-Vector: m_DodgeRequestOffsets whole: m_DodgeIndex one: m_Target"), cls("ShadowActionSpecial", action, ""), cls("FlirtActionSpecial", action, "byte: m_ActionType"), cls("NapierActionSpecial", action, "byte: m_ActionType");
+        cls("PawnActionAttackSpecial", attack, ""), cls("PawnActionBlindedStart", action, ""), cls("PawnActionCrouch", action, ""), cls("PawnActionStopCloseCombat", action, ""), cls("PawnActionHit", action, "one: m_Actor");
+        const std::string calms = "real: AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime ";
+        cls("AnimStateSpecialShadow", away, "flag: bTransitionFinished bWaitForAnimationToFinish"), cls("AnimStateSpecialFlirt", away, "flag: bTransitionFinished"), cls("AnimStateSpecialNapier", away, "flag: bTransitionFinished");
+        cls("AnimStateSpecialScreamer", away, "flag: bTransitionFinished real: RotInterpolationTime LookAtAngleLimit"), cls("AnimStateAttackFerryman", away, calms + "flag: bAttackFinished bAfterHit");
+        cls("AnimStateAttackBogeyman", away, "real: MoveRotationRate MoveShiftRate UseTurnAttackAngle DesiredDistance whole: ReactionBreakThreshold SubTreeChildIndex Vector: AttackDirection flag: bTransitionFinished CanTurn CanShift CanBreak IsBreakFreeAttack HasIncomingAttackAction one: SubTreeNode");
+        cls("AnimStateAttackMiner", away, "flag: BreakOnDamage UpsideDown bTransitionFinished IsTurning real: TurnThreshold TurnPrediction TurnBlendInTime TurnBlendOutTime Vector: AttackDirection whole: SubTreeChildIndex one: TurnBlendNode SubTreeNode");
+        cls("AnimStateAttackName", away, "real: SetRotationRate MoveRotationRate MoveShiftRate DesiredDistance whole: ReactionBreakThreshold SubTreeChildIndex flag: CanTurnDefault bTransitionFinished CanTurn CanShift CanBreak IsBreakFreeAttack HasIncomingAttackAction Vector: AttackDirection one: SubTreeNode MyAction");
+        cls("AnimStateAttackFlirt", away, calms + "real: RotationSpeed Vector: AttackDirection flag: bTransitionFinished bAfterHit bDamageArrived byte: InternalState");
+        cls("AnimStateAttackScreamer", cls("AnimStateAttackNPC", away, calms + "flag: bAttackFinished bInterrupted bUpdatePawnRotation bChekNotifyRotation bPredictTargetLocation bAfterHit bTurnToTarget one: ActiveSequenceNode IgnoredTarget real: AccumulatedAttackShift RotationSpeed whole: PrevSeqNodeIndex Vector: AttackDirection Turn: AttackTurnInfo"), "real: BiteThreshold byte: InternalState");
+        cls("AnimStateMinerJump", away, "flag: JumpUp bTransitionFinished real: MinJummpHeight MaxJummpHeight ResultingCylenderHeight MinMaxBlendValue one: JumpTreeNode byte: MinerJumpState");
+        cls("AnimStateMinerCrawl", m.Import("OurGameAnim", "AnimStateVolatile"), "real: IdleBlendTime TurnBlendTime ForwardBlendTime MoveRotationRate StopTurnAngle MaximumAttackAngle flag: UpsideDown BreakOnDamage BlockRequest one: AttackAction CrawlTreeNode byte: CrawlState whole: TurnLinkIdx");
+        cls("AnimStateMoveShadeMass", m.Import("OurGameAnim", "AnimStateVolatile"), "real: RotationRate");
+        cls("SHPawnShadowBase", pawn, "one: m_PawnHeart LightingDecal flag: VisibilityState real: VisibilityFalloff CurrentMaterialVisibility");
         cls("PawnActionWeaponChanged", action, "one: m_Weapon m_WeaponModel byte: m_Cause flag: m_ChangeGrasp whole: m_AttachIndex"), cls("PawnActionReload", action, "flag: m_AllAtOnce whole: m_AmmoAmout m_AttachIndex"), cls("PawnActionDrop", action, "whole: m_AttachIndex"), cls("PawnActionStartStun", action, "byte: m_StunType flag: bWeaponDropped"), cls("PawnActionSetProgress", action, "real: m_Progress whole: m_Phase");
         cls("PawnActionGesture", action, "name: m_Animation things: m_AnimSets flag: bFullBodyAnim bDoNotFinish"), cls("PawnActionHidespotEnter", action, "Vector: m_StartPos m_StartDir things: m_AnimSets name: m_AnimName m_AnimNameIdle flag: m_SnapToTerrain");
         cls("PawnActionHidespotLeave", action, "name: m_AnimName"), cls("PawnActionHidespotTakenOut", action, "name: m_AnimName");

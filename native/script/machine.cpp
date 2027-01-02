@@ -1837,6 +1837,7 @@ namespace Native
             give(v.x != 0.0f || v.y != 0.0f || v.z != 0.0f);
             return;
         }
+        case 0x50: give(ToRotator(value(Vector{}))); return; // 823342D0
         case 0x51: // 82334368: whole turns are nothing
         {
             const Rotator r = value(Rotator{});

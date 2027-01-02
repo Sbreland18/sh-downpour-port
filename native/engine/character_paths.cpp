@@ -221,26 +221,29 @@ namespace Native::Persons
 
         // ---- What it changes of the person ----
 
-        float SwapHeight(ScriptMachine& m, EngineState& engine, ScriptObject& person, float height) // 82BEA1D0: how high they were before
+    }
+    float SwapHeight(ScriptMachine& m, EngineState& engine, ScriptObject& person, float height)
+    {
+        ScriptObject* const body = Field<ScriptObject*>(m, person, u"CylinderComponent");
+        if (!body)
+            return 0.0f;
+        float& now = Real(m, *body, u"CollisionHeight");
+        const float before = now;
+        now = height;
+        MarkComponent(m, engine, *body, Change::Everything);
+        MeasureComponent(m, engine, *body);
+        const float more = height - before;
+        if (ScriptObject* mesh = Field<ScriptObject*>(m, person, u"Mesh"))
         {
-            ScriptObject* const body = Field<ScriptObject*>(m, person, u"CylinderComponent");
-            if (!body)
-                return 0.0f;
-            float& now = Real(m, *body, u"CollisionHeight");
-            const float before = now;
-            now = height;
-            MarkComponent(m, engine, *body, Change::Everything);
-            MeasureComponent(m, engine, *body);
-            const float more = height - before;
-            if (ScriptObject* mesh = Field<ScriptObject*>(m, person, u"Mesh"))
-            {
-                Field<Vector>(m, *mesh, u"Translation").z -= more;
-                MarkComponent(m, engine, *mesh, Change::Place);
-            }
-            const Vector at = Field<Vector>(m, person, u"Location");
-            PutActor(m, engine, person, { at.x, at.y, at.z + more }, false, false);
-            return before;
+            Field<Vector>(m, *mesh, u"Translation").z -= more;
+            MarkComponent(m, engine, *mesh, Change::Place);
         }
+        const Vector at = Field<Vector>(m, person, u"Location");
+        PutActor(m, engine, person, { at.x, at.y, at.z + more }, false, false);
+        return before;
+    }
+    namespace
+    {
         void Collide(ScriptMachine& m, ScriptObject& person, ScriptObject& action)
         {
             Flag(m, person, u"bBlockActors") = Flag(m, action, u"m_CollideWithActors");

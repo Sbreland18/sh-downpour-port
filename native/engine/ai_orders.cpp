@@ -1,6 +1,7 @@
 #include "ai_orders.h"
 #include "ai_commands.h"
 #include "offers.h"
+#include "minds.h"
 #include "ordered_commands.h"
 #include "sequences.h"
 #include "thinking.h"
@@ -535,11 +536,34 @@ namespace Native
     {
         if (!HasImpulse(m, op, 0))
             return;
-        if (!Is(m, op, u"SHGameAI.ScriptControlManager_AllMonstersBehaviour")) // function 440
+        const bool settings = Is(m, op, u"SHGameAI.ScriptControlManager_Settings");
+        if (!settings && !Is(m, op, u"SHGameAI.ScriptControlManager_AllMonstersBehaviour")) // function 440
             Missing(m, op);
         ScriptObject* const manager = Manager(m, state);
         if (!manager)
             throw ScriptError("an order to all characters without what they share");
+        if (settings) // 82CDF3D8: a service learns other settings from another one of its kind, which is made only for that
+        {
+            ScriptObject* const plan = Field<ScriptObject*>(m, op, u"m_ServiceSetting");
+            ScriptObject* const like = plan ? As(m, BuildPart(m, state, *m.Use(plan)), u"OurGameAI.AIBase") : nullptr;
+            ScriptObject* request = nullptr;
+            if (like)
+            {
+                ScriptObject* const agent = AgentOf(m, state, like); // before the request
+                request = &MakeThought(m, state, u"SHGameAI.SHAIServiceRequestAgentStatus");
+                Field<ScriptObject*>(m, *request, u"m_Agent") = agent;
+                Field<ScriptName>(m, *request, u"m_ServiceID") = Field<ScriptName>(m, op, u"m_ServiceName");
+            }
+            else
+                request = &MakeThought(m, state, u"SHGameAI.AIServiceRequestScriptControlCommand"); // 82B12998
+            Append(m, op, u"m_Requests", request);
+            if (like)
+                PassOn(m, *manager, *request);
+            else
+                Field<uint8_t>(m, *request, u"m_Status") = kFailed;
+            Field<uint8_t>(m, op, u"m_Status") = 1;
+            return;
+        }
         ScriptObject& number = MakeThought(m, state, u"SHGameAI.SHAIHolderFloat"); // 82CDF350
         Field<float>(m, number, u"m_Value") = float(Field<uint8_t>(m, op, u"m_BehaviourType"));
         ScriptObject& request = Remembered(m, state, m.NameFrom(u"GlobalBehaviour"), &number);

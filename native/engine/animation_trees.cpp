@@ -7,6 +7,7 @@
 #include "animations.h"
 #include "components.h"
 #include "ik_skeletons.h"
+#include "player_camera.h"
 #include "poses.h"
 
 #include <algorithm>
@@ -86,16 +87,15 @@ namespace Native
         }
 
         // 824E44D8: it forgets its sequence but not the name, so that the sequence is found anew when it is needed
-        void StartSequence(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node)
+        void StartSequence(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node)
         {
             StartAnyNode(m, mesh, node);
             const ScriptName name = Field<ScriptName>(m, node, u"AnimSeqName");
             SetSequence(m, state, node, {});
             Field<ScriptName>(m, node, u"AnimSeqName") = name;
-            if (Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance"))
-                throw NotWritten("an animation that moves the camera");
+            EndCameraFilm(m, state, node);
         }
-        void StartCustomSequence(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node) // 82A8ECE0
+        void StartCustomSequence(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node) // 82A8ECE0
         {
             StartSequence(m, state, mesh, node);
             float& end = Field<float>(m, node, u"AnimEndPct");
@@ -244,7 +244,7 @@ namespace Native
                 if (info.Get<bool>(u"bStillFrame"))
                 {
                     if (Field<bool>(m, *plays, u"bPlaying"))
-                        StopAnimation(m, *plays);
+                        StopAnimation(m, state, *plays);
                 }
                 else
                 {
@@ -889,9 +889,9 @@ namespace Native
                     rests = 0, MarkComponent(m, state, *mesh, Change::Everything);
             if (ScriptObject* owner = mesh ? Field<ScriptObject*>(m, *mesh, u"Owner") : nullptr; owner && Field<bool>(m, node, u"bCauseActorAnimPlay"))
                 m.Event(*owner, u"OnAnimPlay", &node);
+            if (!again)
+                StartCameraFilm(m, state, node);
         };
-        if (Field<ScriptObject*>(m, node, u"CameraAnim"))
-            throw NotWritten("an animation that moves the camera");
         if (!Is(m, node, u"OurGameAnim.AnimNodeCustomSequence"))
             return plain(loops);
 
@@ -934,20 +934,51 @@ namespace Native
             AppendOnce(m, *mesh, u"AnimAlwaysTickArray", &node);
     }
 
-    void StopAnimation(ScriptMachine& m, ScriptObject& node)
+    ScriptObject* CameraMovedBy(ScriptMachine& m, ScriptObject& node)
+    {
+        ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, node, u"SkelComponent"));
+        ScriptObject* const person = mesh ? As(m, Field<ScriptObject*>(m, *mesh, u"Owner"), u"Engine.Pawn") : nullptr; // function 744
+        ScriptObject* const player = person ? As(m, Field<ScriptObject*>(m, *person, u"Controller"), u"Engine.PlayerController") : nullptr; // function 732
+        return player ? m.Use(Field<ScriptObject*>(m, *player, u"PlayerCamera")) : nullptr;
+    }
+
+    void StartCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& node)
+    {
+        ScriptObject* const film = Field<ScriptObject*>(m, node, u"CameraAnim");
+        ScriptObject* const camera = film ? CameraMovedBy(m, node) : nullptr;
+        if (!camera)
+            return;
+        EndCameraFilm(m, state, node);
+        const auto number = [&](const char16_t* name) { return Field<float>(m, node, name); };
+        ScriptObject* const plays = Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance") = PlayCameraFilm(m, state, *camera,
+            { .film = film, .blend_in = number(u"CameraAnimBlendInTime"), .blend_out = number(u"CameraAnimBlendOutTime"), .loops = Field<bool>(m, node, u"bLoopCameraAnim"),
+                .rate = number(u"CameraAnimPlayRate"), .scale = number(u"CameraAnimScale"), .anywhere = Field<bool>(m, node, u"bRandomizeCameraAnimLoopStartTime"), .only_once = false });
+        if (plays)
+            Field<bool>(m, *plays, u"bAutoReleaseWhenFinished") = false, Field<ScriptObject*>(m, *plays, u"SourceAnimNode") = &node;
+    }
+
+    void EndCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& node)
+    {
+        ScriptObject*& plays = Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance");
+        if (!plays)
+            return;
+        StopCameraFilm(m, state, *plays);
+        Field<bool>(m, *plays, u"bAutoReleaseWhenFinished") = true, plays = nullptr;
+    }
+
+    void StopAnimation(ScriptMachine& m, EngineState& state, ScriptObject& node)
     {
         if (Branches(m, &node)) // 824ED4C0
         {
             const Children children(m, node);
             for (int32_t i = 0; i < children.Count(); i++)
                 if (ScriptObject* child = children.Node(i))
-                    StopAnimation(m, *child);
+                    StopAnimation(m, state, *child);
         }
         if (!Is(m, node, u"Engine.AnimNodeSequence")) // 824E7C88, 82A8F708
             return;
         Field<bool>(m, node, u"bPlaying") = false;
-        if (Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance"))
-            throw NotWritten("an animation that moves the camera");
+        EndCameraFilm(m, state, node);
         ScriptObject* const mesh = Field<ScriptObject*>(m, node, u"SkelComponent");
         if (mesh && Is(m, node, u"OurGameAnim.AnimNodeCustomSequence") && Field<bool>(m, node, u"bTickWhenZeroWeight") && Field<bool>(m, node, u"bStopTickingOnStop"))
         {

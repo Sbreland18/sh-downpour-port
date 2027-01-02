@@ -40,6 +40,7 @@ namespace Native
     uint32_t Forbids(ScriptMachine& m, ScriptObject& state); // function 404 of a state: what else the person may not do meanwhile, a bit for each thing
     // 82BB18A8: the head turns to what the person looks at. 82BB1A48: it lets go.
     void LetLook(ScriptMachine& m, ScriptObject& mesh, bool force);
+    void PlayAll(ScriptMachine& m, EngineState& state, ScriptObject& node); // 824E7C60: every animation below a node, from its start
     void StopLooking(ScriptMachine& m, ScriptObject& mesh);
     bool TurnsHead(ScriptMachine& m, ScriptObject& control); // whether a control does that
 

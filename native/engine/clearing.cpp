@@ -1,5 +1,6 @@
 #include "clearing.h"
 
+#include "animation_trees.h"
 #include "byte_reader.h"
 #include "character_parts.h"
 #include "components.h"
@@ -427,10 +428,7 @@ namespace Native
             { u"SHGame.WetLensCameraComponent", [](ScriptMachine& m, EngineState& state, ScriptObject& one) { if (!IsInTemplate(m, one)) DryLens(m, state, one); } }, // 82C50DB8
             { u"GFxUI.GFxMoviePlayer", ForgetMovie },                                                                                                               // 8298F0F8
             { u"Engine.AnimNodeSequence",                                                                                                                           // 824E4498
-              [](ScriptMachine& m, EngineState&, ScriptObject& one) {
-                  if (Field<ScriptObject*>(m, one, u"ActiveCameraAnimInstance"))
-                      throw NotWritten("the end of an animation that moves the camera"); // 824E7DE0
-              } },
+              [](ScriptMachine& m, EngineState& state, ScriptObject& one) { EndCameraFilm(m, state, one); } },
             { u"Engine.Actor", RemoveComponents }, // 82B95840
             { u"SHGame.SHMapComponent", LeaveMap }, // 82ACDB18
             { u"Engine.ActorComponent",            // 824AB7F0

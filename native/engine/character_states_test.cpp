@@ -418,8 +418,10 @@ namespace
             }
             {
                 auto p = born();
-                in(*p->body, u"m_ActiveAction") = &make(u"SHGame.PawnActionAttack");
-                Expect(fails([&] { EnterState(machine, p->state, *p->stand); }, "where an unusual attack goes to"), "other attacks are refused");
+                ScriptObject& other = make(u"SHGame.PawnActionAttack");
+                Field<Vector>(machine, other, u"m_TargetPosition") = { 1, 2, 3 };
+                const Vector aim = Persons::AimOf(machine, p->state, other);
+                Expect(aim.x == 1 && aim.y == 2 && aim.z == 3, "another attack without a target goes where it was told");
                 in(*p->body, u"m_ActiveAction") = p->stop, count(*p->stop, u"m_Status") = 2, yes(*p->stand, u"bTurnEndNotify") = true, real(*p->stand, u"PawnMovingTime") = 7, EnterState(machine, p->state, *p->stand);
                 Expect(status(*p->stop) == ActionStatus::Done && !yes(*p->stand, u"bTurnEndNotify") && real(*p->stand, u"PawnMovingTime") == 0, "standing begins anew");
             }
@@ -1636,7 +1638,7 @@ namespace
                 const BoneAtom& before = Field<BoneAtom>(machine, process, u"PreviousRootAtom");
                 Expect(before.turn.z == 1 && before.place == Vector{ 1, 2, 3 } && before.scale == 1 && Field<Quaternion>(machine, process, u"AccRootRotation").w == 1 && Field<Quaternion>(machine, process, u"AccBlendedRootRotation").w == 1, "one begins from how the skeleton rests");
                 below(*p->stands, node(*p, u"OurGameAnim.AnimNodeOther"), u"Third");
-                Expect(fails([&] { PlayOnBranch(machine, p->state, *p->stands, 3, 0.1f, true, true, false); }, "an unusual node that is told"), "others are refused");
+                Expect(fails([&] { PlayOnBranch(machine, p->state, *p->stands, 3, 0.1f, true, true, false); }, "a node that is told when its branch plays"), "others are refused");
             }
         }
 

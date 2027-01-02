@@ -24,6 +24,7 @@
 #include "rain.h"
 #include "pushed_things.h"
 #include "sequences.h"
+#include "shadow_people.h"
 #include "smashed_things.h"
 #include "solid_bodies.h"
 #include "special_ticks.h"
@@ -586,7 +587,7 @@ namespace Native
             if (!Is(m, actor, u"SHGame.SHPawn"))
                 throw NotWritten("the tick of a class");
             if (Is(m, actor, u"SHGame.SHPawnShadowBase"))
-                throw NotWritten("the turn of a shadow"); // 82C28920
+                TickShadow(m, state, actor, seconds);
             return TickBody(m, state, actor, seconds);
         }
         if (Is(m, actor, u"SHGame.SHSceneRainActor"))

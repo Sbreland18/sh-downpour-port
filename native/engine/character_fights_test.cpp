@@ -1797,7 +1797,7 @@ namespace
             {
                 Shooter s = shooter(true);
                 begins(s), byte(*s.state, u"ShotStatus") = 2, yaw(s.p()) = 16384;
-                ScriptObject &next = shot(), &thrown = shot(2), &over = shot(), &other = make(u"SHGame.PawnActionAttackName");
+                ScriptObject &next = shot(), &thrown = shot(2), &over = shot(), &other = make(u"SHGame.PawnActionAttackSpecial");
                 count(over, u"m_Status") = 3;
                 Expect(takes(s, thrown) && takes(s, over) && takes(s, other) && status(thrown) == ActionStatus::Failed && status(other) == ActionStatus::Failed && in(*s.p().body, u"m_ActiveAction") == s.action && status(*s.action) != ActionStatus::Done, "another attack is none now");
                 Expect(takes(s, next) && status(*s.action) == ActionStatus::Done && in(*s.p().body, u"m_ActiveAction") == &next && !byte(*s.state, u"ShotStatus") && yes(*s.state, u"bUseLocalAimDirection") && Near(vector(*s.state, u"LocalAimDirection"), { 1, 0, 0 }), "but another shot is");

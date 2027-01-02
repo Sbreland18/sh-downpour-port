@@ -3,6 +3,8 @@
 #include "animation_stages.h"
 #include "animation_trees.h"
 #include "blows.h"
+#include "blow_hits.h"
+#include "bone_meshes.h"
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
@@ -18,6 +20,7 @@
 #include "shots.h"
 #include "smashed_things.h"
 #include "sounds.h"
+#include "world_checks.h"
 
 #include <algorithm>
 #include <string>
@@ -134,6 +137,123 @@ namespace Native
                 StartSocketEffects(m, engine, *holder, which);
             else
                 StopSocketEffects(m, engine, *holder, which, false);
+        }
+
+        // 82C72C90: an animation in which somebody hurts themself, or whoever they hold on to or strike
+        void HearNoteOfHarm(ScriptMachine& m, EngineState& engine, ScriptObject& note, ScriptObject& node)
+        {
+            constexpr uint32_t kOnComponent = 0x20C00;
+            constexpr int32_t kHolds = 3; // of m_PawnStateData
+            constexpr float kAround = 20.0f;
+            if (WeightOf(m, node) < 0.1f)
+                return;
+            ScriptObject* const person = As(m, OwnerOf(m, node), u"SHGame.SHPawn");
+            if (!person)
+                return m.Warn("nobody is hurt by an animation");
+            ScriptObject* enemy = nullptr;
+            float charge = 0.0f;
+            if (ScriptObject* held = reinterpret_cast<ScriptObject* const*>(&Field<ScriptObject*>(m, *person, u"m_PawnStateData"))[kHolds])
+                enemy = As(m, held, u"SHGame.SHPawn");
+            if (!enemy)
+            {
+                ScriptObject* stage = &node; // 82C69E60
+                while (stage && !Is(m, *stage, u"OurGameAnim.AnimStageNode"))
+                    stage = FirstAbove(m, *stage);
+                if (ScriptObject* attack = stage ? As(m, ActionOf(m, *stage), u"SHGame.PawnActionAttackStandard") : nullptr)
+                    enemy = As(m, Field<ScriptObject*>(m, *attack, u"m_Target"), u"SHGame.SHPawn"), charge = Field<float>(m, *attack, u"m_PowerAttackCharge");
+            }
+            ScriptObject* const whom = Field<bool>(m, note, u"m_ForEnemy") ? enemy : person;
+            if (!whom)
+                return m.Warn("an animation hurts an enemy who is not there");
+            ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, *whom, u"Mesh"));
+            if (!mesh)
+                throw ScriptError("an animation hurts somebody without a body");
+            Matrix at;
+            if (!SocketOnMesh(m, engine, *mesh, m.World().Names().Text(Field<ScriptName>(m, note, u"m_Socket")).c_str(), at))
+                return m.Warn("an animation hurts a place that the body does not have");
+            const Vector place{ at.m[3][0], at.m[3][1], at.m[3][2] }, ahead = Persons::Ahead(at.ToRotator()), way{ ahead.x * kAround, ahead.y * kAround, ahead.z * kAround };
+            LineHit hit;
+            if (!ComponentLine(m, engine, *mesh, { place.x + way.x, place.y + way.y, place.z + way.z }, { place.x - way.x, place.y - way.y, place.z - way.z }, {}, kOnComponent, hit))
+                return m.Warn("an animation hurts nothing");
+            Persons::HurtPerson(m, engine, *whom, [&](const Members& news) {
+                news.Get<ScriptObject*>(u"m_Instigator") = person;
+                news.Get<uint8_t>(u"m_WpnCharacter") = Field<uint8_t>(m, note, u"m_WpnChar");
+                ScriptObject* const weapon = m.Use(Field<ScriptObject*>(m, note, u"m_WpnDef"));
+                news.Get<int32_t>(u"m_Damage") = weapon ? Inside(m, *weapon, u"m_XMelee").Inside(u"m_Attack").Get<int32_t>(u"m_HitDamage") : Field<int32_t>(m, note, u"m_DmgValue");
+                news.Get<ScriptObject*>(u"m_DamageType") = Field<ScriptObject*>(m, note, u"m_DmgType"), news.Get<float>(u"m_PowerAttackCharge") = charge;
+                news.Get<ScriptObject*>(u"m_Component") = hit.component, news.Get<Vector>(u"m_Location") = hit.location, news.Get<Vector>(u"m_Normal") = hit.normal;
+                news.Get<ScriptName>(u"m_BoneName") = hit.bone, news.Get<ScriptObject*>(u"m_Material") = hit.material, news.Get<ScriptObject*>(u"m_PhyMaterial") = hit.phys_material;
+                news.Get<bool>(u"m_WithoutImpactSound") = !Field<bool>(m, note, u"m_ImpactSfx");
+            });
+        }
+
+        // 82BB48E0: a component is lit with somebody, or with the things that an actor lights; or no longer
+        void LitWith(ScriptMachine& m, EngineState& engine, ScriptObject& actor, ScriptObject& part, bool on)
+        {
+            if (ScriptObject* light = Is(m, actor, u"SHGame.SHPawn") ? Field<ScriptObject*>(m, actor, u"LightEnvironment") : nullptr)
+                return SetLightEnvironment(m, engine, part, on ? light : nullptr);
+            const ScriptArray& all = Field<ScriptArray>(m, actor, u"Components");
+            for (int32_t i = 0; i < all.count; i++)
+                if (ScriptObject* light = As(m, At(all, i), u"Engine.LightEnvironmentComponent"))
+                {
+                    RemoveQuickly(m, *light, u"AffectedComponents", part);
+                    if (on)
+                        Append(m, *light, u"AffectedComponents", &part);
+                }
+        }
+
+        // 82BB49D8: the meshes of a thing at which somebody does something hang on a bone from now on, or go back to the thing
+        void HearNoteOfLink(ScriptMachine& m, EngineState& engine, ScriptObject& note, ScriptObject& node)
+        {
+            ScriptObject* const mesh = As(m, MeshOf(m, node), u"SHGame.SHAnimSkelMeshComponent");
+            ScriptObject* const person = mesh ? As(m, OwnerOf(m, node), u"SHGame.SHPawn") : nullptr;
+            if (!person)
+                return;
+            const ScriptName id = Field<ScriptName>(m, note, u"ActorNameId");
+            ScriptObject* thing = nullptr;
+            const ScriptArray& things = Field<ScriptArray>(m, *person, u"m_AnimLinkActors");
+            for (int32_t i = 0; i < things.count; i++)
+                if (const Members one = InList(m, *person, u"m_AnimLinkActors", things, i); one.Get<ScriptName>(u"m_ActorNameId") == id)
+                {
+                    thing = m.Use(one.Get<ScriptObject*>(u"m_Actor"));
+                    break;
+                }
+            if (!thing)
+                return;
+            ScriptArray& hanging = Field<ScriptArray>(m, *mesh, u"ActionPointAttachments");
+            const ObjectVariable& element = ElementOf(m, *mesh, u"ActionPointAttachments");
+            if (!Field<bool>(m, note, u"bUnlink"))
+            {
+                const ScriptArray& parts = Field<ScriptArray>(m, *thing, u"Components");
+                for (int32_t i = 0; i < parts.count; i++)
+                    if (ScriptObject* part = As(m, At(parts, i), u"Engine.MeshComponent"))
+                    {
+                        LitWith(m, engine, *thing, *part, false);
+                        HangOnBone(m, engine, *mesh, *part, Field<ScriptName>(m, note, u"BoneName"), Field<Vector>(m, note, u"RelativeLocation"), Field<Rotator>(m, note, u"RelativeRotation"), { 1.0f, 1.0f, 1.0f });
+                        InsertInArray(element, hanging, hanging.count, 1);
+                        const Members last = InList(m, *mesh, u"ActionPointAttachments", hanging, hanging.count - 1);
+                        last.Get<ScriptObject*>(u"Component") = part, last.Get<ScriptName>(u"ActorNameId") = id;
+                        LitWith(m, engine, *person, *part, true);
+                    }
+                return;
+            }
+            for (int32_t i = 0; i < hanging.count; i++)
+            {
+                const Members one = InList(m, *mesh, u"ActionPointAttachments", hanging, i);
+                if (one.Get<ScriptName>(u"ActorNameId") != id)
+                    continue;
+                ScriptObject& part = *m.Use(one.Get<ScriptObject*>(u"Component"));
+                LitWith(m, engine, *person, part, false);
+                if (Field<bool>(m, note, u"bKeepTransformationOnUnlink"))
+                {
+                    const Matrix in = Field<Matrix>(m, part, u"LocalToWorld") * ActorToWorld(m, *thing).Inverse();
+                    Field<Vector>(m, part, u"Translation") = { in.m[3][0], in.m[3][1], in.m[3][2] }, Field<Rotator>(m, part, u"Rotation") = in.ToRotator();
+                }
+                AttachToActor(m, engine, *thing, &part);
+                LitWith(m, engine, *thing, part, true);
+                RemoveFromArray(element, hanging, i, 1);
+                i = 0; // the original goes on with the second one
+            }
         }
 
         void HearNoteOfPerson(ScriptMachine& m, EngineState& engine, ScriptObject& note, ScriptObject& node)
@@ -462,6 +582,33 @@ namespace Native
             HearNoteOfFeet(m, engine, note, node);
         else if (is(u"SHGame.SHAnimNotify_Pawn"))
             HearNoteOfPerson(m, engine, note, node);
+        else if (is(u"SHGame.SHPawnDamageAnimNotify"))
+            HearNoteOfHarm(m, engine, note, node);
+        else if (is(u"SHGame.SHAnimNotify_ScreamStart")) // 82C29130
+        {
+            ScriptObject* const screamer = As(m, OwnerOf(m, node), u"SHGame.SHPawnScreamerBase");
+            ScriptObject* const scream = screamer ? m.Use(Field<ScriptObject*>(m, *screamer, u"m_ScreamAction")) : nullptr;
+            if (scream && Field<int32_t>(m, *scream, u"m_Status") != 0) // function 304
+                m.Event(*screamer, u"ScreamBegin");
+        }
+        else if (is(u"SHGame.SHAnimNotify_ScreamStop")) // 82C291E0
+        {
+            if (ScriptObject* screamer = As(m, OwnerOf(m, node), u"SHGame.SHPawnScreamerBase"); screamer && Field<bool>(m, *screamer, u"m_Screaming"))
+                m.Event(*screamer, u"ScreamEnd"); // 82C39628
+        }
+        else if (is(u"Engine.AnimNotify_Footstep")) // 82703350
+        {
+            if (ScriptObject* person = As(m, OwnerOf(m, node), u"Engine.Pawn")) // function 744
+                m.Tell(*person, u"PlayFootStepSound", Field<int32_t>(m, note, u"FootDown"));
+        }
+        else if (is(u"Engine.AnimNotify_PlayFaceFXAnim")) // 827030B0
+        {
+            ScriptObject *const owner = OwnerOf(m, node), *const world = WorldInfo(engine);
+            if (owner && world && Field<bool>(m, *world, u"bBegunPlay"))
+                m.Tell(note, u"Notify", owner, &node);
+        }
+        else if (is(u"SHGame.AnimNotifyActionPointLink"))
+            HearNoteOfLink(m, engine, note, node);
         else
             return false;
         return true;

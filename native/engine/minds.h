@@ -10,6 +10,7 @@ namespace Native
     // The mind of a person after their plan, or null if they have none or it does not fit together. 82C19E80
     ScriptObject* BuildMind(ScriptMachine& m, EngineState& state, ScriptObject& person);
     ScriptObject* BuildPlan(ScriptMachine& m, EngineState& state, ScriptObject& plan);            // the same after any plan (OurGameAI.AIBrainWrapper)
+    ScriptObject* BuildPart(ScriptMachine& m, EngineState& state, ScriptObject& resource);        // or only a part, which something else keeps (OurGameAI.AISingleMonsterResource)
     void InitMind(ScriptMachine& m, ScriptObject& mind, ScriptObject* bridge);                    // function 296, 82A75B48: its parts learn whose they are
     void StartMind(ScriptMachine& m, EngineState& state, ScriptObject& mind);                     // function 300, 82A75C48
 

@@ -63,48 +63,51 @@ namespace Native::Persons
         bool& Flag(ScriptMachine& m, ScriptObject& state, const char16_t* name) { return Field<bool>(m, state, name); }
         ScriptObject* TreeOf(ScriptMachine& m, ScriptObject& stage) { return BranchNamed(m, stage, Named(m, u"Combat")); }
         float Now(ScriptMachine& m, ScriptObject& node) { return Field<float>(m, node, u"CurrentTime"); }
+    }
 
-        // 82BACC80: what an animation says about the blow in it, or null
-        ScriptObject* InfoOf(ScriptMachine& m, ScriptObject& node)
-        {
-            ScriptObject* const sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
-            if (!sequence)
-                return nullptr;
-            const ScriptArray& all = Field<ScriptArray>(m, *sequence, u"Notifies");
-            for (int32_t i = 0; i < all.count; i++)
-                if (ScriptObject* one = As(m, InList(m, *sequence, u"Notifies", all, i).Get<ScriptObject*>(u"Notify"), u"SHGame.AnimNotifyAttackInfo"))
-                    return one;
+    // 82BACC80: what an animation says about the blow in it, or null
+    ScriptObject* BlowIn(ScriptMachine& m, ScriptObject& node)
+    {
+        ScriptObject* const sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
+        if (!sequence)
             return nullptr;
-        }
+        const ScriptArray& all = Field<ScriptArray>(m, *sequence, u"Notifies");
+        for (int32_t i = 0; i < all.count; i++)
+            if (ScriptObject* one = As(m, InList(m, *sequence, u"Notifies", all, i).Get<ScriptObject*>(u"Notify"), u"SHGame.AnimNotifyAttackInfo"))
+                return one;
+        return nullptr;
+    }
 
-        // An entry of one of a person's lists for each difficulty. 82BACD98, 82BACCF8
-        float ByDifficulty(ScriptMachine& m, EngineState& engine, ScriptObject& person, const char16_t* list, float otherwise)
-        {
-            ScriptObject *const world = WorldInfo(engine), *const game = As(m, world ? Field<ScriptObject*>(m, *world, u"Game") : nullptr, u"SHGame.SHGameInfo");
-            if (!game)
-                return otherwise;
-            const int32_t difficulty = GameDifficulty(m, engine, *game);
-            const ScriptArray& all = Field<ScriptArray>(m, person, list);
-            return difficulty < all.count ? reinterpret_cast<const float*>(all.data)[difficulty] : otherwise;
-        }
+    // An entry of one of a person's lists for each difficulty. 82BACD98, 82BACCF8
+    float ByDifficulty(ScriptMachine& m, EngineState& engine, ScriptObject& person, const char16_t* list, float otherwise)
+    {
+        ScriptObject *const world = WorldInfo(engine), *const game = As(m, world ? Field<ScriptObject*>(m, *world, u"Game") : nullptr, u"SHGame.SHGameInfo");
+        if (!game)
+            return otherwise;
+        const int32_t difficulty = GameDifficulty(m, engine, *game);
+        const ScriptArray& all = Field<ScriptArray>(m, person, list);
+        return difficulty < all.count ? reinterpret_cast<const float*>(all.data)[difficulty] : otherwise;
+    }
 
-        // 82BACE38: how fast somebody strikes, by how tired they are and how hard the game is
-        float RateOfBlow(ScriptMachine& m, EngineState& engine, ScriptObject& person, ScriptObject& node, bool tires)
+    // 82BACE38: how fast somebody strikes, by how tired they are and how hard the game is
+    float RateOfBlow(ScriptMachine& m, EngineState& engine, ScriptObject& person, ScriptObject& node, bool tires)
+    {
+        const float until = ToldAt(m, node, kChargesUntil, 0.0f), from = ToldAt(m, node, kGoesOnFrom, 0.0f), now = Now(m, node);
+        if (now > until && now < from)
+            return 1.0f;
+        float rate = 1.0f;
+        if (tires)
         {
-            const float until = ToldAt(m, node, kChargesUntil, 0.0f), from = ToldAt(m, node, kGoesOnFrom, 0.0f), now = Now(m, node);
-            if (now > until && now < from)
-                return 1.0f;
-            float rate = 1.0f;
-            if (tires)
-            {
-                const float most = Field<float>(m, person, u"m_MaximalCombatStamina"), part = double(most) > kLeast ? Field<float>(m, person, u"m_CombatStamina") / most : 1.0f;
-                rate = MulAdd(1.0f - part, Field<float>(m, person, u"MinCombatStaminaAnimRate"), Field<float>(m, person, u"MaxCombatStaminaAnimRate") * part);
-            }
-            ScriptObject* const info = InfoOf(m, node);
-            if (!info || !Field<bool>(m, *info, u"bAllowAttackAnimRateChange"))
-                return rate;
-            return ByDifficulty(m, engine, person, u"AttackAnimRate", 1.0f) * rate;
+            const float most = Field<float>(m, person, u"m_MaximalCombatStamina"), part = double(most) > kLeast ? Field<float>(m, person, u"m_CombatStamina") / most : 1.0f;
+            rate = MulAdd(1.0f - part, Field<float>(m, person, u"MinCombatStaminaAnimRate"), Field<float>(m, person, u"MaxCombatStaminaAnimRate") * part);
         }
+        ScriptObject* const info = BlowIn(m, node);
+        if (!info || !Field<bool>(m, *info, u"bAllowAttackAnimRateChange"))
+            return rate;
+        return ByDifficulty(m, engine, person, u"AttackAnimRate", 1.0f) * rate;
+    }
+    namespace
+    {
         void SetRateOfBlow(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& person, ScriptObject& attack, ScriptObject& node, bool tires)
         {
             const float coefficient = Field<float>(m, attack, u"m_AnimSpeedCoef");
@@ -296,7 +299,7 @@ namespace Native::Persons
             if (other && (Field<bool>(m, *attack, u"m_Finishing") || HasPawnState(m, *other, kLies)))
             {
                 node = ChooseBlow(m, engine, state, *tree, u"AttackFinish", u"AttackFinish");
-                if (ScriptObject* info = node ? InfoOf(m, *node) : nullptr)
+                if (ScriptObject* info = node ? BlowIn(m, *node) : nullptr)
                 {
                     way = { 1, 0, 0 };
                     Field<bool>(m, *attack, u"m_Finishing") = last = ReachesForLast(m, engine, state, person, *attack, *info, Ahead(to));
@@ -474,7 +477,7 @@ namespace Native::Persons
             {
                 float& charge = Field<float>(m, attack, u"m_PowerAttackCharge");
                 const float now = Now(m, node), until = ToldAt(m, node, kChargesUntil, 0.4f), from = ToldAt(m, node, kChargesFrom, 0.0f);
-                ScriptObject* const info = InfoOf(m, node);
+                ScriptObject* const info = BlowIn(m, node);
                 if (now > until)
                 {
                     const float after = info ? Field<float>(m, *info, u"MaximumAfterChargeSpeedRate") : 1.1f;
@@ -499,14 +502,18 @@ namespace Native::Persons
             return true;
         }
 
-        // ---- Where the animation takes the person ----
+    }
 
-        BoneAtom RootAt(ScriptMachine& m, ScriptObject& mesh, ScriptObject& sequence, float seconds) // 826FFC70
-        {
-            if (Field<bool>(m, mesh, u"bUseRawData"))
-                throw NotWritten("an attack with an animation that is not compressed");
-            return AnimationKeys(m, sequence).At(0, seconds, false);
-        }
+    // ---- Where the animation takes the person ----
+
+    BoneAtom RootAt(ScriptMachine& m, ScriptObject& mesh, ScriptObject& sequence, float seconds) // 826FFC70
+    {
+        if (Field<bool>(m, mesh, u"bUseRawData"))
+            throw NotWritten("an attack with an animation that is not compressed");
+        return AnimationKeys(m, sequence).At(0, seconds, false);
+    }
+    namespace
+    {
         float AngleBetween(const Quaternion& from, const Quaternion& to)
         {
             float angle = 0.0f;
@@ -567,11 +574,11 @@ namespace Native::Persons
             const Vector to{ way.x * kFar + from.x, way.y * kFar + from.y, way.z * kFar + from.z };
             for (const LineHit& hit : WorldHits(m, engine, &person, from, to, extent, 8351)) // 82C217D0
             {
-                if (hit.actor && !Stops(m, person, *hit.actor, hit.component))
+                if (hit.actor && !Stops(m, engine, person, *hit.actor, hit.component))
                     continue;
                 const Vector &n = hit.normal, wall{ (to.x - from.x) * hit.time + from.x - n.x * extent.x, (to.y - from.y) * hit.time + from.y - n.y * extent.y, (to.z - from.z) * hit.time + from.z - n.z * extent.z };
                 const float distance = MulAdd(at.x - wall.x, n.x, MulAdd(at.y - wall.y, n.y, (at.z - wall.z) * n.z));
-                ScriptObject* const info = InfoOf(m, node);
+                ScriptObject* const info = BlowIn(m, node);
                 const float least = info ? Field<float>(m, *info, u"MinAllowedThrowDistance") : kNear;
                 if (!(distance < least))
                     return {};
@@ -627,7 +634,7 @@ namespace Native::Persons
                 return;
             }
             rate = 1.0f;
-            StopAnimation(m, *node);
+            StopAnimation(m, engine, *node);
             Flag(m, state, u"bAttackFinished") = true;
             return;
         }
@@ -714,7 +721,7 @@ namespace Native::Persons
         if (Field<ScriptObject*>(m, *attack, u"m_Target") && type != kShot && type != kThrow)
         {
             const float begins = ToldAt(m, *node, kShiftsFrom, 0.0f), ends = ToldAt(m, *node, kShiftsUntil, 0.0f);
-            if (ScriptObject* info = !(now < begins) && !(earlier > ends) ? InfoOf(m, *node) : nullptr)
+            if (ScriptObject* info = !(now < begins) && !(earlier > ends) ? BlowIn(m, *node) : nullptr)
             {
                 const Vector &reach = Field<Vector>(m, *info, u"RelativeAttackTargetLocation"), &at = Field<Vector>(m, person, u"Location");
                 const float reaches = MulAdd(reach.y - root.place.y, way.y, MulAdd(way.x, reach.x - root.place.x, (reach.z - root.place.z) * way.z)) + Field<float>(m, *attack, u"m_WpnReachDiff");
@@ -858,7 +865,7 @@ namespace Native::Persons
             if (attack && node && person)
             {
                 const float part = Now(m, *node) / ToldAt(m, *node, kChargesUntil, 0.4f);
-                ScriptObject* const info = InfoOf(m, *node);
+                ScriptObject* const info = BlowIn(m, *node);
                 const float told = info ? Field<float>(m, *info, u"MaximumAfterChargeSpeedRate") : 1.1f, most = info && 1.0f - told >= 0.0f ? 1.0f : told;
                 const float rate = MulAdd(1.0f - part >= 0.0f ? part : 1.0f, most - 1.0f, 1.0f);
                 Field<float>(m, *node, u"Rate") = RateOfBlow(m, engine, *person, *node, true) * rate * Field<float>(m, state, u"AfterHitAnimRate") * Field<float>(m, *attack, u"m_AnimSpeedCoef");

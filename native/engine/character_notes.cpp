@@ -96,9 +96,13 @@ namespace Native::Persons
     void StateHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& note, ScriptObject& node)
     {
         const auto is = [&](const char16_t* cls) { return Is(m, state, cls); };
-        for (const char16_t* cls : { u"SHGame.AnimStateAttackBogeyman", u"SHGame.AnimStateAttackName", u"SHGame.AnimStateMinerCrawl", u"SHGame.AnimStatePlayAnim", u"SHGame.AnimStateTurn" })
+        for (const char16_t* cls : { u"SHGame.AnimStatePlayAnim", u"SHGame.AnimStateTurn" })
             if (is(cls))
                 throw NotWritten("a note for an unusual character");
+        if (is(u"SHGame.AnimStateAttackBogeyman"))
+            return AttackBogeymanHearsNote(m, engine, state, note);
+        if (is(u"SHGame.AnimStateAttackName"))
+            return AttackNameHearsNote(m, engine, state, note);
         if (is(u"SHGame.AnimStatePickUp"))
         {
             constexpr uint8_t kPutAway = 5;
@@ -111,7 +115,13 @@ namespace Native::Persons
         const uint8_t info = Field<uint8_t>(m, note, u"Info");
         const float weight = Field<float>(m, node, u"NodeTotalWeight");
         const bool turned = info == kEndOfTurn && !(double(weight) < kLittle);
-        if (is(u"SHGame.AnimStateStand"))
+        if (is(u"SHGame.AnimStateMinerCrawl")) // 82BD8E90
+        {
+            constexpr uint8_t kBreaksFrom = 3;
+            if (info == kBreaksFrom)
+                Flag(m, state, u"BlockRequest") = false;
+        }
+        else if (is(u"SHGame.AnimStateStand") || is(u"SHGame.AnimStateStandMiner"))
         {
             if (turned)
                 StandHearsNote(m, engine, state);
