@@ -144,6 +144,15 @@ namespace
             about.Add(u"NamedMovies", uR"((Name="Other", Resource="more.Other"))"), about.Add(u"NamedMovies", uR"((Name="Broken", Resource="loader.Main)"), about.Add(u"NamedMovies", u"Nothing");
             about.Add(u"SkipKeys", u"Gamepad_A"), about.Add(u"bShouldStopMovieAtEndOfLoadMap", u"TRUE");
 
+            // A picture of the game as a film: what "img://..." asks for
+            ScriptObject& disc = *world.Create(program.Find(u"Engine.Texture2D"), u"loader.Disc");
+            Field<int32_t>(machine, disc, u"SizeX") = 64, Field<int32_t>(machine, disc, u"SizeY") = 32;
+            ScriptObject* whose = nullptr;
+            const auto picture = OtherFilmFile(machine, state, u"img://loader/Disc", nullptr, &whose);
+            const Flash::Picture* const sheet = picture ? picture->As<Flash::Picture>(1) : nullptr;
+            Expect(sheet && sheet->width == 64 && sheet->height == 32 && whose == &disc && picture->exports.contains(u"img://loader/Disc") && picture->timeline.frames.size() == 1, "a picture of the game is a film with this picture");
+            Expect(OtherFilmFile(machine, state, u"img://loader/Disc", nullptr) == picture && !OtherFilmFile(machine, state, u"img://loader/Main", nullptr), "always the same one, and only for pictures");
+
             FullScreenFilms films(machine, state);
             films.Prepare([&](const std::string& what) { said.push_back(what); });
             Expect(std::ranges::count(said, "there is no film loader.Gone") == 1, "a film that is missing is told of");

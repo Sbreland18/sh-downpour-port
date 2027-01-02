@@ -4489,7 +4489,7 @@ functions = [
 [[subsystem]]
 name = "Films in the level, and texts over the screen that a film paints"
 state = "verified"
-# Not counted: clearing and smearing the picture of a text (82C40B28, 82C41078), which the renderer will do; the comparison only checks that both ask for the same.
+# Clearing and smearing the picture of a text (82C40B28, 82C41078) stand with the renderer; the comparison only checks that both ask for the same.
 files = ["engine/film_steps.cpp", "engine/screen_texts.cpp"]
 test = "native_level_films"
 functions = [
@@ -5225,6 +5225,7 @@ files = ["scene/falling_light.cpp"]
 test = "native_light_environments"
 functions = [
     "82473778", "82483230", "82481E68", "82481F18", "824817A0", "823B8AE0",
+    "8281E5B8", "82473080", "82840158", # which of them shadows darken, and the order of both
 ]
 
 [[subsystem]]
@@ -6103,3 +6104,11 @@ state = "written"
 files = ["engine/full_screen_films.cpp", "engine/video_words.cpp", "show/video_player.cpp", "show/loading_picture.cpp"]
 test = "native_loading_hints"
 functions = ["82A09768", "82A0B128", "82A0B698", "82A0BC60", "82A0BCD0", "82A0BD10", "82A0BD50", "82A0BF18", "82A0D1C0", "82A0D4D0", "82A0E1F8", "827BD3D0"]
+
+[[subsystem]]
+# Seen in pictures beside the original's, and the order of loading read from its code; not compared one by one.
+name = "The opening credits, pictures in texts, and when a film loads another"
+state = "written"
+files = ["scene/scene_renderer.cpp", "engine/interface_films.cpp", "flash/playback.cpp", "flash/text_fields.cpp", "flash/drawing.cpp"]
+test = "native_film_parts"
+functions = ["82C40B28", "82C41078", "82F28790", "82F93CE8", "82EE1BE0", "82EE1968", "82EE1E08", "82EE9DB0", "82EEA608"]

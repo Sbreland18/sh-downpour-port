@@ -103,7 +103,7 @@ namespace Native::Flash
                 return p.MakeField(clip, c.machine.ToText(c[0]), c.machine.ToInt(c[1]), { x, y, x + Real(c, 4) * kTwips, y + Real(c, 5) * kTwips });
             });
             method(u"removeMovieClip", [](Playback& p, Clip& clip, Call&) -> Value { return clip.depth >= 0 ? p.Remove(clip) : void(), Value(); });
-            method(u"unloadMovie", [](Playback& p, Clip& clip, Call&) -> Value { return p.Unload(clip), Value(); });
+            method(u"unloadMovie", [](Playback& p, Clip& clip, Call&) -> Value { return p.Load(clip, {}), Value(); });
             method(u"loadMovie", [](Playback& p, Clip& clip, Call& c) -> Value { return p.Load(clip, c.machine.ToText(c[0])), Value(); });
             method(u"swapDepths", [](Playback& p, Clip& clip, Call& c) -> Value {
                 const Item* const other = dynamic_cast<Item*>(c[0].AsObject());
@@ -230,25 +230,11 @@ namespace Native::Flash
                 Clip* const clip = target(c, 1);
                 if (!clip)
                     return false;
-                Object* const self = c.self.AsObject();
-                play.Load(*clip, c.machine.ToText(c[0]));
-                const bool there = clip->timeline != nullptr;
-                play.Queue(Playback::kFrame, clip, [&play, self, clip, there] {
-                    const Value who[] = { clip };
-                    if (!there)
-                    {
-                        const Value why[] = { clip, u"URLNotFound", 0 };
-                        return play.Broadcast(self, u"onLoadError", why);
-                    }
-                    const double size = double(clip->movie->bytes.size());
-                    const Value how[] = { clip, size, size };
-                    play.Broadcast(self, u"onLoadStart", who), play.Broadcast(self, u"onLoadProgress", how), play.Broadcast(self, u"onLoadComplete", who), play.Broadcast(self, u"onLoadInit", who);
-                });
-                return true;
+                return play.Load(*clip, c.machine.ToText(c[0]), c.self.AsObject()), true;
             });
             m.Method(loads, u"unloadClip", [&play, target](Call& c) -> Value {
                 Clip* const clip = target(c, 0);
-                return clip ? (play.Unload(*clip), true) : false;
+                return clip ? (play.Load(*clip, {}), true) : false;
             });
             m.Method(loads, u"getProgress", [target](Call& c) -> Value {
                 const Clip* const clip = target(c, 0);

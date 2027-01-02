@@ -4,6 +4,7 @@
 #include "scalar_math.h"
 
 #include <algorithm>
+#include <ranges>
 #include <cmath>
 #include <numbers>
 #include <utility>
@@ -454,6 +455,8 @@ namespace Native::Flash
             for (const Value& v : one.values)
                 marker(v);
         }
+        for (const Loading& one : m_loading)
+            marker(one.clip), marker(one.hears);
         for (const auto& queue : m_queue)
             for (const Queued& one : queue)
                 marker(one.item);
@@ -482,6 +485,24 @@ namespace Native::Flash
         if (const auto one = movie->exports.find(name); one != movie->exports.end())
             return Resolve(movie, one->second);
         return {};
+    }
+
+    Origin Playback::PictureNamed(const std::shared_ptr<const Movie>& movie, const std::u16string& name)
+    {
+        constexpr std::u16string_view kElsewhere = u"img://";
+        Origin found;
+        if (!std::ranges::equal(name | std::views::take(kElsewhere.size()), kElsewhere, {}, [](char16_t c) { return c >= u'A' && c <= u'Z' ? char16_t(c + 32) : c; }))
+            found = Exported(movie, name);
+        else
+        {
+            std::shared_ptr<const Movie>& known = m_loaded[name];
+            if (!known && m_host.load)
+                known = m_host.load(name, movie);
+            if (known && !known->exports.empty())
+                found = { known, known->exports.begin()->second };
+        }
+        const Character* const what = found.Get();
+        return what && (std::holds_alternative<Picture>(*what) || std::holds_alternative<PictureCrop>(*what)) ? found : Origin{};
     }
 
     Item* Playback::Create(const Origin& from, Clip& in, const std::u16string& name, int32_t depth, bool by_timeline)
@@ -877,7 +898,8 @@ namespace Native::Flash
     void Playback::Advance(double seconds)
     {
         constexpr int32_t kMostFrames = 8; // at once, after a long time
-        Begin();
+        if (!m_runs)
+            Begin(), LoadWaiting();
         m_time += seconds, m_frame_time += seconds;
         for (size_t i = 0; i < m_timers.size(); i++)
         {
@@ -900,8 +922,9 @@ namespace Native::Flash
         {
             m_frame_time -= frame;
             if (i < kMostFrames)
-                AdvanceFrame();
+                AdvanceFrame(), LoadWaiting();
         }
+        LoadWaiting();
         // What is no longer in use, when there is much more than after the last time
         constexpr size_t kMore = 20000;
         if (m_machine.Count() > m_objects_kept + kMore)
@@ -1428,16 +1451,46 @@ namespace Native::Flash
             Remove(*clip.items.back());
         clip.timeline = nullptr, clip.frame = 0;
     }
-    void Playback::Load(Clip& clip, const std::u16string& file)
+    void Playback::Load(Clip& clip, const std::u16string& file, Object* hears) { m_loading.push_back({ &clip, file, hears }); } // 82EE1E08, 82EE1BE0
+
+    // 82EEA608, 82EE9DB0
+    void Playback::LoadWaiting()
     {
-        Unload(clip);
-        const auto [known, is_new] = m_loaded.try_emplace(file);
-        if (is_new || !known->second)
-            known->second = m_host.load ? m_host.load(file, clip.movie) : nullptr;
-        if (!known->second)
-            return;
-        clip.movie = known->second, clip.timeline = &clip.movie->timeline, clip.frame = -1, clip.loaded = false, clip.playing = true;
-        BeginMovie(clip.movie, clip);
-        ShowFrame(clip, 0);
+        while (!m_loading.empty())
+        {
+            const Loading one = std::move(m_loading.front());
+            m_loading.erase(m_loading.begin());
+            Clip& clip = *one.clip;
+            if (clip.gone)
+                continue;
+            Unload(clip);
+            if (one.file.empty())
+                continue;
+            const auto [known, is_new] = m_loaded.try_emplace(one.file);
+            if (is_new || !known->second)
+                known->second = m_host.load ? m_host.load(one.file, clip.movie) : nullptr;
+            const std::shared_ptr<const Movie> movie = known->second;
+            const Value who[] = { &clip };
+            if (!movie)
+            {
+                const Value why[] = { &clip, u"URLNotFound", 0 };
+                if (one.hears)
+                    Broadcast(one.hears, u"onLoadError", why);
+                continue;
+            }
+            // That it is there is told before anything of it stands in the clip
+            clip.movie = movie, clip.timeline = &movie->timeline, clip.frame = -1, clip.loaded = false, clip.playing = true;
+            if (one.hears)
+            {
+                const double size = double(movie->bytes.size());
+                const Value how[] = { &clip, size, size };
+                Broadcast(one.hears, u"onLoadStart", who), Broadcast(one.hears, u"onLoadProgress", how), Broadcast(one.hears, u"onLoadComplete", who);
+            }
+            if (!clip.gone && clip.movie == movie && clip.timeline)
+                BeginMovie(movie, clip), ShowFrame(clip, 0), Queue(kLoaded, &clip, [this, &clip] { Tell(clip, u"onLoad"); });
+            RunQueue();
+            if (one.hears)
+                Broadcast(one.hears, u"onLoadInit", who);
+        }
     }
 }

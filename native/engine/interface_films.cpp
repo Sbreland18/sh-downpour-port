@@ -449,6 +449,33 @@ namespace Native
 
     std::shared_ptr<const Flash::Movie> OtherFilmFile(ScriptMachine& m, EngineState& state, const std::u16string& file, const std::shared_ptr<const Flash::Movie>& by, ScriptObject** whose)
     {
+        constexpr std::u16string_view kPicture = u"img://"; // as AddressOf makes them
+        if (file.starts_with(kPicture))
+        {
+            std::u16string path = file.substr(kPicture.size());
+            std::replace(path.begin(), path.end(), u'/', u'.');
+            ScriptObject* picture = m.World().Find(path, u"Texture2D");
+            if (!picture) // one that was made while the game runs
+                picture = As(m, m.World().Find(path), u"Engine.Texture2D");
+            if (!picture || !m.Use(picture)->data)
+                return nullptr;
+            if (whose)
+                *whose = picture;
+            std::shared_ptr<const Flash::Movie>& known = FilmsOf(state).pictures[picture];
+            if (!known)
+            {
+                Flash::Picture one;
+                one.name = one.file = file, one.width = uint16_t(Field<int32_t>(m, *picture, u"SizeX")), one.height = uint16_t(Field<int32_t>(m, *picture, u"SizeY"));
+                const auto movie = std::make_shared<Flash::Movie>();
+                movie->bounds = { 0, 0, one.width * Flash::kTwips, one.height * Flash::kTwips };
+                movie->characters.emplace(uint16_t(1), one), movie->exports.emplace(file, uint16_t(1));
+                Flash::Place place;
+                place.depth = 1, place.character = uint16_t(1);
+                movie->timeline.frames.push_back({ place });
+                known = movie;
+            }
+            return known;
+        }
         const auto found = [&](const ScriptObject* one) {
             if (whose)
                 *whose = const_cast<ScriptObject*>(one);

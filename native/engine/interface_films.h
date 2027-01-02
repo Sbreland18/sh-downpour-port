@@ -48,6 +48,7 @@ namespace Native
         std::unordered_map<const ScriptObject*, std::shared_ptr<InterfaceFilm>> by_player;
         std::unordered_map<const ScriptObject*, std::set<ScriptName>> captured, ignored; // keys: that a player gets without the focus, or leaves to others with it
         std::unordered_map<const ScriptObject*, std::shared_ptr<const Flash::Movie>> movies;
+        std::unordered_map<const ScriptObject*, std::shared_ptr<const Flash::Movie>> pictures; // textures that films show by their address, each as a film of its own
         std::shared_ptr<const Flash::Movie> letters; // the film with the letters for all others (FontLib in GFxUI.int), when its package is not among the loaded ones
 
         // What the keys of the game are for a film: Flash's number of the key, or a button of the mouse, where 3 and 4 are its wheel
