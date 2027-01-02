@@ -166,7 +166,7 @@ namespace Native
             in.Text();
         in.Skip(8);
         ScriptObject* const model = data.Object(m);
-        data.Objects(m); // the pieces of its brushes that can be seen
+        level.shown_walls = data.Objects(m);
         level.graphs = data.Objects(m);
         for (uint32_t pictures = in.Count(8); pictures-- > 0;) // 82603AA0: where each picture is seen, for loading it in time
         {

@@ -124,6 +124,34 @@ namespace Native::Scene
         return Make(to.data(), to.size() * 16, 16, Rhi::Format::R32G32B32A32_FLOAT, name);
     }
 
+    SceneRenderer::Mesh SceneRenderer::Made(DrawnMesh&& read)
+    {
+        Mesh mesh;
+        mesh.middle = read.middle, mesh.radius = read.radius, mesh.light_set = read.light_set;
+        mesh.to_bones = std::move(read.to_bones);
+        for (DrawnLevel& data : read.levels)
+        {
+            Level& level = mesh.levels.emplace_back();
+            level.places = Make(data.places.data(), data.places.size() * 12, 12, Rhi::Format::R32G32B32_FLOAT, "Places");
+            level.along = Wide(data.along, "Along"), level.away = Wide(data.away, "Away");
+            for (uint32_t set = 0; set < data.picture_sets; set++)
+            {
+                std::vector<std::array<float, 2>> one;
+                for (size_t i = set; i < data.picture_places.size(); i += data.picture_sets)
+                    one.push_back(data.picture_places[i]);
+                level.pictures.push_back(Make(one.data(), one.size() * 8, 8, Rhi::Format::R32G32_FLOAT, "Places on pictures"));
+            }
+            if (!data.bones.empty())
+                level.bones = Wide(data.bones, "Bones"), level.weights = Make(data.weights.data(), data.weights.size() * 4, 4, Rhi::Format::R8G8B8A8_UNORM, "Weights");
+            if (!data.colors.empty())
+                level.colors = Make(data.colors.data(), data.colors.size() * 4, 4, Rhi::Format::R8G8B8A8_UNORM, "Colors");
+            level.order = Make(data.order.data(), data.order.size() * 2, 2, Rhi::Format::R16_UINT, "Triangles").buffer;
+            data.colors = {}, data.bones = {}, data.weights = {}; // the rest is for marks on it
+            level.data = std::move(data);
+        }
+        return mesh;
+    }
+
     const SceneRenderer::Mesh* SceneRenderer::MeshOf(ScriptObject& object, bool with_bones)
     {
         const auto [it, is_new] = m_meshes.try_emplace(&object);
@@ -131,35 +159,46 @@ namespace Native::Scene
             return it->second.get();
         try
         {
-            DrawnMesh read = with_bones ? ReadDrawnSkin(m_machine, object) : ReadDrawnMesh(m_machine, object);
-            auto mesh = std::make_unique<Mesh>();
-            mesh->middle = read.middle, mesh->radius = read.radius, mesh->light_set = read.light_set;
-            mesh->to_bones = std::move(read.to_bones);
-            for (DrawnLevel& data : read.levels)
-            {
-                Level& level = mesh->levels.emplace_back();
-                level.places = Make(data.places.data(), data.places.size() * 12, 12, Rhi::Format::R32G32B32_FLOAT, "Places");
-                level.along = Wide(data.along, "Along"), level.away = Wide(data.away, "Away");
-                for (uint32_t set = 0; set < data.picture_sets; set++)
-                {
-                    std::vector<std::array<float, 2>> one;
-                    for (size_t i = set; i < data.picture_places.size(); i += data.picture_sets)
-                        one.push_back(data.picture_places[i]);
-                    level.pictures.push_back(Make(one.data(), one.size() * 8, 8, Rhi::Format::R32G32_FLOAT, "Places on pictures"));
-                }
-                if (!data.bones.empty())
-                    level.bones = Wide(data.bones, "Bones"), level.weights = Make(data.weights.data(), data.weights.size() * 4, 4, Rhi::Format::R8G8B8A8_UNORM, "Weights");
-                if (!data.colors.empty())
-                    level.colors = Make(data.colors.data(), data.colors.size() * 4, 4, Rhi::Format::R8G8B8A8_UNORM, "Colors");
-                level.order = Make(data.order.data(), data.order.size() * 2, 2, Rhi::Format::R16_UINT, "Triangles").buffer;
-                data.colors = {}, data.bones = {}, data.weights = {}; // the rest is for marks on it
-                level.data = std::move(data);
-            }
-            it->second = std::move(mesh);
+            it->second = std::make_unique<Mesh>(Made(with_bones ? ReadDrawnSkin(m_machine, object) : ReadDrawnMesh(m_machine, object)));
         }
         catch (const FormatError& e)
         {
             Trouble(PlainText(object.path) + ": " + e.what());
+        }
+        return it->second.get();
+    }
+
+    void SceneRenderer::Send(Lit& light)
+    {
+        for (ComponentLevel& level : light.levels)
+        {
+            const auto& both = level.light.with_direction;
+            light.first.push_back(both.empty() ? Stream{} : Make(both.data(), both.size() * 8, 8, Rhi::Format::R8G8B8A8_UNORM, "Light on corners"));
+            light.colors.push_back(level.colors.empty() ? Stream{} : Make(level.colors.data(), level.colors.size() * 4, 4, Rhi::Format::R8G8B8A8_UNORM, "Colors"));
+        }
+    }
+
+    const SceneRenderer::Built* SceneRenderer::BuiltOf(ScriptObject& component)
+    {
+        const auto [it, is_new] = m_built.try_emplace(&component);
+        if (!is_new)
+            return it->second.get();
+        try
+        {
+            DrawnWalls read = ReadDrawnWalls(m_machine, component);
+            auto built = std::make_unique<Built>();
+            built->mesh = Made(std::move(read.mesh));
+            for (ComponentLevel& light : read.light)
+            {
+                Lit& lit = built->lights.emplace_back();
+                lit.levels.push_back(std::move(light));
+                Send(lit);
+            }
+            it->second = std::move(built);
+        }
+        catch (const FormatError& e)
+        {
+            Trouble(PlainText(component.path) + ": " + e.what());
         }
         return it->second.get();
     }
@@ -178,12 +217,7 @@ namespace Native::Scene
         {
             Trouble(PlainText(component.path) + ": " + e.what());
         }
-        for (ComponentLevel& level : light.levels)
-        {
-            const auto& both = level.light.with_direction;
-            light.first.push_back(both.empty() ? Stream{} : Make(both.data(), both.size() * 8, 8, Rhi::Format::R8G8B8A8_UNORM, "Light on corners"));
-            light.colors.push_back(level.colors.empty() ? Stream{} : Make(level.colors.data(), level.colors.size() * 4, 4, Rhi::Format::R8G8B8A8_UNORM, "Colors"));
-        }
+        Send(light);
         return light;
     }
 
@@ -393,7 +427,7 @@ namespace Native::Scene
                 known->second = What::Above;
             else
                 for (const auto& [cls, what] : { std::pair(u"SHGame.SHSpecialEffectsManager", What::LevelEffects), std::pair(u"Engine.ParticleSystemComponent", What::Particles),
-                         std::pair(u"Engine.LensFlareComponent", What::Flare), std::pair(u"Engine.TerrainComponent", What::Ground), std::pair(u"Engine.FluidSurfaceComponent", What::Water),
+                         std::pair(u"Engine.LensFlareComponent", What::Flare), std::pair(u"Engine.TerrainComponent", What::Ground), std::pair(u"Engine.ModelComponent", What::Walls), std::pair(u"Engine.FluidSurfaceComponent", What::Water),
                          std::pair(u"Engine.SkeletalMeshComponent", What::Skin), std::pair(u"Engine.StaticMeshComponent", What::Mesh), std::pair(u"Engine.FoliageComponent", What::Copies) })
                     if (known->second == What::Nothing && all.IsA(type.id, all.Find(cls)))
                         known->second = what;
@@ -2177,6 +2211,30 @@ namespace Native::Scene
                 Piece piece{ &c, &land->mesh, &light, &falling.emplace_back(m_falling.On(c, !light.levels.empty() && light.levels[0].light.kind != StoredLight::None)) };
                 piece.material = &m_materials.OfGround(*m.Use(Field<ScriptObject*>(m, c, u"Outer")), *part.ground, land->drawn.covered), piece.land = land;
                 solid.push_back(piece);
+                return;
+            }
+            if (what == What::Walls) // 8261EF60
+            {
+                const Built* const built = IsSeen(c) ? BuiltOf(c) : nullptr;
+                if (!built)
+                    return;
+                m_count.components++;
+                if (IsInView(c, view))
+                    Remember(c);
+                const Vector& middle = Inside(m, c, u"Bounds").Get<Vector>(u"Origin");
+                const float distance = std::hypot(middle.x - view.eye.x, middle.y - view.eye.y, middle.z - view.eye.z);
+                const std::vector<DrawnPart>& parts = built->mesh.levels[0].data.parts;
+                for (size_t i = 0; i < parts.size(); i++)
+                {
+                    if (parts[i].triangles == 0)
+                        continue;
+                    const Lit& light = built->lights[i];
+                    const FallingLight& falls = falling.emplace_back(m_falling.On(c, light.levels[0].light.kind != StoredLight::None));
+                    const Material& material = m_materials.Of(parts[i].material);
+                    for (const bool behind : { true, false })
+                        if (!behind || (material.two_sided && material.apart))
+                            (material.blend <= Material::Masked ? solid : clear).push_back({ &c, &built->mesh, &light, &falls, i, &material, distance, behind });
+                }
                 return;
             }
             if (what == What::Water) // 828FAD28

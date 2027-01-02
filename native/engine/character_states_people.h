@@ -159,6 +159,7 @@ namespace
         const int32_t material = cls("MaterialInterface", root, "one: PhysMaterial PhysMaterialMask");
         cls("Material", material, "byte: LightingModel");
         const int32_t with_mesh = cls("MeshComponent", shape, "");
+        cls("ModelComponent", shape, "");
         cls("MaterialInstanceConstant", cls("MaterialInstance", material, "one: Parent"), "list-Number: ScalarParameterValues list-Coloured: VectorParameterValues list-Painted: TextureParameterValues whole: Resources"), cls("StaticMesh", root, ""), cls("StaticMeshComponent", with_mesh, "one: StaticMesh things: Materials LODData");
         words.Structure("Detail", "flag: bNeedsInstanceWeightUpdate bAlwaysUseInstanceWeights byte: InstanceWeightUsage whole: InstanceWeightIdx");
         words.Structure("Attachment", "one: Component name: BoneName Vector: RelativeLocation RelativeScale Rotator: RelativeRotation");

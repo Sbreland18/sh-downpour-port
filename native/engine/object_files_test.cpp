@@ -174,7 +174,7 @@ namespace
             b.U32(0), b.U32(0), pictures(b, 0, 0, stone), b.U8(0);
         }
         Bytes& wall = make(walls, "Wall").second;
-        wall.U32(uint32_t(stone)), Junk(wall, 4), wall.U32(1), wall.U32(0), wall.U32(uint32_t(props)), wall.U32(uint32_t(stone)), wall.U32(1), Junk(wall, 2), wall.U32(1), wall.U32(uint32_t(props)), wall.U32(1), Junk(wall, 16);
+        wall.U32(uint32_t(stone)), Junk(wall, 4), wall.U32(1), wall.U32(0), wall.U32(uint32_t(props)), wall.U32(uint32_t(stone)), wall.U32(1), Junk(wall, 2), wall.U32(1), wall.U32(uint32_t(props)), wall.U32(1), Junk(wall, 16), wall.U16(0), wall.U32(2), wall.U16(4), wall.U16(7);
         Bytes& walk = make(sequence, "Walk").second;
         walk.U32(0), Small(walk, { 1, 2, 3 });
         Bytes& raw = make(sequence, "Raw").second;
@@ -270,6 +270,8 @@ namespace
         Expect(state.uses[read(u"Paint")] == Used{ props, stone } && state.uses[read(u"Special")] == Used{ props, stone } && !state.uses.contains(read(u"Plain")), "the pictures of a material");
         Expect(state.uses[read(u"Pool")] == Used{ props, props, stone } && !state.uses.contains(read(u"Dark")), "the light on a pool");
         Expect(state.uses[read(u"Placed")] == Used{ stone, props, stone } && state.uses[read(u"Wall")] == Used{ stone, props, stone, props }, "and on meshes and walls");
+        const WallPart& shown = state.wall_parts.at(find(u"Wall"));
+        Expect(shown.model == stone && shown.nodes == std::vector<uint16_t>{ 4, 7 }, "which sides of the walls are shown");
         const size_t before = state.meshes.size();
         ReadObjectFile(m, state, *stone), ReadObjectFile(m, state, *setups[0]);
         Expect(state.meshes.size() == before, "nothing is read for others");

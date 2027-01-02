@@ -476,9 +476,10 @@ namespace Native
             }
         }
 
-        void UseWalls(FileReader& in, Uses& uses) // 8261C210: of a ModelComponent
+        void ReadWallPart(FileReader& in, WallPart& part, Uses& uses) // 8261C210
         {
-            Use(uses, in.Object());
+            part.model = in.Object();
+            Use(uses, part.model);
             in.Skip(4);
             for (uint32_t left = in.Count(24); left-- > 0;) // 8261BFF8
             {
@@ -488,6 +489,9 @@ namespace Native
                 UseAll(in, uses);
                 in.SkipList(16);
             }
+            in.Skip(2); // which of its model's components it is
+            for (uint32_t left = in.Count(2); left-- > 0;)
+                part.nodes.push_back(in.U16());
         }
 
         void ReadGround(ScriptMachine& m, FileReader& in, ScriptObject& actor, Ground& ground)
@@ -648,11 +652,20 @@ namespace Native
             ReadGroundPart(m, state, in, object, part);
             state.ground_parts.insert_or_assign(&object, std::move(part));
         }
+        else if (kind == u"ModelComponent")
+        {
+            WallPart part;
+            Uses uses;
+            FileReader in = rest();
+            ReadWallPart(in, part, uses);
+            state.uses.insert_or_assign(&object, std::move(uses));
+            state.wall_parts.insert_or_assign(&object, std::move(part));
+        }
         else if (const auto how = [&]() -> void (*)(FileReader&, Uses&) {
                      const auto is = [&](const char16_t* cls) { return m.Program().IsA(object.type->id, m.Program().Find(cls)); };
                      if (is(u"Engine.Material") || (is(u"Engine.MaterialInstance") && Field<bool>(m, object, u"bHasStaticPermutationResource")))
                          return UseMaterial;
-                     return is(u"Engine.StaticMeshComponent") ? UseMeshPart : is(u"Engine.ModelComponent") ? UseWalls : is(u"Engine.FluidSurfaceComponent") ? UseLightMap : nullptr;
+                     return is(u"Engine.StaticMeshComponent") ? UseMeshPart : is(u"Engine.FluidSurfaceComponent") ? UseLightMap : nullptr;
                  }())
         {
             Uses uses;

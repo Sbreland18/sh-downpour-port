@@ -463,7 +463,7 @@ namespace Native
             for (EngineState::Later& group : s.later)
                 DropEach(group.actors, gone), DropEach(group.components, gone);
             for (Level& level : s.levels)
-                for (auto* const list : { &level.graphs, &level.without_tick, &level.across })
+                for (auto* const list : { &level.graphs, &level.without_tick, &level.across, &level.shown_walls })
                     DropEach(*list, gone);
             std::erase_if(s.hidden_levels, [&](const Level& level) { return lost(level.object); });
             std::erase_if(s.texts, [&](const auto& one) { return lost(one.second); });
@@ -471,7 +471,7 @@ namespace Native
             std::erase_if(s.books.related, [&](const auto& one) { return lost(one.first); });
             std::erase_if(s.setting_texts, [&](const auto& one) { return lost(one.first.first); });
             DropEach(s.levels_to_show, gone);
-            DropKeys(s.apart, gone), DropKeys(s.meshes, gone), DropKeys(s.brushes, gone), DropKeys(s.walls, gone), DropKeys(s.grounds, gone), DropKeys(s.ground_parts, gone), DropKeys(s.skeletons, gone), DropKeys(s.uses, gone);
+            DropKeys(s.apart, gone), DropKeys(s.meshes, gone), DropKeys(s.brushes, gone), DropKeys(s.walls, gone), DropKeys(s.wall_parts, gone), DropKeys(s.grounds, gone), DropKeys(s.ground_parts, gone), DropKeys(s.skeletons, gone), DropKeys(s.uses, gone);
             DropKeys(s.brought, gone), DropKeys(s.named_keys, gone), DropKeys(s.action_pictures, gone), DropKeys(s.key_pictures, gone), DropKeys(s.player_keys, gone);
             DropKeys(s.surroundings, gone), DropKeys(s.waters, gone), DropKeys(s.marks_on, gone), DropKeys(s.memories, gone), DropKeys(s.points_wanted, gone), DropKeys(s.counted, gone), DropKeys(s.socket_effects, gone);
             for (auto& [component, marks] : s.marks_on)

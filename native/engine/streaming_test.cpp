@@ -252,6 +252,28 @@ namespace
             Expect(fails([&] { AddToWorld(machine, p.state, nowhere); }, "not loaded"), "nor one come that nobody loaded");
         }
 
+        // A level's own walls are shown while it is there
+        void Shown()
+        {
+            Person& p = world();
+            ScriptObject &part = loaded(p), &shown = make(u"Engine.ModelComponent"), &model = make(u"Engine.Object");
+            real(shown, u"Scale") = 1, vector(shown, u"Scale3D") = { 1, 1, 1 };
+            level_of(p, part).shown_walls = { nullptr, &shown };
+            BrushTree& tree = p.state.walls[&model];
+            tree.nodes.resize(2), tree.nodes[0].count = 2, tree.nodes[1].first = 2, tree.nodes[1].count = 1;
+            tree.corners = { { 1, 2, 3 }, { 7, 2, 5 }, { 100, 100, 100 } };
+            p.state.wall_parts[&shown] = { &model, { 0 } };
+            wants(part, true, true), UpdateStreaming(machine, p.state);
+            const Members bounds = Inside(machine, shown, u"Bounds");
+            Expect(yes(shown, u"bAttached") && bounds.Get<Vector>(u"Origin") == Vector{ 4, 2, 4 } && bounds.Get<Vector>(u"BoxExtent") == Vector{ 3, 0, 1 } && bounds.Get<float>(u"SphereRadius") == std::sqrt(10.0f), "walls as large as what is shown of them");
+            wants(part, true, false), UpdateStreaming(machine, p.state);
+            Expect(!yes(shown, u"bAttached"), "and gone with their level");
+            p.state.walls.clear(), wants(part, true, true), UpdateStreaming(machine, p.state);
+            Expect(yes(shown, u"bAttached") && bounds.Get<Vector>(u"BoxExtent").x == 262144, "without the walls themselves it could be anywhere");
+            wants(part, true, false), UpdateStreaming(machine, p.state), p.state.wall_parts.clear(), wants(part, true, true);
+            Expect(fails([&] { UpdateStreaming(machine, p.state); }, "in no package"), "walls of no package");
+        }
+
         // The ways of those who walk by themselves
         void Ways()
         {
@@ -603,7 +625,7 @@ namespace
             }
         }
 
-        void Run() { Volumes(), Ways(), Comes(), Slowly(), Asked(), Refuses(), Begins(), OthersBegin(), Steps_(), Forgotten(); }
+        void Run() { Volumes(), Shown(), Ways(), Comes(), Slowly(), Asked(), Refuses(), Begins(), OthersBegin(), Steps_(), Forgotten(); }
     };
 }
 

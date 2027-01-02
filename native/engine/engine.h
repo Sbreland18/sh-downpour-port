@@ -31,6 +31,7 @@ namespace Native
         size_t first_dynamic = 0;          // those before it never move
         bool leaving = false;              // about to be unloaded: nobody sees its actors any more
         bool has_walls = false;            // made of brushes, not of meshes
+        std::vector<ScriptObject*> shown_walls{}; // the components that show them (ModelComponents)
         ScriptObject* model = nullptr;     // the Engine.Model of these walls
         std::shared_ptr<const StoredLight> stored_light{};
         std::vector<ScriptObject*> across{}; // those with ways to other levels (CrossLevelActors)
@@ -224,6 +225,13 @@ namespace Native
         Vector centre;               // 82618D70: the mean of all corners of the polygons
     };
 
+    // What an Engine.ModelComponent shows of a level's own walls
+    struct WallPart
+    {
+        ScriptObject* model = nullptr;
+        std::vector<uint16_t> nodes; // BrushTree::nodes
+    };
+
     // What the original keeps in GEngine and GWorld.
     struct SolidBodies;
     struct Faces;
@@ -298,6 +306,7 @@ namespace Native
         std::unordered_map<const ScriptObject*, MeshShape> meshes;
         std::unordered_map<const ScriptObject*, std::vector<Vector>> brushes; // of an Engine.Model with polygons: all their corners
         std::unordered_map<const ScriptObject*, BrushTree> walls;             // the same: its planes
+        std::unordered_map<const ScriptObject*, WallPart> wall_parts;         // of an Engine.ModelComponent
         std::unordered_map<const ScriptObject*, Ground> grounds;              // of an Engine.Terrain
         std::unordered_map<const ScriptObject*, GroundPart> ground_parts;     // of an Engine.TerrainComponent
         std::unordered_map<const ScriptObject*, Skeleton> skeletons;

@@ -318,6 +318,10 @@ namespace Native
         void EnterParts(ScriptMachine& m, EngineState& state, Level& level)
         {
             Level::Arrival& a = level.arrival;
+            if (a.next_part == 0) // 82600140: first what shows its own walls
+                for (ScriptObject* const walls : level.shown_walls)
+                    if (m.Use(walls))
+                        AttachComponent(m, state, *walls, nullptr, Matrix::FromRotationAndOrigin({}, {}));
             bool alone = false;
             for (size_t i = 0, most = std::min<size_t>(25, level.actors.size() - a.next_part); i < most && !alone; i++)
             {
@@ -603,7 +607,10 @@ namespace Native
             else
                 Field<bool>(m, pawn, u"bForceFloorCheck") = true, at = &next;
         }
-        EachActor(m, level, [&](ScriptObject& actor) { RemoveComponents(m, state, actor); }); // 825FFC08
+        for (ScriptObject* const walls : level.shown_walls) // 825FFC08
+            if (m.Use(walls))
+                DetachComponent(m, state, *walls);
+        EachActor(m, level, [&](ScriptObject& actor) { RemoveComponents(m, state, actor); });
         EndWalls(state, level);
         level.arrival = {};
         state.hidden_levels.push_back(std::move(level));
