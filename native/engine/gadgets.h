@@ -12,6 +12,7 @@ namespace Native
     void TickGadget(ScriptMachine& m, EngineState& state, ScriptObject& item, float seconds); // function 320
     bool IsGadgetOn(ScriptMachine& m, ScriptObject& item);                                    // function 292
     void SwitchGadget(ScriptMachine& m, EngineState& state, ScriptObject& item, bool on);     // functions 360 and 364
+    void LampInFilm(ScriptMachine& m, EngineState& state, ScriptObject& lamp, bool begins);      // function 440, 82B02140: it is out in a film that hides the player
     void UseGadget(ScriptMachine& m, EngineState& state, ScriptObject& item);                 // function 340
     void GadgetOfPerson(ScriptMachine& m, EngineState& state, ScriptObject& item, ScriptObject& person); // function 324, after what all things do
 

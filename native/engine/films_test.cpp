@@ -1062,8 +1062,6 @@ int main()
         SetSequencePosition(machine, state, easy, 0.75f, false);
         Expect(size(easy, u"CurrentTime") == 0.75f && then(1, u"CurrentTime") == 0.75f && then(1, u"PreviousTime") == 0.75f && then(0, u"CurrentTime") == 0, "of several one after the other the last one's");
         yes(easy, u"bUseBlendingQueue") = false;
-        yes(easy, u"bExtractSpeedFromRootMotion") = true;
-        Expect(refused([&] { SetSequence(machine, state, easy, stepping); }), "the root bone's speed is not written, and says so");
 
         ScriptObject& star = actor_of(u"Actor", { 0.0f, 0.0f, 0.0f });
         const Film walk = film_of({ { u"Eye", { &eye } }, { u"Star", { &star } } });

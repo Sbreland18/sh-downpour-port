@@ -355,24 +355,6 @@ namespace Native
         known &= 0x7FFFFFFD;
     }
 
-    void StartLethalLightning(ScriptMachine& m, ScriptObject& effects, const Strikes& how)
-    {
-        ScriptObject*& own = Field<ScriptObject*>(m, effects, u"LethalLightning");
-        if (int32_t& known = Field<int32_t>(m, effects, u"EnabledEffectsMask"); !(known & 4)) // functions 340 and 412
-        {
-            own = m.MakeObject(m.Program().Find(u"SHGame.SHFxLethalLightning"), &effects, {}, nullptr);
-            known |= 4;
-        }
-        ScriptObject* const lightning = m.Use(own); // its function 288, 82C41750
-        if (!lightning)
-            throw ScriptError("deadly lightning that is not there");
-        Field<float>(m, *lightning, u"RangeAroundPlayer") = how.range;
-        Field<float>(m, *lightning, u"Time_AverageLightningDuration") = how.lasts;
-        Field<float>(m, *lightning, u"AverageDamage") = how.damage;
-        Field<float>(m, *lightning, u"Time_AverageLightningDelay") = how.delay;
-        Field<bool>(m, *lightning, u"bGenerateRandomLightning") = true;
-        Field<bool>(m, *lightning, u"bAlwaysVisible") = how.always_seen;
-    }
     void StopLethalLightning(ScriptMachine& m, EngineState& state, ScriptObject& effects)
     {
         int32_t& known = Field<int32_t>(m, effects, u"EnabledEffectsMask");

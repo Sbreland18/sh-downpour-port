@@ -177,6 +177,13 @@ namespace Native
                     ApplyAtStart(m, state, e, *rule, ObjectIn(m, finest, u"SpawnModules", i), p, time);
             if (e.beams.type)
                 MakeBeam(m, state, e, p, place != nullptr);
+            if (e.trail.older && !place) // 8288DAB8, 828DD090
+            {
+                if (1.0f / p.over_life < 0.001f)
+                    p.over_life = 0x1.f3fffep+9f;
+                if (e.trail.source)
+                    p.place = OriginOf(m, *e.effect);
+            }
             // 8286D3C0
             if (!local)
             {
@@ -306,6 +313,43 @@ namespace Native
                 TieToTrail(m, e, step, back, into, seconds);
             }
             return e.unspawned;
+        }
+
+        // The points of a trail of the older kind. The newest waits until the effect has moved. 8288D4C0, 8288DAB8
+        void SpawnOlderTrail(ScriptMachine& m, EngineState& state, Emitter& e, float& seconds) // longer after a burst, as with beams
+        {
+            const int32_t active = int32_t(e.particles.size()), most = Field<int32_t>(m, *e.trail.type, u"MaxTrailCount") * Field<int32_t>(m, *e.trail.type, u"MaxParticleInTrailCount");
+            ScriptObject& spawn = Needed(Field<ScriptObject*>(m, Needed(ObjectIn(m, *e.rules, u"LODLevels", 0)), u"SpawnModule"));
+            float rate = NumberAt(m, state, Inside(m, spawn, u"Rate"), e.time, e.effect), burst_rate;
+            const int32_t burst = Bursts(m, state, e, seconds, burst_rate);
+            rate = burst_rate + rate;
+            if (active < Field<int32_t>(m, *e.trail.type, u"MaxTrailCount") && !(double(rate) > 1.0e-4))
+                rate = 1.0f / seconds;
+            if ((active > 0 && e.trail.travelled == 0.0f) || !(rate > 0.0f))
+                return;
+            const float before = e.unspawned, all = MulAdd(rate, seconds, before), each = 1.0f / rate;
+            int32_t count = WholeNumber(float(Floor(double(all))));
+            const float first = MulAdd(each, before, seconds) - each;
+            float left = all - float(count);
+            count = std::max(count, burst);
+            if (double(burst_rate) > 1.0e-4)
+            {
+                left -= burst_rate / float(burst);
+                if (left < 0.0f)
+                    left = 0.0f;
+            }
+            if (active == 0 && count == 0)
+                count = 1;
+            if (active + count > most)
+                count = std::max(most - active - 1, 0);
+            if (const int32_t total = active + count; total >= e.room && !Resize(m, state, e, total + WholeNumber(float(std::sqrt(double(total)))) + 1, seconds < 0.25f))
+                return;
+            for (int32_t i = 0; i < count && int32_t(e.particles.size()) + 1 < most; i++)
+            {
+                SpawnOne(m, state, e, 1.0f - float(i + 1) / float(count), LessMul(float(i), each, first), nullptr, nullptr);
+                TieToOlderTrail(m, e, active == 0 && i == 0);
+            }
+            e.unspawned = left;
         }
 
         // A step of a circle: puts together what the rules before it gave. 8286B818
@@ -554,8 +598,10 @@ namespace Native
                 return PrepareBeams(m, e);
             if (is(u"Engine.ParticleModuleTypeDataRibbon"))
                 return PrepareTrail(m, state, e);
+            if (is(u"Engine.ParticleModuleTypeDataTrail2"))
+                return PrepareOlderTrail(m, e);
             if (!is(u"Engine.ParticleModuleTypeDataMesh"))
-                throw NotWritten("trails of particles that follow an animation");
+                throw NotWritten("trails of particles that follow an animation"); // and two kinds that no effect uses
             e.mesh = type;
             e.mesh_turns = Field<uint8_t>(m, RequiredOf(m, finest), u"ScreenAlignment") == kAlongVelocity;
             for (int32_t i = 0; ScriptObject* rule = ObjectIn(m, finest, u"Modules", i); i++)
@@ -668,7 +714,9 @@ namespace Native
     void TickEmitter(ScriptMachine& m, EngineState& state, Emitter& e, float seconds, bool stop) // 8286A490, 8286EE88
     {
         ScriptObject& detail = DetailOf(m, state, e);
-        ScriptObject& required = RequiredOf(m, detail);
+        ScriptObject& finest = Needed(ObjectIn(m, *e.rules, u"LODLevels", 0));
+        ScriptObject& rules = e.trail.older ? finest : detail;
+        ScriptObject& required = RequiredOf(m, rules);
         if (e.mesh && e.mesh_turns)
             for (Particle& p : e.particles)
             {
@@ -681,12 +729,20 @@ namespace Native
         const float delay = SetTime(m, e, seconds);
         if (e.trail.type)
         {
-            FollowSource(m, state, e, first);
+            if (!e.trail.older)
+                FollowSource(m, state, e, first);
             KillTrail(m, state, e);
+            if (e.trail.older)
+                FollowEffect(m, e);
         }
         else
             Kill(e);
-        if (const int32_t rounds = Field<int32_t>(m, required, u"EmitterLoops"); e.beams.type)
+        if (const int32_t rounds = Field<int32_t>(m, required, u"EmitterLoops"); e.trail.older)
+        {
+            if (!e.halted && !stop && (rounds == 0 || e.rounds < rounds || e.seconds < e.duration * float(rounds)))
+                SpawnOlderTrail(m, state, e, seconds);
+        }
+        else if (e.beams.type)
         {
             if (!e.halted && !stop && !(e.time < 0.0f) && (rounds == 0 || e.rounds < rounds || e.seconds < e.duration * float(rounds)))
                 SpawnBeams(m, state, e, seconds);
@@ -695,9 +751,9 @@ namespace Native
             if (rounds == 0 || e.rounds < rounds || e.seconds < e.duration * float(rounds) || first)
                 e.unspawned = e.trail.type ? SpawnTrail(m, state, e, seconds) : Spawn(m, state, e, seconds);
         Reset(e, seconds);
-        e.material = Field<ScriptObject*>(m, required, u"Material");
-        ScriptObject& finest = Needed(ObjectIn(m, *e.rules, u"LODLevels", 0));
-        for (int32_t i = 0; ScriptObject* rule = ObjectIn(m, detail, u"UpdateModules", i); i++) // 8286A978
+        if (!e.trail.older)
+            e.material = Field<ScriptObject*>(m, required, u"Material");
+        for (int32_t i = 0; ScriptObject* rule = ObjectIn(m, rules, u"UpdateModules", i); i++) // 8286A978
             if (Field<bool>(m, *rule, u"bEnabled"))
             {
                 if (Field<bool>(m, *rule, u"bFinalUpdateModule"))

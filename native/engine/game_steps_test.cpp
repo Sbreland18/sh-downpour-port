@@ -216,6 +216,8 @@ namespace
             post(p, 0, 300), real(op, u"DistanceFromPlayer") = 300;
             blocks(box, true);
             Expect(runs(p, op, kStep) == 1 && std::abs(vector(box, u"Location").y - 200) < 1, "if there is room");
+            in(player, u"Pawn") = nullptr;
+            Expect(runs(p, op, kStep) == 1, "and if the player has a body");
             in(op, u"Target") = nullptr;
             Expect(runs(p, op, kStep) == -1, "nothing");
 

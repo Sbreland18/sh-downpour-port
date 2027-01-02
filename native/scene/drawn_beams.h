@@ -51,6 +51,16 @@ namespace Native::Scene
     bool CountTrail(std::vector<Particle>& particles, const TrailLook& look);
     Strips CornersOfTrail(const std::vector<Particle>& particles, const TrailLook& look, const Onlooker& eye); // 828D71D0
 
+    struct OlderTrailLook // Engine.ParticleModuleTypeDataTrail2
+    {
+        float width = 1;
+        int32_t steps = 1;     // from each point to the next
+        int32_t strength = 25; // how far its bends swing out
+        bool begins_at_start = false; // not where the effect is
+        Vector from, ahead;    // where the effect is, and its X axis
+    };
+    Strips CornersOfOlderTrail(const std::vector<Particle>& particles, const OlderTrailLook& look, const Onlooker& eye); // 828D5290
+
     std::vector<uint16_t> TrianglesOf(const Strips& strips); // three corners for each, all with the same side to the front
 
     bool IsBeamOrTrail(const Emitter& emitter);

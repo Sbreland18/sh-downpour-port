@@ -70,9 +70,9 @@ namespace Native
                     RemoveFromArray(ElementOf(m, info, u"StreamingLevels"), parts, i, 1);
                     break;
                 }
-            const auto known = std::ranges::find_if(state.levels, [&](const Level& l) { return l.object == &level; });
-            if (known == state.levels.end())
-                throw ScriptError("a level that is shown, but not in the world");
+            Level* const known = FindLevel(state, &level); // hidden if two parts of the world have it, and it just went with the other one
+            if (!known)
+                throw ScriptError("a level that is shown, but nobody knows it");
             for (size_t i = known->graphs.size(); i-- > 0;)
             {
                 ScriptObject& graph = *m.Use(known->graphs[i]);
@@ -146,6 +146,8 @@ namespace Native
                 level = part ? m.Use(Field<ScriptObject*>(m, *part, u"LoadedLevel")) : nullptr;
                 if (!level || !Field<bool>(m, *part, u"bIsVisible"))
                     return; // a mistake in the level's script, which the original only writes down
+                if (level->pending_kill)
+                    return m.Warn("the level between two chapters is about to be cleared away"); // another part of the world had it too. The original would go on without it
                 KeepSounding(m, state, entry, true);
                 SetFree(m, state, *part, *level);
             }
@@ -372,14 +374,16 @@ namespace Native
             // Once is enough: whatever has had its turn in a frame has none again.
             ScriptObject& part = Needed(PartNamed(m, state, entry));
             Field<ScriptObject*>(m, part, u"LoadedLevel") = level;
-            for (const char16_t* const flag : { u"bIsVisible", u"bHasBeenAddedToWorld", u"bShouldBeLoaded", u"bShouldBeVisible" })
-                Field<bool>(m, part, flag) = true;
+            const Level* const known = FindLevel(state, level);
+            if (!known)
+                throw ScriptError("a level between two chapters that nobody knows");
+            // One that had gone with another part of the world comes back as any level does. The original only puts it into the list, without its bodies.
+            Field<bool>(m, part, u"bShouldBeLoaded") = Field<bool>(m, part, u"bShouldBeVisible") = true;
+            const bool is_there = std::ranges::any_of(state.levels, [&](const Level& l) { return l.object == level; });
+            Field<bool>(m, part, u"bIsVisible") = Field<bool>(m, part, u"bHasBeenAddedToWorld") = is_there;
             KeepSounding(m, state, next.Get<std::u16string>(u"m_EntryPackage"), false);
             if (ScriptObject* const thoughts = m.Use(state.thoughts)) // the mind that all have in common begins anew: functions 308 and 300, 826F0AD0
                 StopMind(m, state, *thoughts), StartMind(m, state, *thoughts), state.thoughts = thoughts;
-            const Level* const known = FindLevel(state, level);
-            if (!known)
-                throw ScriptError("a level between two chapters that is not in the world");
             if (!known->graphs.empty())
                 if (ScriptObject& around = Needed(GraphAround(m, state, part)); true)
                     for (size_t i = known->graphs.size(); i-- > 0;)

@@ -53,6 +53,7 @@ namespace Native
     void HoldBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh); // the loop of 82B2FE1C: only the animation moves each body that may be held
     void GiveBoneBodies(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool has);          // 827960B8
     void HurryBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool fast);             // 82AFC0D0: they look for others along their way, or not
+    void EaseBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptName bone); // 8277D2E8: that bone and all that it carries push nobody any more
     void DampBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, float linear, float angular); // 82AFC160: how soon they come to rest
     void PushBody(ScriptMachine& m, EngineState& state, ScriptObject& component, const Vector& push);   // function 412, on the centre of the first body: 82795640, 8278EC50
     // The same at a place in the world (the centre if that is 0) and on the body of a bone. `speed`: how much faster it gets, however heavy it is.

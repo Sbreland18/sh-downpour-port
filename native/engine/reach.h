@@ -24,6 +24,8 @@ namespace Native
 
     void SetReachState(ScriptMachine& m, EngineState& state, ScriptObject& reach, uint8_t to); // function 292, 82B12E10: 0 looks for things, 1 waits, 2 finds nothing
 
+    std::vector<ScriptObject*> ThingsNear(ScriptMachine& m, ScriptObject& lists, const char16_t* which, const Vector& at, float distance); // 82B534D8: of an SHGame.ActorLists
+
     void UseChosen(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& rule); // function 300, 82B14070: the key for it was pressed
 
     void HintSettingsChanged(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& game); // 82B86970, function HandleConfigChanges

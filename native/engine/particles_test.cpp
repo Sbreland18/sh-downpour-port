@@ -159,6 +159,7 @@ namespace
         kind("SizeMultiplyLife", "RawVector: LifeMultiplier flag: MultiplyX MultiplyY MultiplyZ"), kind("SizeScaleByTime", "RawVector: SizeScaleByTime flag: bEnableX bEnableY bEnableZ"), kind("SubUV", "RawFloat: SubImageIndex");
         kind("SubUVMovie", "RawFloat: SubImageIndex FrameRate whole: StartingFrame flag: bUseEmitterTime"), kind("TypeDataMesh", "one: Mesh flag: bAllowMotionBlur bOverrideMaterial bCameraFacing byte: MeshAlignment AxisLockOption real: Pitch Roll Yaw"), kind("TypeDataAnimTrail", ""), kind("TypeDataBeam2", "byte: BeamMethod TaperMethod whole: TextureTile MaxBeamCount InterpolationPoints Sheets UpVectorStepSize real: Speed TextureTileDistance flag: bAlwaysOn RenderGeometry RawFloat: Distance TaperFactor TaperScale");
         kind("BeamSource", "byte: SourceMethod SourceTangentMethod name: SourceName flag: bSourceAbsolute bLockSource bLockSourceTangent bLockSourceStength RawVector: Source SourceTangent RawFloat: SourceStrength");
+        kind("TypeDataTrail2", "whole: TessellationFactor Sheets MaxTrailCount MaxParticleInTrailCount real: TessellationStrength flag: bClipSourceSegement bClearTangents");
         kind("TypeDataRibbon", "whole: SheetsPerTrail MaxTrailCount MaxParticleInTrailCount flag: bDeadTrailsOnDeactivate bEnablePreviousTangentRecalculation bTangentRecalculationEveryFrame bRenderGeometry byte: RenderAxis real: TilingDistance DistanceTessellationStepSize TangentTessellationScalar");
         kind("TrailSource", "byte: SourceMethod SelectionMethod name: SourceName whole: SourceOffsetCount list-Vector: SourceOffsetDefaults");
         kind("SpawnPerUnit", "");
@@ -3088,6 +3089,24 @@ namespace
             Expect(drawn.strips && drawn.corners.size() >= 6 && drawn.world.m[3][0] == 0, "a trail of an effect");
             s.yes(ribbon, u"bRenderGeometry") = false;
             Expect(ReadDrawnBeams(s.machine, s.state, g, eye).corners.empty(), "a trail that shall not be seen");
+
+            // The older kind: nothing comes as long as the effect stands still
+            ScriptObject &old_kind = s.rule(u"TypeDataTrail2"), &few = s.detail({ &lives, &size }, 10), &streak = s.emitter({ &few });
+            s.whole(old_kind, u"MaxParticleInTrailCount") = 5, s.real(old_kind, u"TessellationStrength") = 25, s.in(few, u"TypeDataModule") = &old_kind, s.real(s.needs(streak), u"EmitterDuration") = 1000;
+            const auto move = [&](Emitter& e, float x) { Field<Matrix>(s.machine, effect, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, { x, 0, 0 }), TickEmitter(s.machine, s.state, e, 0.125f, false); };
+            move(g, 0);
+            Emitter h = s.begun(streak, effect);
+            move(h, 0), move(h, 0), move(h, 0);
+            Expect(h.trail.older && h.particles.size() == 1 && h.particles[0].trail->part == ParticleTrail::Start, "one point while nothing moves");
+            for (const float x : { 20.0f, 50.0f, 90.0f })
+                move(h, x);
+            Expect(h.particles.size() > 2 && h.particles.size() < 5 && std::ranges::count_if(h.particles, [](const Particle& q) { return q.trail->part == ParticleTrail::Start; }) == 1, "more when it does, and not too many");
+            drawn = ReadDrawnBeams(s.machine, s.state, h, eye);
+            Expect(drawn.strips && drawn.corners.size() == 2 * (h.particles.size() + 1), "drawn from the effect to the oldest");
+            s.yes(old_kind, u"bClipSourceSegement") = true;
+            Expect(ReadDrawnBeams(s.machine, s.state, h, eye).corners.size() == 2 * (h.particles.size() - 1), "or only between the points");
+            EndTrail(s.machine, h);
+            Expect(std::ranges::any_of(h.particles, [](const Particle& q) { return q.trail->part == ParticleTrail::Start; }), "it has no end of its own");
         }
     }
 }

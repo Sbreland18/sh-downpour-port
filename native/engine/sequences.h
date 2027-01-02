@@ -138,6 +138,7 @@ namespace Native::Steps
 
     // sequence_steps.cpp: the kinds of steps by the original's functions, or Missing
     bool ActivateEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor); // function 436: whether it happens now
+    std::vector<ScriptObject*> EventsOfLevel(ScriptMachine& m, EngineState& state, const char16_t* kind); // of the lasting level, with all graphs in its graph
     void ActivateRemoteEvents(ScriptMachine& m, EngineState& state, ScriptName name);                   // 82AB6A08: those of the lasting level with this name
     void ActivateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
     bool UpdateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds);

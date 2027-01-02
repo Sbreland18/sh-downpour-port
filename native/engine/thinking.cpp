@@ -581,7 +581,10 @@ namespace Native
                     const Members one = all.InList(u"m_Commands", i);
                     ScriptObject* const person = As(m, Field<ScriptObject*>(m, The(m, one.Get<ScriptObject*>(u"m_Target")), u"m_WrappedObject"), u"SHGame.SHPawn");
                     if (!person)
-                        throw ScriptError("a command for somebody who is no person");
+                    {
+                        m.Warn("a command for somebody who is gone"); // the original reads through a null pointer here
+                        continue;
+                    }
                     const CommandPlace command(one.Inside(u"m_Command"));
                     if (ScriptObject* controller = TakesOrders(m, person))
                         PassOrder(m, *controller, RequestFor(m, state, The(m, command.command), kBeforeOthers, command.status));

@@ -1,10 +1,14 @@
-// The level's cameras. What takes the player's controls meanwhile (bCaptureInput) and their own effects on the picture are not written.
+// The level's cameras.
 
 #include "static_cameras.h"
 
 #include "components.h"
+#include "input_sets.h"
 #include "level_steps.h"
+#include "notices.h"
 #include "player_camera.h"
+#include "player_keys.h"
+#include "screen_pictures.h"
 #include "sequences.h"
 #include "text.h"
 
@@ -34,6 +38,9 @@ namespace Native
             kCamera, // another one
         };
 
+        constexpr uint8_t kCameraLayout = 1, kUsualLayout = 2; // of the screen
+
+        bool IsRemote(ScriptMachine& m, ScriptObject& op) { return Is(m, op, u"SHGame.SeqAct_RemoteCamera"); }
         uint8_t& StateOf(ScriptMachine& m, ScriptObject& op) { return Field<uint8_t>(m, op, u"State"); }
         uint8_t& NextOf(ScriptMachine& m, ScriptObject& op) { return Field<uint8_t>(m, op, u"PendingState"); }
         ScriptObject* PlayersCamera(ScriptMachine& m, ScriptObject& player) { return As(m, Field<ScriptObject*>(m, player, u"PlayerCamera"), u"SHGame.SHPlayerCamera"); }
@@ -56,17 +63,129 @@ namespace Native
                 FireIf(m, op, first.Get<int32_t>(u"m_OLinkFirst") + which);
         }
 
-        // 82C0A798
-        void TakeControls(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        // What the player can do meanwhile: as values of SHGame.GuiScreenSH.GuiAction
+        struct ActionList
         {
-            if (Field<bool>(m, op, u"bCaptureInput") && FirstPlayer(m, state))
-                throw NotWritten("a camera of the level that takes the player's controls");
+            explicit ActionList(const ObjectVariable& what) : element(what) {}
+            ActionList(const ActionList&) = delete;
+            ~ActionList() { ResizeArray(element, all, 0); }
+            std::vector<Members> Each(ScriptMachine& m) const
+            {
+                std::vector<Members> list;
+                for (int32_t i = 0; i < all.count; i++)
+                    list.emplace_back(m, *element.structure, all.data + size_t(i) * element.element_size);
+                return list;
+            }
+            const ObjectVariable& element;
+            ScriptArray all{};
+        };
+
+        // 82C0B040: one more that the screen names, with its key
+        void AddAction(ScriptMachine& m, ScriptObject& op, ActionList& actions, ScriptName name, ScriptName text, ScriptName key)
+        {
+            InsertInArray(actions.element, actions.all, actions.all.count, 1);
+            const Members one(m, *actions.element.structure, actions.all.data + size_t(actions.all.count - 1) * actions.element.element_size);
+            one.Get<ScriptName>(u"Ident") = name, one.Get<ScriptName>(u"TextID") = text, one.Get<bool>(u"ShowHint") = true;
+            if (key == ScriptName{})
+                return;
+            const auto& names = m.World().Names();
+            const ScriptName whole = m.NameFrom(names.Text(Inside(m, op, u"CommandSet").Get<ScriptName>(u"InputAliases")) + u":" + names.Text(key));
+            ScriptArray& keys = one.Get<ScriptArray>(u"Keys");
+            InsertInArray(one.ElementOf(u"Keys"), keys, keys.count, 1);
+            reinterpret_cast<ScriptName*>(keys.data)[keys.count - 1] = whole;
+        }
+
+        // Function 476, 82C0AB68: the keys that count while it shows, what they do, and what the screen says about them
+        void CollectKeys(ScriptMachine& m, EngineState& state, ScriptObject& op, std::vector<ScriptObject*>& rules, ActionList& actions)
+        {
+            const ScriptArray& common = Field<ScriptArray>(m, op, u"CommonInputActions");
+            for (int32_t i = 0; i < common.count; i++)
+            {
+                const Members one = InList(m, op, u"CommonInputActions", common, i);
+                if (one.Get<ScriptName>(u"Ident") == m.NameFrom(u"Back") && !Field<bool>(m, op, u"bUserCanDeactivate")) // function 472, 82C0AB08
+                    continue;
+                const ScriptName key = one.Get<ScriptName>(u"KeyAlias");
+                ScriptObject& rule = *m.MakeObject(m.Program().Find(u"OurGameInput.InputRule_SimpleInput"), state.transient, {}, nullptr);
+                Inside(m, rule, u"Data").Get<ScriptName>(u"Alias") = key;
+                ScriptArray& told = Field<ScriptArray>(m, rule, u"RuleStateDelegates");
+                InsertInArray(ElementOf(m, rule, u"RuleStateDelegates"), told, told.count, 1);
+                reinterpret_cast<ScriptDelegate*>(told.data)[told.count - 1] = { &op, one.Get<ScriptName>(u"Callback") };
+                rules.push_back(&rule);
+                AddAction(m, op, actions, one.Get<ScriptName>(u"Ident"), one.Get<ScriptName>(u"TextID"), key);
+            }
+            // Functions 452 and 456, 82C0AA58 and 82C0AAB0: some cameras can be turned, and look closer
+            ScriptObject* const eye = Field<uint8_t>(m, op, u"Mode") == kCamera ? As(m, m.Use(Field<ScriptObject*>(m, op, u"Observer")), u"SHGame.SHCameraActor") : nullptr;
+            const auto bind = [&](const char16_t* command, const char16_t* key) { // 82C0AFC8
+                const Members set = Inside(m, op, u"CommandSet");
+                ScriptArray& all = set.Get<ScriptArray>(u"Bindings");
+                InsertInArray(set.ElementOf(u"Bindings"), all, all.count, 1);
+                const Members one = set.InList(u"Bindings", all.count - 1);
+                one.Get<ScriptName>(u"Name") = m.NameFrom(key), one.Get<std::u16string>(u"Command") = command;
+            };
+            if (eye && Field<bool>(m, *eye, u"bEnableZoom"))
+            {
+                bind(u"cmd_MoveForward", u"input_MoveForward"), bind(u"cmd_MoveBackward", u"input_MoveBackward");
+                AddAction(m, op, actions, m.NameFrom(u"Zoom"), m.NameFrom(u"general.static_camera.zoom"), m.NameFrom(u"input_LeftStickPress.UpDown"));
+            }
+            if (eye && Field<bool>(m, *eye, u"bRotationControlledByPlayerCamera"))
+            {
+                bind(u"cmd_LookUp", u"input_LookUp"), bind(u"cmd_LookDown", u"input_LookDown"), bind(u"cmd_LookLeft", u"input_LookLeft"), bind(u"cmd_LookRight", u"input_LookRight");
+                AddAction(m, op, actions, m.NameFrom(u"Look"), m.NameFrom(u"general.static_camera.look"), m.NameFrom(u"input_RightStickPress.Shake"));
+            }
+        }
+
+        // 82C0A798: whether the player's keys belong to the camera from now on, and whether they count at all
+        void TakeControls(ScriptMachine& m, EngineState& state, ScriptObject& op, bool takes, bool deaf)
+        {
+            ScriptObject* const player = Field<bool>(m, op, u"bCaptureInput") ? FirstPlayer(m, state) : nullptr;
+            ScriptObject* const input = player ? As(m, m.Use(Field<ScriptObject*>(m, *player, u"PlayerInput")), u"OurGameInput.OurPlayerInput") : nullptr;
+            ScriptObject* const layer = input ? As(m, LayerOfInput(m, input, m.NameFrom(u"Rules")), u"OurGameInput.InputLayer_Rules") : nullptr;
+            ScriptObject* const hud = layer ? Notices(m, state) : nullptr;
+            if (!hud)
+                return;
+            if (IsRemote(m, op))
+                throw NotWritten("a camera that shows something elsewhere and takes the player's controls");
+            LetGoOfKeys(m, state, *input);
+            Field<bool>(m, *input, u"bIgnoreInput") = deaf;
+            RemoveRules(m, *layer);
+            ClearHudHints(m, *hud), ClearHudActions(m, *hud);
+            const Members set = Inside(m, op, u"CommandSet");
+            if (takes && !deaf)
+            {
+                ScriptArray& keys = set.Get<ScriptArray>(u"Bindings");
+                const ObjectVariable& key = set.ElementOf(u"Bindings");
+                ResizeArray(key, keys, 0);
+                std::vector<ScriptObject*> rules;
+                ActionList actions(Inside(m, *hud, u"PendingActions").ElementOf(u"Actions"));
+                CollectKeys(m, state, op, rules, actions);
+                const ScriptArray& more = Field<ScriptArray>(m, op, u"Bindings");
+                for (int32_t i = 0; i < more.count; i++)
+                {
+                    InsertInArray(key, keys, keys.count, 1);
+                    CopyValue(key, keys.data + size_t(keys.count - 1) * key.element_size, more.data + size_t(i) * key.element_size);
+                }
+                AddCommandSet(m, *layer, set.Get<ScriptName>(u"Name"), true, [&](const Members& to) { CopyValues(to.Type(), to.Data(), set.Data()); });
+                for (ScriptObject* const rule : rules)
+                    AddRule(m, *layer, *rule);
+                GiveHudActions(m, *hud, actions.Each(m));
+            }
+            else
+                RemoveCommandSet(m, *layer, set.Get<ScriptName>(u"Name"));
+            SetHudLayout(m, *hud, !takes && StateOf(m, op) == kOver ? kUsualLayout : kCameraLayout);
+            SwitchLayer(m, *layer, takes, nullptr);
         }
         // 82C0A038
-        void ChangePicture(ScriptMachine& m, ScriptObject& op)
+        void ChangePicture(ScriptMachine& m, EngineState& state, ScriptObject& op, bool shows)
         {
-            if (Inside(m, op, u"PostProcess").Get<ScriptObject*>(u"Chain"))
-                throw NotWritten("a camera of the level with its own effects on the picture");
+            const Members picture = Inside(m, op, u"PostProcess");
+            ScriptObject* const chain = m.Use(picture.Get<ScriptObject*>(u"Chain"));
+            ScriptObject* const pictures = chain ? PicturesOnScreen(m, state) : nullptr;
+            if (!pictures)
+                return;
+            if (shows)
+                SwapPicture(m, state, *pictures, *chain, picture.Get<float>(u"GlobalBlendTime"));
+            else
+                EndPicture(m, state, *pictures, chain);
         }
 
         void Fade(ScriptMachine& m, ScriptObject& effect, bool goes_on, float strength)
@@ -244,26 +363,26 @@ namespace Native
             switch (now)
             {
             case kOver:
-                TakeControls(m, state, op);
+                TakeControls(m, state, op, false, false);
                 EndFilm(m, state, op);
                 if (ScriptObject* c = camera())
                     Leave(m, state, op, *c);
-                ChangePicture(m, op);
+                ChangePicture(m, state, op, false);
                 return FireOf(m, op, 1);
             case kLeaves:
-                TakeControls(m, state, op);
+                TakeControls(m, state, op, false, true);
                 HidePerson(m, state, op, false);
                 if (ScriptObject* c = camera())
                     SetFilms(m, state, op, *c, u"Leave Anims", u"LeaveCameraAnims");
                 return;
             case kShows:
-                TakeControls(m, state, op);
+                TakeControls(m, state, op, true, false);
                 Field<float>(m, op, u"RemainingTime") = Field<float>(m, op, u"AutoDeactivateDelay");
                 HidePerson(m, state, op, true);
                 return FireOf(m, op, 0);
             case kEnters:
-                TakeControls(m, state, op);
-                ChangePicture(m, op);
+                TakeControls(m, state, op, true, true);
+                ChangePicture(m, state, op, true);
                 if (ScriptObject* c = camera())
                 {
                     Enter(m, state, op, *c);
@@ -363,9 +482,17 @@ namespace Native
             if (!(left > 0.0f))
                 next = kLeaves;
         }
-        if (now == kShows || now == kEnters)
-            TakeControls(m, state, op); // 82C093A8: again, once the player's display has let go of them
+        if ((now == kShows || now == kEnters) && Field<bool>(m, op, u"bCaptureInput"))
+            if (ScriptObject* const hud = Notices(m, state); hud && HudLayout(m, *hud) != kCameraLayout) // 82C093A8: something else has changed the screen
+                TakeControls(m, state, op, true, now == kEnters);
         return false;
+    }
+
+    void CameraHearsBack(ScriptMachine& m, ScriptObject& op, ScriptObject& rule)
+    {
+        constexpr uint8_t kFinished = 1, kSucceeded = 3;
+        if (Field<uint8_t>(m, rule, u"State") == kFinished && Field<uint8_t>(m, rule, u"Result") == kSucceeded && StateOf(m, op) != kLeaves)
+            NextOf(m, op) = kLeaves;
     }
 
     void LeaveCameras(ScriptMachine& m, EngineState& state, bool with_controls_only)

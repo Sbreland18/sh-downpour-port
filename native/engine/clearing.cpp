@@ -261,7 +261,7 @@ namespace Native
         }
         void RemoveIfThere(ScriptMachine& m, EngineState& state, ScriptObject* one) // 82B36D58
         {
-            if (one && !IsLeaving(m, *one))
+            if (one && !IsLeaving(m, *one) && Steps::WorldInfo(state)) // once the world has ended, nothing is taken out of it
                 RemoveActor(m, state, *one);
         }
 
@@ -517,12 +517,33 @@ namespace Native
         }
     }
 
+    namespace
+    {
+        void TakeAway(ScriptMachine& m, EngineState& state, const std::vector<ScriptObject*>& all)
+        {
+            SayGoodbye(m, state, all);
+            Forget(state, { all.begin(), all.end() });
+            m.World().Unload(all);
+        }
+    }
+
     void Clear(ScriptMachine& m, EngineState& state)
     {
         GiveBackLevels(m, state);
-        const std::vector<ScriptObject*> unneeded = FindUnneeded(m, state);
-        SayGoodbye(m, state, unneeded);
-        Forget(state, { unneeded.begin(), unneeded.end() });
-        m.World().Unload(unneeded);
+        TakeAway(m, state, FindUnneeded(m, state));
+    }
+
+    void TakeLeftOvers(ScriptMachine& m, EngineState& state, const std::vector<ScriptObject*>& all)
+    {
+        std::vector<ScriptObject*> left;
+        for (ScriptObject* const one : all)
+            for (const ScriptObject* o = one; o && o->loaded && o->type; o = Field<ScriptObject*>(m, const_cast<ScriptObject&>(*o), u"Outer"))
+                if (o->pending_kill)
+                {
+                    left.push_back(one);
+                    break;
+                }
+        if (!left.empty())
+            TakeAway(m, state, left);
     }
 }

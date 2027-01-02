@@ -554,7 +554,7 @@ namespace
             yes(lamp, u"m_InHolster") = false, in(away, u"m_Mesh") = nullptr;
             const bool unseen = fails([&] { says(u"HideHolsteredItems"); }, "without something that it needs");
             more(bag, u"m_Slots");
-            Expect(lit && unseen && fails([&] { says(u"HideHolsteredItems"); }, "with nothing") && fails([&] { says(u"PlayerKilledByShade"); }, "going slower"), "nor a lamp on a weapon, and nothing without a shape");
+            Expect(lit && unseen && fails([&] { says(u"HideHolsteredItems"); }, "with nothing"), "nor a lamp on a weapon, and nothing without a shape");
             in(*p.mesh, u"Owner") = nullptr, says(u"HideHolsteredItems");
         }
 

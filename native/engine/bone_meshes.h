@@ -36,6 +36,10 @@ namespace Native
     // What hangs on its bones enters, or follows it. 82708038 (function 312)
     void RenewParts(ScriptMachine& m, EngineState& state, ScriptObject& component);
     void HangOnBone(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& part, ScriptName bone, const Vector& place, const Rotator& turn, const Vector& scale); // 82709680
+    void HideBone(ScriptMachine& m, EngineState& state, ScriptObject& component, int32_t bone); // 827984D8 with 2: nothing is seen of it and what it carries, and it pushes nobody
+    // 827172F8: of some bones, each with the one that carries it, the corners have other weights than usual
+    void GiveOwnWeights(ScriptMachine& m, ScriptObject& component, const std::vector<std::array<ScriptName, 2>>& bones);
+    void UseOwnWeights(ScriptMachine& m, ScriptObject& component); // ToggleInstanceVertexWeights, as a part of 82C1B5D8 has it
     void HangOnSocket(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& part, ScriptName socket); // 82709BA0; not at all if it has no such socket
     bool TakeOffMesh(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& part); // 82709C10; whether it hung there
 

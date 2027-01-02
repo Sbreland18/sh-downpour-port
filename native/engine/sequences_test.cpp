@@ -145,7 +145,7 @@ int main()
             { "Kismet_ClientPlaySound", { one("Sound"), one("Source"), real("Volume"), real("Pitch"), real("FadeIn"), flag("bQuiet"), flag("bEverywhere") }, true },
             { "Kismet_ClientStopSound", { one("Sound"), one("Source"), real("FadeOut") }, true }, { "LevelStreamingStatusChanged", status, true },
             { "ClientUpdateLevelStreamingStatus", { named("PackageName"), flag("bLoaded"), flag("bVisible"), flag("bBlock") }, true } });
-    add("Projectile", actor, { one("Instigator") }), add("Pawn", actor, { one("Controller"), one("NextPawn"), one("DrivenVehicle"), whole("Health") }), add("Camera", actor, { real("FadeAmount") });
+    add("Volume", actor, {}), add("Projectile", actor, { one("Instigator") }), add("Pawn", actor, { one("Controller"), one("NextPawn"), one("DrivenVehicle"), whole("Health") }), add("Camera", actor, { real("FadeAmount") });
     add("WorldInfo", actor, { one("ControllerList"), one("PawnList"), real("TimeSeconds"), real("TimeDilation"), byte("NetMode"), flag("bBegunPlay"), flag("bRequestedBlockOnAsyncLoading"), list("StreamingLevels") });
     const int32_t engine = add("Engine", root, { list("GamePlayers"), flag("bOnScreenKismetWarnings"), flag("bUseBackgroundLevelStreaming") });
     add("GameEngine", engine, { flag("bShouldCommitPendingMapChange"), list("PendingLevelStreamingStatusUpdates", list_of("LevelStreamingStatus", { named("PackageName"), flag("bShouldBeLoaded"), flag("bShouldBeVisible") })) }), add("LocalPlayer", root, { one("Actor"), whole("ControllerId") });
@@ -166,7 +166,10 @@ int main()
     {
         Maker own;
         Builder own_build(own);
-        own.PutName(own.Data(own_build.AddClass(name, own.Import("Engine", "SequenceAction"), variables, {}, 0, "None", own.Add("Class", name, 0)).defaults), "None");
+        const auto cls = [&](const char* called, const char* parent, std::vector<Member> its) { own.PutName(own.Data(own_build.AddClass(called, own.Import("Engine", parent), its, {}, 0, "None", own.Add("Class", called, 0)).defaults), "None"); };
+        cls(name, "SequenceAction", variables);
+        if (owner == std::u16string_view(u"SHGame"))
+            cls("SeqEvent_Shockwave", "SequenceEvent", {});
         auto parsed = Package::Parse(own.Finish(), error);
         if (!parsed || !program.Add(owner, std::move(*parsed), error))
         {
@@ -570,6 +573,14 @@ int main()
         Field<ScriptName>(machine, calls, u"EventName") = Field<ScriptName>(machine, called, u"EventName") = name(u"Siren");
         start(calls), tick();
         Expect(count(called, u"TriggerCount") == 1 && count(not_called, u"TriggerCount") == 0 && in(called, u"Instigator") == &info, "an event that a step sets off by its name");
+        {
+            auto& graphs = state.levels[0].graphs;
+            const auto kept = graphs;
+            graphs = { &main }, yes(called, u"bPlayerOnly") = true;
+            Steps::ActivateRemoteEvents(machine, state, name(u"Nobody")), Steps::ActivateRemoteEvents(machine, state, name(u"Siren"));
+            Expect(count(called, u"TriggerCount") == 2 && count(not_called, u"TriggerCount") == 0 && !in(called, u"Instigator"), "or that the game itself does, whoever it is for");
+            graphs = kept, yes(called, u"bPlayerOnly") = false;
+        }
         ScriptObject &all_others = step(&main, u"SeqAct_AndGate"), &film = step(&main, u"SeqAct_Interp"), &before = step(&main, u"SequenceOp");
         yes(before, u"bAutoActivateOutputLinks") = true, lead(before, 0, all_others);
         Expect(refused([&] { start(before), tick(); }) && refused([&] { start(film), tick(); }), "steps that are not written are not passed over in silence");
@@ -710,6 +721,15 @@ int main()
             put(main, u"SequenceObjects", &o), in(o, u"ParentSequence") = &main;
             return o;
         };
+        {
+            ScriptObject &wave = own_step(u"SHGame.SeqEvent_Shockwave", 0, 1), &after_wave = step(&main, u"SeqAct_SetInt"), &here = make(u"Volume"), &elsewhere = make(u"Volume");
+            yes(wave, u"bEnabled") = true, lead(wave, 0, after_wave), use(wave, u"Volume", u"SeqVar_Object", { &thing(&here) });
+            const auto comes = [&](ScriptObject& where, bool test = false) { return call_it(wave, u"CheckActivate", &pawn, &where, test) != 0; };
+            Expect(!comes(elsewhere) && !comes(here, true) && comes(here), "a wave that comes into one of its volumes");
+            yes(wave, u"bEnabled") = false;
+            Expect(!comes(here), "not if it is off");
+            tick(), Expect(fired(after_wave) == 1, "and what follows from it");
+        }
         ScriptObject &picture = own_step(u"OurGameFramework.SeqAct_ActivatePostProcess", 1, 2), &shown = step(&main, u"SeqAct_SetInt"), &not_shown = step(&main, u"SeqAct_SetInt");
         lead(picture, 0, shown), lead(picture, 1, not_shown);
         start(picture), tick(), tick();

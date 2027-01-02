@@ -47,7 +47,8 @@ namespace
         cls("Object", 0, "one: Outer name: Name", root);
         const int32_t actor = cls("Actor", root, "flag: bDeleteMe");
         cls("WorldInfo", actor, "one: Game ControllerList real: TimeSeconds"), cls("GameInfo", actor, "");
-        cls("LocalPlayer", root, "one: Actor ViewportClient whole: ControllerId"), cls("GameEngine", root, "things: GamePlayers");
+        cls("LocalPlayer", root, "one: Actor ViewportClient whole: ControllerId"), cls("GameEngine", root, "things: GamePlayers one: GameViewport"), cls("GameViewportClient", root, "one: ViewportConsole");
+        With(m, build, words, "Console", root, "", { { "OutputText", "text: Text", "" } });
         const int32_t controller = cls("Controller", actor, "one: Pawn NextController");
         cls("PlayerController", controller, "one: Player PlayerInput myHUD CheatManager flag: bCinematicMode things: Interactions");
         With(m, build, words, "Pawn", actor, "one: InvManager Weapon button: bBodys", { { "Body", "", "", true, nullptr, true, true } });
@@ -82,7 +83,7 @@ namespace
         cls("InputLayers", t.anything, "things: Layers"), cls("InputAvatars", t.anything, ""), cls("InputAliases", t.anything, "list-InputAliasSet: AliasSets Pointer: ActiveAliasSet");
         const int32_t rule = cls("InputRule", t.anything, "one: Owner byte: State Result Transparency real: ElapsedTime DeltaTreshold bytes: AcceptableEvents delegates: RuleStateDelegates");
         const int32_t simple = cls("InputRule_SimpleInput", rule, "InputData: Data flag: bCanReactivate");
-        cls("InputRule_Axis", simple, "real: Value"), cls("InputRule_Roll", rule, ""), cls("InputRule_SimpleSequence", rule, "list-InputData: Rules whole: CurrentRule real: ElapsedRuleTime byte: IgnoreFailures");
+        cls("InputRule_Axis", simple, "real: Value"), cls("InputRule_Roll", rule, "byte: Controller Direction FirstGuad CurrQuad NextQuad whole: DeltaX DeltaY real: TimeOut"), cls("InputRule_SimpleSequence", rule, "list-InputData: Rules whole: CurrentRule real: ElapsedRuleTime byte: IgnoreFailures");
         With(m, build, words, "OurPlayerInput", t.anything,
              "list-KeyBinding: Bindings names: PressedKeys KeyAliasesToReactivate flag: bUseOurInputSystem bIsFlushing bIsDirty bIgnoreInput bInputTrapped bUsingGamepad bFilterDPadAxis bEnableFOVScaling one: Layers Aliases Avatars name: LayersClassName AliasesClassName AvatarsClassName "
              "byte: CurrentEvent real: CurrentDelta CurrentDeltaTime SmoothedMouse MouseSamplingTotal MouseMovementMultiplier MouseSensitivity whole: MouseSamples name: LastAxisKeyName CurrentKey delegate: __OnReceivedNativeInputKey__Delegate "
@@ -204,6 +205,7 @@ namespace
                 hears(f);
             hears(u"OurGameInput.InputLayer_Game.Use", [](NativeCall& c) { return std::to_string(c.Get<int32_t>(0)); });
             hears(u"OurGameInput.InputLayer_Rules.HearRule", [this](NativeCall& c) { return std::to_string(in<uint8_t>(*c.Get<ScriptObject*>(0), u"State")) + std::to_string(in<uint8_t>(*c.Get<ScriptObject*>(0), u"Result")); });
+            hears(u"Engine.Console.OutputText", [](NativeCall& c) { const std::u16string t = c.Get<std::u16string>(0); return std::string(t.begin(), t.end()); });
             hears(u"OurGameInput.OurInputController.SetSpeed", [](NativeCall& c) { return std::to_string(c.Get<float>(0)).substr(0, 4); });
             hears(u"OurGameInput.OurInputController.SetBoth", [](NativeCall& c) { return std::to_string(c.Get<int32_t>(0)) + " " + std::to_string(c.Get<float>(1)).substr(0, 3) + " " + std::to_string(c.Get<float>(2)).substr(0, 3); });
             hears(u"OurGameInput.OurInputController.Say", [this](NativeCall& c) { const std::u16string t = c.Get<std::u16string>(1); return text(c.Get<ScriptName>(0)) + " " + std::string(t.begin(), t.end()); });
@@ -299,12 +301,18 @@ namespace
         Expect(t.run(u"SetBoth 4 2 3") == "SetBoth 4 2.0 3.0" && t.run(u"SetBoth 4") == "SetBoth 4 0.0 0.0", "or may leave out");
         Expect(t.run(u"Say Murphy \"a word | \\\"or two\\\"\"") == "Say Murphy \"a word | \\\"or two\\\"\"", "or with text");
         Expect(t.throws([&] { t.run(u"Give thing"); }, "object"), "things cannot be written"), t.now();
+        t.now();
+        Expect(CommandForPlayer(t.m, t.state, t.player, u"SetSpeed 4\nFire | Stop").empty() && t.now() == "SetSpeed 4.00, Fire, Stop", "commands of a level's script, one in each line");
+        Expect(CommandForPlayer(t.m, t.state, t.player, u"Nothing\nFire") == u"Command not recognized\n" && t.now() == "Fire", "one that nobody knows does not keep the others away");
+        ScriptObject &window = t.make(u"Engine.GameViewportClient"), &console = t.make(u"Engine.Console");
+        t.in<ScriptObject*>(*t.state.engine, u"GameViewport") = &window, t.in<ScriptObject*>(window, u"ViewportConsole") = &console;
+        Expect(!CommandForPlayer(t.m, t.state, t.player, u"Nothing").empty() && t.now() == "OutputText Command not recognized", "which the console says"), t.in<ScriptObject*>(*t.state.engine, u"GameViewport") = nullptr;
         t.run(u"Button bRun");
         Expect(button(u"bRun") == 1, "a button is held"), t.run(u"Button bRun", KeyEvent::Released);
         Expect(button(u"bRun") == 0, "and let go"), t.run(u"Pulse bRun"), t.run(u"Pulse bRun", KeyEvent::Released), t.run(u"Toggle bAim");
         Expect(button(u"bRun") == 1 && button(u"bAim") == 0x80, "or not"), t.run(u"Toggle bAim"), t.run(u"Count bRun", KeyEvent::Released), t.run(u"Button bOf");
         Expect(button(u"bAim") == 0 && button(u"bRun") == 2 && t.in<uint8_t>(t.player, u"bOf") == 1, "it changes, or counts, and may be the player's"), t.run(u"Count bNone"), t.run(u"Button"), t.run(u"Axis aNone", KeyEvent::Axis);
-        Expect(t.m.Warnings().size() == warnings + 4, "or there is none");
+        Expect(t.m.Warnings().size() == warnings + 6, "or there is none");
 
         const auto axis = [&](const char16_t* command, float amount) {
             t.in<float>(t.input, u"aUp") = 0, t.in<float>(t.input, u"CurrentDelta") = amount, t.in<float>(t.input, u"CurrentDeltaTime") = 0.5f;
@@ -482,7 +490,24 @@ namespace
         Expect(t.throws([&] { hear(u"Action"); }, "one of its parts"), "before its first part it hears nothing"), TickRules(t.m, t.rules, 5);
         Expect(t.in<int32_t>(all, u"CurrentRule") == 0 && t.in<float>(all, u"ElapsedRuleTime") == 0, "time brings it there");
         ScriptObject& roll = t.make(u"OurGameInput.InputRule_Roll");
-        Expect(t.throws([&] { StartRule(t.m, roll, &t.rules); }, "turned around"), "a stick that is turned around is not written");
+        {
+            ScriptObject& usual = *t.m.DefaultObject(t.m.World().Refer(roll.type->id.package, roll.type->id.object));
+            t.in<uint8_t>(usual, u"FirstGuad") = t.in<uint8_t>(usual, u"CurrQuad") = t.in<uint8_t>(usual, u"NextQuad") = 4;
+            t.empty(t.rules, u"Rules"), t.put(t.rules, u"Rules", &roll), t.in<float>(roll, u"TimeOut") = 2;
+            InsertInArray(ElementOf(t.m, roll, u"AcceptableEvents"), t.in<ScriptArray>(roll, u"AcceptableEvents"), 0, 1);
+            t.in<ScriptArray>(roll, u"AcceptableEvents").data[0] = std::byte(KeyEvent::Pressed);
+            const auto anew = [&] { StartRule(t.m, roll, &t.rules), t.in<int32_t>(roll, u"DeltaX") = t.in<int32_t>(roll, u"DeltaY") = 0; };
+            const auto goes = [&](std::initializer_list<const char16_t*> keys) { bool all = true; for (const char16_t* key : keys) all = hear(key) && all; return all; };
+            anew();
+            Expect(!hear(u"Look") && !hear(u"Up") && is(roll, kWaits, kNothing), "one key says nothing about a stick that turns, and the other stick's keys are not for it");
+            Expect(!hear(u"W") && goes({ u"D", u"S", u"A" }) && is(roll, kWaits, kNothing) && t.in<uint8_t>(roll, u"NextQuad") == 3 && !hear(u"A"), "three quarters of a turn");
+            Expect(hear(u"W") && is(roll, kFinished, kSucceeded), "the whole turn"), t.in<uint8_t>(roll, u"Direction") = 1, anew();
+            Expect(!hear(u"Gamepad_LeftStick_Up") && goes({ u"A", u"S", u"D" }) && is(roll, kWaits, kNothing) && goes({ u"W" }) && is(roll, kFinished, kSucceeded), "the other way round"), anew();
+            Expect(!hear(u"W") && hear(u"D") && !hear(u"S") && is(roll, kFinished, kFailed) && t.in<uint8_t>(roll, u"FirstGuad") == 4, "but not backwards");
+            t.in<uint8_t>(roll, u"Controller") = 1, t.in<uint8_t>(roll, u"Direction") = 0, anew(), TickRules(t.m, t.rules, 1.5f);
+            Expect(!hear(u"W") && !hear(u"Down") && goes({ u"Left", u"Up" }) && is(roll, kRuns, kNothing), "the other stick"), TickRules(t.m, t.rules, 1.0f);
+            Expect(is(roll, kFinished, kTimedOut), "and in time");
+        }
         t.empty(t.rules, u"Rules"), t.put(t.rules, u"Rules", static_cast<ScriptObject*>(nullptr)), TickRules(t.m, t.rules, 1);
         Expect(!hear(u"Action"), "a rule that is gone");
     }

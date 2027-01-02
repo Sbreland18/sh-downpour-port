@@ -16,6 +16,7 @@ namespace Native
     ScriptObject* LinkCamera(ScriptMachine& m, EngineState& state, ScriptObject& camera, float seconds); // the player's looks from where an actor is; its SHGame.CameraModeLinked
     void LinkTo(ScriptMachine& m, ScriptObject& linked, ScriptObject& actor, const Vector& from_it, const Rotator& turned); // 82B4CF48: which one
 
+    void CameraHearsBack(ScriptMachine& m, ScriptObject& op, ScriptObject& rule);              // function 448, 82C0B190: the key that leaves it
     void LeaveCameras(ScriptMachine& m, EngineState& state, bool with_controls_only);          // 82C09800: those that show, or only those that the player may end
     void EndCamera(ScriptMachine& m, EngineState& state, ScriptObject& op);                    // function 464 (82C096E0)
 }

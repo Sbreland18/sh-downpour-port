@@ -150,7 +150,11 @@ namespace Native
         void Empty(const Members& track) { ResizeArray(track.ElementOf(u"Subtitles"), track.Get<ScriptArray>(u"Subtitles"), 0); } // 82AF6C70
     }
 
-    ScriptObject* GameOf(ScriptMachine& m, EngineState& state) { return As(m, Field<ScriptObject*>(m, *WorldInfo(state), u"Game"), u"SHGame.SHGameInfo"); }
+    ScriptObject* GameOf(ScriptMachine& m, EngineState& state)
+    {
+        ScriptObject* const info = WorldInfo(state); // none between two worlds: 82C49FE0
+        return info ? As(m, Field<ScriptObject*>(m, *info, u"Game"), u"SHGame.SHGameInfo") : nullptr;
+    }
 
     ScriptObject* Notices(ScriptMachine& m, EngineState& state)
     {
@@ -294,6 +298,16 @@ namespace Native
     {
         Inside(m, screen, u"LayoutType").Get<int32_t>(u"PendingType") = layout;
         Field<bool>(m, screen, u"bIsDirty") = true;
+    }
+
+    uint8_t HudLayout(ScriptMachine& m, ScriptObject& screen) { return uint8_t(Inside(m, screen, u"LayoutType").Get<int32_t>(u"CurrentType")); }
+
+    void ClearHudHints(ScriptMachine& m, ScriptObject& screen)
+    {
+        const Members hints = Inside(m, screen, u"PendingHints");
+        ResizeArray(hints.ElementOf(u"Hints"), hints.Get<ScriptArray>(u"Hints"), 0);
+        hints.Get<float>(u"Time") = 0.15f;
+        hints.Get<bool>(u"bDisplayed") = false, hints.Get<bool>(u"bIsDirty") = true, Field<bool>(m, screen, u"bIsDirty") = true;
     }
 
     void GiveHudActions(ScriptMachine& m, ScriptObject& screen, const std::vector<Members>& actions)

@@ -22,6 +22,8 @@ namespace Native
     void PutHudIntoEffect(ScriptMachine& m, EngineState& state, ScriptObject& screen); // 82AE3138: its film is there or not
     void TellNotices(ScriptMachine& m, EngineState& state, ScriptObject& screen, float seconds); // 292, 82AE2D00: its film hears what is new, some time later
     void SetHudLayout(ScriptMachine& m, ScriptObject& screen, uint8_t layout);                          // 316, 82AE3408
+    uint8_t HudLayout(ScriptMachine& m, ScriptObject& screen);                                          // 312, 82AE33F8
+    void ClearHudHints(ScriptMachine& m, ScriptObject& screen);                                         // 328, 82AE34E8
     void GiveHudActions(ScriptMachine& m, ScriptObject& screen, const std::vector<Members>& actions);   // 336, 82AE37A8: SHGame.GuiScreenSH.GuiAction, of which it shows those with a hint
     void ClearHudActions(ScriptMachine& m, ScriptObject& screen);                                       // 340, 82AE3880
 

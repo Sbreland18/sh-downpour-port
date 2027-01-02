@@ -59,6 +59,7 @@
 #include "world_loading.h"
 #include "level_streaming.h"
 #include "police_cars.h"
+#include "wheelman.h"
 #include "walks.h"
 #include "water.h"
 #include "camera_parts.h"
@@ -384,11 +385,13 @@ PPC_FUNC(sub_82356AC0)
         g_warnings++, g_warned_from = uint32_t(ctx.lr);
 }
 // (828EB7A8 only tells how much memory the waves of water take)
+extern "C" void __imp__sub_82356B70(PPCContext& ctx, uint8_t* base); // text with values in it, to somebody who takes notes
 PPC_FUNC(sub_82356B70)
 {
-    (void)base;
     if (const uint32_t from = uint32_t(ctx.lr); (from < 0x828EB7A8 || from > 0x828EC200) && from != 0x82468728) // (nor can a renderer do anything with a picture whose data went to it before)
         g_warnings++, g_warned_from = from;
+    if (uint32_t(ctx.lr) == 0x82542314) // a command that nobody knows: who gave it gets this text
+        __imp__sub_82356B70(ctx, base);
 }
 // Loading a package, and the rest of one. No files are read here: all that the game has loaded is there already, as in the native game.
 // While only the end of a world is looked at (world_loading_parity.inl) there is no next map; nothing is painted, and what nobody needs stays.
@@ -1140,6 +1143,8 @@ namespace
                 RunLampsInPicture(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("monsters")) && mine())
                 RunMonsters(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only.starts_with("boss")) && mine())
+                RunWheelman(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "police") && mine())
                 RunPoliceCars(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "level-files") && mine())
@@ -3693,7 +3698,7 @@ namespace
                         if (name.starts_with("SHGame.GuiClient_Inventory.") && v.type == VariableType::Int && Pick(8))
                             As<int32_t>(block.data + v.offset) = int32_t(Pick(6)) - 1;
                         // The original makes its list as long as the number says, and has no memory left for a large one
-                        if ((name == "Engine.MeshComponent.SetMaterial" || name.starts_with("SHGame.SHMaterialModifyingVolume.GetMaterial")) && v.type == VariableType::Int)
+                        if ((name == "Engine.MeshComponent.SetMaterial" || name.starts_with("Engine.MeshComponent.CreateAndSetMaterialInstance") || name.starts_with("SHGame.SHMaterialModifyingVolume.GetMaterial")) && v.type == VariableType::Int)
                             As<int32_t>(block.data + v.offset) = int32_t(Pick(10)) - 1;
                         if (name == "Engine.Actor.Spawn")
                             ChooseToMake(i, v, block.data + v.offset);
@@ -7227,6 +7232,7 @@ namespace
 #include "menu_water_parity.inl"
 #include "lamps_parity.inl"
 #include "police_parity.inl"
+#include "wheelman_parity.inl"
 #include "monsters_parity.inl"
 #include "streaming_parity.inl"
 #include "level_files_parity.inl"
@@ -14381,10 +14387,10 @@ namespace
                         const auto inside = [&](std::byte* at, const ObjectVariable& v, const char16_t* name) { return at + variable(*v.structure, name)->offset; };
                         const uint8_t state = uint8_t(Pick(3) ? 0 : Pick(6));
                         As<uint8_t>(set(*op, u"State")) = state, As<uint8_t>(set(*op, u"PendingState")) = Pick(3) ? state : uint8_t(Pick(6)), As<uint8_t>(set(*op, u"Mode")) = uint8_t(state ? Pick(4) : 0);
-                        As<bool>(set(*op, u"bCaptureInput")) = Pick(12) == 0, As<bool>(set(*op, u"bHidePlayerPawn")) = Pick(2) != 0;
+                        As<bool>(set(*op, u"bCaptureInput")) = Pick(3) == 0, As<bool>(set(*op, u"bUserCanDeactivate")) = Pick(3) != 0, As<bool>(set(*op, u"bHidePlayerPawn")) = Pick(2) != 0;
                         As<float>(set(*op, u"AutoDeactivateDelay")) = Pick(2) ? float(Pick(20)) * 0.01f : 0.0f;
                         const ObjectVariable& picture = *variable(*op->type, u"PostProcess");
-                        As<ScriptObject*>(inside(put(*op, picture, false), picture, u"Chain")) = nullptr;
+                        As<ScriptObject*>(inside(put(*op, picture, false), picture, u"Chain")) = Pick(3) ? nullptr : live(kind(u"Engine.PostProcessChain"));
                         // A camera to look through, which another step may look through already
                         ScriptObject *camera = live(kind(u"SHGame.SHPlayerCamera")), *through = live(kind(u"SHGame.SHCameraActor"));
                         if (!through)
@@ -14395,7 +14401,7 @@ namespace
                             through = Pick(2) ? live(kind(u"Engine.Actor")) : nullptr;
                         As<ScriptObject*>(set(*op, u"Observer")) = through;
                         if (through && m_program.IsA(through->type->id, kind(u"SHGame.SHCameraActor")))
-                            for (const char16_t* name : { u"bUseBlendOutType", u"bUseBlendInType", u"bResetPlayerCamera", u"bSetCameraActorAnglesToPlayerCamera", u"BlendOutTimeFromPlayerCamera", u"BlendOutExponent", u"BlendOutType", u"BlendInType", u"BlendInTimeToPlayerCamera", u"BlendInExponent",
+                            for (const char16_t* name : { u"bEnableZoom", u"bRotationControlledByPlayerCamera", u"bUseBlendOutType", u"bUseBlendInType", u"bResetPlayerCamera", u"bSetCameraActorAnglesToPlayerCamera", u"BlendOutTimeFromPlayerCamera", u"BlendOutExponent", u"BlendOutType", u"BlendInType", u"BlendInTimeToPlayerCamera", u"BlendInExponent",
                                                           u"HoldTime", u"ResetPlayerCameraHorAngle", u"ResetPlayerCameraVerAngle" })
                                 if (const ObjectVariable* v = variable(*through->type, name); v && Pick(2))
                                     choose(choose, *v, put(*through, *v, false), 0);
@@ -15981,6 +15987,9 @@ namespace
             try
             {
                 run_native();
+                // The one thing that the native game leaves out on purpose (docs/phase8-baseline.md)
+                if (const auto& told = m_machine.Warnings(); std::any_of(told.begin(), told.end(), [](const std::string& one) { return one.starts_with("the picture stays flat"); }))
+                    throw Native::NotWritten("pictures for a screen that shows depth");
             }
             catch (const std::exception& e)
             {
@@ -16187,6 +16196,40 @@ namespace
                             int32_t& ours = Native::Inside(m_machine, *o, v.name.index == m_world.Names().Index(u"CurrentTrack") ? u"CurrentTrack" : u"LastTrack").Inside(u"Track").Get<int32_t>(u"Dummy");
                             const uint32_t theirs = Read32(m_to_guest.at(o) + Guest(v).offset + kTrack), list = uint32_t(ours) >> 24, which = uint32_t(ours) & 0xFFFFFF;
                             if (list < 2 && which && Read32(m_to_guest.at(o) + kLists[list]) + (which - 1) * kTrackSize == theirs)
+                                ours = int32_t(theirs);
+                        }
+                        if (path == u"SHGame.SHPawnBoss_WheelmanBigBase.m_UsableObjects") // 82C2AE68 writes only which thing it is and that it does not fly; the rest is what was on the stack
+                        {
+                            const ScriptArray& ours = As<ScriptArray>(o->data + v.offset);
+                            const uint32_t at = m_to_guest.at(o) + Guest(v).offset, size = Guest(*v.element).element_size;
+                            bool as_many = Read32(at + 4) == uint32_t(ours.count);
+                            for (int32_t i = 0; as_many && i < ours.count; i++)
+                            {
+                                ScriptObject* const thing = Native::InList(m_machine, *o, u"m_UsableObjects", ours, i).Get<ScriptObject*>(u"Object");
+                                as_many = Read32(Read32(at) + uint32_t(i) * size) == (thing ? m_to_guest.at(thing) : 0);
+                            }
+                            if (!as_many)
+                                differ_at(Plain(o->path) + " can throw other things");
+                            return;
+                        }
+                        if (path == u"SHGame.SHFxLethalLightning.ActiveLightnings") // 82C415A8 does not write the direction of the ground; what is there then was on the stack
+                        {
+                            const ScriptArray& ours = As<ScriptArray>(o->data + v.offset);
+                            const uint32_t at = m_to_guest.at(o) + Guest(v).offset, size = Guest(*v.element).element_size;
+                            constexpr uint32_t kTurned = 12; // HitNormalDir
+                            for (int32_t i = 0; i < ours.count && uint32_t(i) < Read32(at + 4); i++)
+                                if (auto& turned = Native::InList(m_machine, *o, u"ActiveLightnings", ours, i).Get<Native::Rotator>(u"HitNormalDir"); turned.pitch == 0 && turned.yaw == 0 && turned.roll == 0)
+                                {
+                                    const uint32_t from = Read32(at) + uint32_t(i) * size + kTurned;
+                                    turned = { int32_t(Read32(from)), int32_t(Read32(from + 4)), int32_t(Read32(from + 8)) };
+                                }
+                        }
+                        if (path == u"SHGame.SHPawnBoss_WheelmanBigBase.m_TAEffect") // where the effect is in memory; natively which one of his it is, counted from 1
+                        {
+                            int32_t& ours = Native::Inside(m_machine, *o, u"m_TAEffect").Get<int32_t>(u"Dummy");
+                            ScriptObject* const holder = Native::Field<ScriptObject*>(m_machine, *o, u"SocketDataInstances");
+                            const uint32_t theirs = Read32(m_to_guest.at(o) + Guest(v).offset);
+                            if (ours > 0 && theirs && holder && m_to_guest.contains(holder) && Read32(Read32(m_to_guest.at(holder) + 88) + 4 * uint32_t(ours - 1)) == theirs)
                                 ours = int32_t(theirs);
                         }
                         // Which triangles a mark covers is the renderer's matter. The original only counts those on which it finds one.

@@ -412,6 +412,8 @@ namespace Native
         const std::vector<std::byte>* const part = PartOf(m, state, manager, u"T_TRANSIENT"); // 82C64A40
         if (!part)
             return;
+        if (part->empty()) // saved while the player had no body; the original goes on with whatever its memory holds
+            return m.Warn("a player who comes back to a game that was saved without a player");
         const std::vector<std::byte> bytes = *part; // whoever comes back may have the parts changed
         SaveReader in(bytes);
         ReadGame(m, state, in);

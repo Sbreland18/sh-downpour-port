@@ -126,6 +126,37 @@ namespace
             const int32_t parts = list(*p.info, u"StreamingLevels").count;
             yes(part, u"bIsRequestingUnloadAndRemoval") = true, UpdateStreaming(machine, p.state);
             Expect(list(*p.info, u"StreamingLevels").count == parts - 1 && nth(*p.info, u"StreamingLevels", 0) == &main, "a part that is to go for good is no part any more");
+
+            // Two parts with the same level
+            ScriptObject &twice = loaded(p), &same = make(u"Engine.LevelStreamingKismet");
+            named(same, u"PackageName") = named(twice, u"PackageName"), put(*p.info, u"StreamingLevels", &same), in(twice, u"LoadedLevel") = in(same, u"LoadedLevel") = level_of(p, twice).object;
+            wants(twice, true, true), wants(same, true, true), UpdateStreaming(machine, p.state);
+            ScriptObject& both = *level_of(p, twice).object;
+            const bool seen = yes(twice, u"bIsVisible") && yes(same, u"bIsVisible") && in(same, u"LoadedLevel") == &both;
+            wants(twice, false, false), wants(same, false, false), UpdateStreaming(machine, p.state);
+            Expect(seen && !yes(twice, u"bIsVisible") && !yes(same, u"bIsVisible") && !both.pending_kill, "a level that is there for two parts goes for both");
+            p.state.levels_to_unload = { &twice, &same }, GiveBackLevels(machine, p.state);
+            Expect(both.pending_kill && !in(twice, u"LoadedLevel") && !in(same, u"LoadedLevel"), "and is given back once");
+
+            // And is given back
+            ScriptObject &late = loaded(p), &its = make(u"Engine.Sequence"), &nested = make(u"Engine.Sequence"), &inner = make(u"Engine.Sequence"), &later = loaded(p);
+            put(its, u"SequenceObjects", &inner), put(its, u"NestedSequences", &nested);
+            Level& kept = level_of(p, late);
+            ScriptObject &object = *kept.object, &point = mark(object, 1, {}), &path = way(point, nullptr), &later_object = *level_of(p, later).object, &passer = make(u"Engine.Actor");
+            kept.actors.push_back(&point), kept.graphs = { &its };
+            const size_t hidden = p.state.hidden_levels.size();
+            in(late, u"LoadedLevel") = &object, in(later, u"LoadedLevel") = &later_object, p.state.levels_to_unload = { &late }, yes(late, u"bHasUnloadRequestPending") = true, GiveBackLevels(machine, p.state);
+            Expect(object.pending_kill && point.pending_kill && path.pending_kill && its.pending_kill && nested.pending_kill && inner.pending_kill && !passer.pending_kill && p.state.hidden_levels.size() == hidden - 1 &&
+                       !in(late, u"LoadedLevel") && !yes(late, u"bHasUnloadRequestPending") && p.state.levels_to_unload.empty(), "with all that is in it");
+            p.state.levels_to_unload = { &later };
+            {
+                Person& q = p;
+                const auto levels = q.state.levels;
+                q.state.levels.push_back(level_of(p, later));
+                const bool refuses = fails([&] { GiveBackLevels(machine, p.state); }, "while it is in the world");
+                q.state.levels = levels, q.state.hidden_levels.clear(), q.state.levels_to_unload = { &later }, GiveBackLevels(machine, p.state);
+                Expect(refuses && later_object.pending_kill && !in(later, u"LoadedLevel"), "also after the world has ended, but not out of it");
+            }
         }
         auto monster_() -> ScriptObject& { return make(u"SHGame.SHPawn"); }
 

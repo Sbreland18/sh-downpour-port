@@ -770,7 +770,8 @@ namespace Native
                 SwitchLayer(m, *layer, true, nullptr);
                 const ScriptArray& rules = Field<ScriptArray>(m, request, u"m_Rules"); // function 372, 82A47A68
                 for (int32_t i = 0; i < rules.count; i++)
-                    AddRule(m, *layer, The(m, At(rules, i)));
+                    if (ScriptObject* const rule = At(rules, i)) // 82A47968 does nothing without one
+                        AddRule(m, *layer, *rule);
             }
             else if (how == kAgain)
                 RestartRules(m, *layer);

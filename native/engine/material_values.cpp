@@ -61,6 +61,8 @@ namespace Native
 
     void RegisterMaterials(ScriptMachine& machine)
     {
+        for (const char16_t* name : { u"Engine.MaterialInstance.SetParent", u"Engine.MaterialInstanceConstant.SetParent", u"Engine.MaterialInstanceTimeVarying.SetParent" }) // 82B8D0D0, 82424E80
+            machine.Register(name, [](NativeCall& call) { Field<ScriptObject*>(call.machine, *call.self, u"Parent") = call.Get<ScriptObject*>(0); });
         machine.Register(u"Engine.MaterialInstanceConstant.SetScalarParameterValue", [](NativeCall& call) { SetMaterialNumber(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<float>(1)); }); // 825969B0
         machine.Register(u"Engine.MaterialInstanceConstant.SetVectorParameterValue", [](NativeCall& call) { SetMaterialColour(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<std::array<float, 4>>(1)); }); // 825968C0
         machine.Register(u"Engine.MaterialInstanceConstant.SetTextureParameterValue", [](NativeCall& call) { SetMaterialTexture(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<ScriptObject*>(1)); }); // 82596B80

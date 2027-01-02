@@ -172,9 +172,7 @@ namespace Native
             const Members hints = Inside(m, screen, u"PendingHints");
             ScriptArray& on_screen = hints.Get<ScriptArray>(u"Hints");
             const ObjectVariable& element = hints.ElementOf(u"Hints");
-            ResizeArray(element, on_screen, 0); // function 328, 82AE34E8
-            hints.Get<float>(u"Time") = 0.15f;
-            hints.Get<bool>(u"bDisplayed") = false, hints.Get<bool>(u"bIsDirty") = true, Field<bool>(m, screen, u"bIsDirty") = true;
+            ClearHudHints(m, screen);
             const ScriptArray& all = Field<ScriptArray>(m, input, u"CurrentHints");
             for (int32_t i = 0; i < all.count; i++)
             {
@@ -279,7 +277,7 @@ namespace Native
         bool& changed = Field<bool>(m, input, u"bNeedsUpdateHud");
         changed = changed || Differ(m, input);
         constexpr uint8_t kWithHints = 2;
-        if (uint8_t(Inside(m, *screen, u"LayoutType").Get<int32_t>(u"CurrentType")) != kWithHints)
+        if (HudLayout(m, *screen) != kWithHints)
         {
             changed = true;
             return;

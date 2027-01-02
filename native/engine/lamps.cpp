@@ -713,6 +713,15 @@ namespace Native
             Strike(m, state, item);
     }
 
+    void LampInFilm(ScriptMachine& m, EngineState& state, ScriptObject& lamp, bool begins)
+    {
+        bool& before = Field<bool>(m, lamp, u"b_CM_FlashlightWasEnabled");
+        if (begins)
+            before = IsGadgetOn(m, lamp), SwitchLamp(m, state, lamp, false, false);
+        else if (before)
+            SwitchLamp(m, state, lamp, true, false);
+    }
+
     void GadgetOfPerson(ScriptMachine& m, EngineState& state, ScriptObject& item, ScriptObject& person)
     {
         NoLampOnWeapon(m, item);

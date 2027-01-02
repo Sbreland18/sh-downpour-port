@@ -11,6 +11,7 @@
 #include "meetings.h"
 #include "newcomers.h"
 #include "pickups.h"
+#include "player_figure.h"
 #include "puzzles.h"
 #include "saved_games.h"
 #include "scalar_math.h"
@@ -563,7 +564,15 @@ namespace Native
             return;
         const auto it = std::ranges::find_if(state.levels, [&](const Level& l) { return l.object == &object; });
         if (it == state.levels.end())
-            throw ScriptError("a level to be hidden that is not in the world");
+        {
+            if (std::ranges::none_of(state.hidden_levels, [&](const Level& l) { return l.object == &object; }))
+                throw ScriptError("a level to be hidden that is not in the world");
+            // Two parts of the world have the same level, and it went with the first one: nothing of it is there any more
+            Field<bool>(m, part, u"bHasBeenAddedToWorld") = false;
+            TellPlayers(m, state, object, false);
+            Field<bool>(m, part, u"bIsVisible") = false;
+            return;
+        }
         Level& level = *it;
         ConnectWays(m, state, level, true);
         for (ScriptObject* const graph : level.graphs)
@@ -797,16 +806,22 @@ namespace Native
         {
             ScriptObject& object = Needed(Of(m, *part, u"LoadedLevel"));
             const auto level = std::ranges::find_if(state.hidden_levels, [&](const Level& l) { return l.object == &object; });
-            if (level == state.hidden_levels.end())
+            if (std::ranges::any_of(state.levels, [&](const Level& l) { return l.object == &object; }))
                 throw ScriptError("a level that goes while it is in the world");
             object.pending_kill = true;
-            for (ScriptObject* const actor : level->actors)
-                if (actor)
-                    goes(*actor);
-            for (ScriptObject* const graph : level->graphs)
-                if (graph)
-                    graph_goes(*graph);
-            state.hidden_levels.erase(level);
+            if (level != state.hidden_levels.end()) // else the whole world has ended, and everything in it goes anyway
+            {
+                for (ScriptObject* const actor : level->actors) // the original takes the player's body and light away with a figure that still wears them
+                    if (actor && Is(m, *actor, u"SHGame.PlayerSkeletalMeshActor"))
+                        EndFigure(m, state, *actor, true);
+                for (ScriptObject* const actor : level->actors)
+                    if (actor)
+                        goes(*actor);
+                for (ScriptObject* const graph : level->graphs)
+                    if (graph)
+                        graph_goes(*graph);
+                state.hidden_levels.erase(level);
+            }
             Field<ScriptObject*>(m, *part, u"LoadedLevel") = nullptr, Field<bool>(m, *part, u"bHasUnloadRequestPending") = false;
         }
     }

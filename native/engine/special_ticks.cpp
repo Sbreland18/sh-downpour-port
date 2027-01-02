@@ -188,9 +188,7 @@ namespace Native
         ScriptObject* player = Field<ScriptObject*>(m, *WorldInfo(state), u"ControllerList"); // 82C73020
         while (player && !As(m, player, u"Engine.PlayerController"))
             player = Field<ScriptObject*>(m, *player, u"NextController");
-        if (!player)
-            throw NotWritten("somebody who acts for a player who is not there"); // 82C755B8
-        ScriptObject* const body = As(m, Field<ScriptObject*>(m, *player, u"Pawn"), u"SHGame.SHPawn");
+        ScriptObject* const body = !player ? nullptr : As(m, Field<ScriptObject*>(m, *player, u"Pawn"), u"SHGame.SHPawn");
         if (!body)
             return;
         if (place)

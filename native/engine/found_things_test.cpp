@@ -431,6 +431,21 @@ namespace
             Expect(Refused([&] { HearNoteOfSmashed(machine, state, crate, plays); }, "more steps than its animation"), "nor more than it has");
             Whole(crate, u"SmashStepsCount") = 3;
             Expect(Refused([&] { Smash(machine, state, crate, 1, nullptr); }, "more steps than it has"), "parts that there are not");
+
+            // A saved game brings it back as far as it was
+            ScriptObject &old = Make(u"SHGame.SmashableActor"), &its = Make(u"Engine.SkeletalMeshComponent"), &node = Make(u"Engine.AnimNodeSequence"), &left = Make(u"Engine.SkeletalMeshComponent"), &saved = Make(u"SHGame.SmashableActorSaveData");
+            In(old, u"SkeletalMeshComponent") = In(old, u"CollisionComponent") = &its, In(old, u"SkeletalMeshComponentDestroyed") = &left, In(node, u"SkelComponent") = &its, Whole(old, u"SmashStepsCount") = 2;
+            Real(saved, u"AnimStartTime") = 1.1f, Whole(saved, u"CurrentSmashStep") = 1, In(old, u"SaveDataTmp") = &saved;
+            TickSmashable(machine, state, old);
+            Expect(In(old, u"SaveDataTmp") == &saved && !Whole(old, u"CurrentSmashStep"), "it waits for its animations"), In(its, u"Animations") = &node;
+            TickSmashable(machine, state, old);
+            Expect(!In(old, u"SaveDataTmp") && Whole(old, u"CurrentSmashStep") == 1 && Real(old, u"AnimStartTime") == 1.1f && Yes(node, u"bPlaying") && std::abs(Real(node, u"CurrentTime") - 1.09f) < 1e-5f && Yes(its, u"bNeedsUpdateTransform"),
+                   "then a saved game has it half broken, and plays the last moment again");
+            Whole(saved, u"CurrentSmashStep") = 2, Whole(saved, u"State") = kBroken, In(old, u"SaveDataTmp") = &saved, In(left, u"SkeletalMesh") = &Make(u"Engine.SkeletalMesh"); state.skeletons[In(left, u"SkeletalMesh")], state.playing = true;
+            TickSmashable(machine, state, old);
+            Expect(Byte(old, u"State") == kBroken && !In(old, u"CollisionComponent") && Yes(old, u"bCollideActors"), "or in pieces");
+            In(old, u"SaveDataTmp") = &saved, In(old, u"SkeletalMeshComponent") = nullptr;
+            Expect(Refused([&] { TickSmashable(machine, state, old); }, "without a mesh"), "a thing with no mesh at all is a mistake");
         }
     };
 }

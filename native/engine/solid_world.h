@@ -146,6 +146,8 @@ namespace Native
         void Put(Id id, const Matrix& place);  // at once
         void Lead(Id id, const Matrix& place); // there by the end of the next step, pushing what is in the way; for one that is led
         std::optional<Matrix> GoalOf(Id id) const; // where it is led to in the next step
+        void SetGhost(Id id, bool ghost);      // still met, but pushes nothing any more
+        bool IsGhost(Id id) const;
         void SetFast(Id id, bool fast);        // looks for others along its way
         void SetDamping(Id id, float linear, float angular);
         bool IsFast(Id id) const;

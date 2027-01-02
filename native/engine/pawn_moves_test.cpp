@@ -75,7 +75,7 @@ namespace
                                      hears("EncroachingOn", "one: Other", kNo), hears("EncroachedBy", "one: Other"), hears("UpdatePawnRotation", "Rotator: To") });
         cls("WorldInfo", actor, "byte: NetMode real: TimeSeconds WorldGravityZ GlobalGravityZ DefaultGravityZ KillZ SoftKill TerminalVelocity FluidFriction flag: bBegunPlay bSoftKillZ bWaterVolume one: KillZDamageType Vector: ZoneVelocity things: StreamingLevels");
         cls("PortalTeleporter", actor, "");
-        cls("Pawn", actor, "one: Controller Mesh CylinderComponent HeadVolume PhysicsPushBody real: BaseEyeHeight MaxStepHeight WalkableFloorZ LedgeCheckThreshold UncrouchTime CrouchHeight CrouchRadius AvgPhysicsTime GroundSpeed AccelRate JumpZ WaterSpeed Buoyancy MovementSpeedModifier DesiredSpeed WalkingPct CrouchedPct "
+        cls("Pawn", actor, "one: Controller Mesh CylinderComponent HeadVolume PhysicsPushBody real: BaseEyeHeight MaxStepHeight WalkableFloorZ LedgeCheckThreshold UncrouchTime CrouchHeight CrouchRadius AvgPhysicsTime GroundSpeed AccelRate JumpZ WaterSpeed AirSpeed Buoyancy MovementSpeedModifier DesiredSpeed WalkingPct CrouchedPct "
                            "AirControl flag: bForceFloorCheck bCrawler bIsCrouched bIsWalking bForceMaxAccel bWantsToCrouch bCanCrouch bTryToUncrouch bSimulateGravity bLimitFallAccel bForceRMVelocity bForceRegularVelocity bDirectHitWall byte: WalkingPhysics whole: Health "
                            "FailedLandingCount Vector: RMVelocity Floor");
         const int32_t controller = With(m, build, words, "Controller", actor, "one: Pawn real: MinHitWall MoveTimer flag: bPreciseDestination bNotifyApex bNotifyFallingHitWall bNotifyPostLanded BasedPosition: DestinationPosition Rotator: OldBasedRotation",
@@ -366,6 +366,23 @@ int main()
             Expect(Near(at(man).x, 9.604f) && at(man).z == 1200 && Near(vector(man, u"Velocity").x, 96.04f) && byte(man, u"Physics") == 3, "water carries somebody and slows them");
             yes(info, u"bWaterVolume") = false, fall(*p, 0.1f);
             Expect(Near(at(man).x, 18.8277f) && Near(vector(man, u"Velocity").x, 92.2368f) && byte(man, u"Physics") == 2, "out of the water they fall");
+        }
+        // Flying
+        {
+            auto p = falls({ 0, 0, 1200 }, { 100, 0, 0 });
+            ScriptObject &man = *p->man, &info = *p->info;
+            byte(man, u"Physics") = 4, real(man, u"AirSpeed") = 200, real(man, u"MovementSpeedModifier") = real(man, u"DesiredSpeed") = 1, real(info, u"FluidFriction") = 0.4f;
+            fall(*p, 0.1f);
+            Expect(Near(at(man).x, 9.604f) && at(man).z == 1200 && Near(vector(man, u"Velocity").x, 96.04f) && byte(man, u"Physics") == 4 && Near(vector(man, u"Floor"), { 0, 0, 1 }), "who flies doesn't fall, and the air slows them");
+            real(info, u"FluidFriction") = 0, vector(info, u"ZoneVelocity") = { 0, 50, 0 }, vector(man, u"Velocity") = { 0, 0, 100 }, fall(*p, 0.1f);
+            Expect(Near(at(man), { 9.604f, 5, 1210 }, 0.01f), "a stream takes them along"), vector(info, u"ZoneVelocity") = {};
+            real(man, u"AirSpeed") = 5000;
+            wall(*p, 100, 0, 30, 60, 400), PutActor(machine, p->state, man, { 30, 0, 120 }, false, true), vector(man, u"Velocity") = { 300, 0, 300 }, heard.clear(), fall(*p, 0.2f);
+            Expect(at(man).x < 51 && Near(at(man).z, 180, 0.5f) && std::fabs(vector(man, u"Floor").x + 1) < 0.01f && byte(man, u"Physics") == 4, "up a wall");
+            wall(*p, -100, 0, 30, 60, 125), real(man, u"MaxStepHeight") = 30, PutActor(machine, p->state, man, { -30, 0, 150 }, false, true), vector(man, u"Velocity") = { -300, 0, 0 }, fall(*p, 0.2f);
+            Expect(at(man).x < -85 && at(man).z > 150 && byte(man, u"Physics") == 4, "over a low one");
+            PutActor(machine, p->state, man, { 0, 0, 400 }, false, true), vector(man, u"Velocity") = { 100, 0, -2000 }, heard.clear(), fall(*p, 0.25f);
+            Expect(at(man).z < 245 && at(man).z > 0 && byte(man, u"Physics") == 4, "and along the ground without landing");
         }
         {
             auto p = falls({ 0, 0, 1200 }, { 100, 50, 0 }); // the engine has always let people fall twice as fast as its gravity says

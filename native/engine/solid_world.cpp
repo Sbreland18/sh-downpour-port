@@ -589,6 +589,8 @@ namespace Native
         else
             m_inside->Bodies().DeactivateBody(m_inside->Find(id).id);
     }
+    void SolidWorld::SetGhost(Id id, bool ghost) { m_inside->Bodies().SetIsSensor(m_inside->Find(id).id, ghost); }
+    bool SolidWorld::IsGhost(Id id) const { return m_inside->Bodies().IsSensor(m_inside->Find(id).id); }
     void SolidWorld::SetFast(Id id, bool fast)
     {
         m_inside->Bodies().SetMotionQuality(m_inside->Find(id).id, fast ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete);

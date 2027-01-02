@@ -272,7 +272,8 @@ int main()
             yes(star, u"bActive") = true, yes(star, u"bCopyLocationToPlayer") = yes(star, u"bCopyRotationToPlayer") = false, lead();
             Expect(Near(at(person), was), "the player stays while nobody acts for them");
             yes(star, u"bCopyRotationToPlayer") = true;
-            Expect(refused(lead), "one who acts for a player who is not there");
+            lead();
+            Expect(Near(at(person), was) && turned(person).yaw != 8000, "or when there is no player");
             in(info, u"ControllerList") = &other, in(other, u"NextController") = &player, in(player, u"Pawn") = nullptr, lead();
             in(player, u"Pawn") = &person, lead();
             Expect(Near(at(person), was) && turned(person).yaw == 8000, "or turns with them");

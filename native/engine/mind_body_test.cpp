@@ -242,6 +242,14 @@ namespace
             Expect(Near(at(u"MoveVelocity"), {}) && Near(at(u"BodyDirection"), { 1, 0, 0 }) && !Yes(*player, u"bPressedJump"), "nor while the whole body does something");
             In(*In(*body, u"m_AnimBody"), u"m_Act") = nullptr;
 
+            // Somebody who is played, but whose mind is not a player's. It knows nothing of running
+            ScriptObject& others = Make(u"SHGameAI.SHAIServiceResources");
+            for (const char16_t* part : { u"m_Velocity", u"m_DirBody", u"m_DirHead", u"m_DirHands", u"m_AnimBody", u"m_AnimHands" })
+                In(others, part) = In(*body, part);
+            In(others, u"m_BrainWrapper") = In(*body, u"m_BrainWrapper"), Way(*In(*body, u"m_DirBody"), u"m_Act") = { 0, 1, 0 };
+            TickResources(machine, state, others, true);
+            Expect(Near(at(u"MoveVelocity"), { 0, 120, 160 }), "is as fast as it is asked to be");
+
             // Somebody who is not a player
             ScriptObject& mind_of = Make(u"SHGame.SHAIController");
             In(*bridge, u"m_Controller") = &mind_of;

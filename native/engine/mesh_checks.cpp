@@ -1128,5 +1128,12 @@ namespace Native
         return found;
     }
 
+    bool LineToBall(const Vector& centre, float radius, const Vector& start, const Vector& end, ShapeHit& hit)
+    {
+        const Vector way = end - start;
+        const float length = LengthOf(way);
+        return LineThroughBall(centre, radius, start, length > kShort ? way * (1.0f / length) : way, length, hit, hit.place);
+    }
+
     bool LineThroughBox(const Vector& half, const Vector& start, const Vector& end, ShapeHit& hit) { return ThroughBox(half, start, end, hit); }
 }

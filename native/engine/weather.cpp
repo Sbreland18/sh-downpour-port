@@ -192,8 +192,8 @@ namespace Native
             TickLightning(m, state, *lightning, seconds);
         if (ScriptObject* water = part(u"WaterCameraEffect"))
             TickWater(m, state, *water);
-        if (part(u"LethalLightning")) // 82C417A0
-            throw NotWritten("lightning that strikes the player");
+        if (ScriptObject* const lightning = part(u"LethalLightning"))
+            TickLethalLightning(m, state, *lightning);
         ShowView(m, state, effects, seconds);
         // 82C4B7C0: all of the numbers go to the renderer, and may be asked for again
         const ScriptArray& all = Field<ScriptArray>(m, effects, u"GlobalParameterValues");
@@ -268,7 +268,7 @@ namespace Native
     void RegisterEffects(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"SHGame.SHSpecialEffectsManager.Tick", [&state](NativeCall& call) { TickEffects(call.machine, state, *call.self, call.Get<float>(0)); });
-        // 82B8D040, function 432 (82C49EF0): how the picture is made for a screen that shows depth, by setting 49. This version has no such pictures.
+        // 82B8D040, function 432 (82C49EF0): how the picture is made for a screen that shows depth, by setting 49. A deliberate difference: this version has no such pictures, and says so.
         machine.Register(u"SHGame.SHSpecialEffectsManager.Set3DMode", [&state](NativeCall& call) {
             ScriptObject* const game = call.machine.Use(call.Get<ScriptObject*>(0));
             if (!PicturesOnScreen(call.machine, state))
@@ -276,7 +276,7 @@ namespace Native
             if (!game || !Steps::Is(call.machine, *game, u"SHGame.SHGameInfo")) // whom the original asks for it
                 throw ScriptError("settings without a game");
             if (uint8_t(PlayerSetting(call.machine, state, int32_t(Setting::Depth))) != 0) // otherwise as it is: function 324 of the pictures over the screen (82A10E20) does nothing
-                throw NotWritten("a picture for a screen that shows depth");
+                call.machine.Warn("the picture stays flat: pictures for a screen that shows depth are not made");
         });
         // 82B8D0D0, function 436 (82C49F68): how much depth, by setting 57; kept for when there is a screen for it
         machine.Register(u"SHGame.SHSpecialEffectsManager.SetMaximumStereoscopy", [&state](NativeCall& call) {

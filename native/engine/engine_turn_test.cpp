@@ -3,6 +3,7 @@
 #include "things_people.h"
 
 #include "engine_turn.h"
+#include "player_keys.h"
 #include "level_steps.h"
 #include "map_changes.h"
 #include "player_animations.h"
@@ -94,6 +95,14 @@ namespace
             Said once{ "keys", "loads", "before", "world", "after", "still", "ends", "reads", "loads" };
             TickEngine(machine, s, 0.01f);
             Expect(said == once && text(*engine, u"TravelURL").empty() && yes(*engine, u"PostponedClientTravel"), "the engine goes there instead of drawing");
+
+            EngineState& leaves = town();
+            const auto gamma = [&](const char16_t* text) { return CommandForPlayer(machine, leaves, *player, text), leaves.gamma; };
+            Expect(gamma(u"gamma 1") == 1.0f && gamma(u"Gamma 0.1") == 0.5f && gamma(u"GAMMA 9") == 5.0f && !gamma(u"gamma"), "how bright the picture is");
+            CommandForPlayer(machine, leaves, *player, u"disconnect local");
+            Expect(text(*engine, u"TravelURL").empty() && last() == u"Town?causeevent=start", "nobody else is asked to the game any more");
+            CommandForPlayer(machine, leaves, *player, u"Disconnect");
+            Expect(text(*engine, u"TravelURL") == u"?closed" && byte(*engine, u"TravelType") == uint8_t(Travel::Absolute), "and the player leaves it");
 
             EngineState& t = town();
             yes(*engine, u"PostponedClientTravel") = true, t.turn.travels_later = { u"Later", 0 }, TickEngine(machine, t, 0.01f);

@@ -160,6 +160,10 @@ namespace Native
         TrailPoint now, before;
         float time = 0, spawned = 0, last_turn = 0, length = 0;
         int32_t numbers = 0;
+        bool older = false;    // of the older kind, Engine.ParticleModuleTypeDataTrail2: a point comes only when the effect has moved
+        bool flat = false;     // its points have no slope
+        Vector from;           // where the older kind drew last, and how far the effect went since the last point
+        float travelled = 0;
     };
     struct TrailStep // while new points are made
     {
@@ -250,6 +254,9 @@ namespace Native
     void FindTrailRules(ScriptMachine& m, Emitter& e);
     void FollowSource(ScriptMachine& m, EngineState& state, Emitter& e, bool first);
     void KillTrail(ScriptMachine& m, EngineState& state, Emitter& e);
+    void PrepareOlderTrail(ScriptMachine& m, Emitter& e);
+    void FollowEffect(ScriptMachine& m, Emitter& e);
+    void TieToOlderTrail(ScriptMachine& m, Emitter& e, bool first); // the newest particle
     void KillOldest(Emitter& e, int32_t count);
     TrailStep BeginTrailStep(ScriptMachine& m, Emitter& e);
     void TieToTrail(ScriptMachine& m, Emitter& e, TrailStep& step, float back, float into, float seconds); // the newest particle

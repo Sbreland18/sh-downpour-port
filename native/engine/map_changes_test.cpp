@@ -273,8 +273,11 @@ namespace
             named(named_there, u"PackageName") = name(u"Bridge"), list(lasting_graph, u"SequenceObjects").count = list(lasting_graph, u"NestedSequences").count = 0;
             comes(u"Town");
             Expect(in(its_graph, u"ParentSequence") == &world_graph && nth(world_graph, u"NestedSequences", 0) == &its_graph && s.chapter.entry == 7, "or to the world's own");
-            s.levels.pop_back();
-            Expect(fails([&] { comes(u"Town"); }, "not in the world"), "a level that nobody knows");
+            s.hidden_levels.push_back(s.levels.back()), s.levels.pop_back();
+            comes(u"Town");
+            Expect(!yes(entry, u"bIsVisible") && !yes(entry, u"bHasBeenAddedToWorld") && yes(entry, u"bShouldBeLoaded") && yes(entry, u"bShouldBeVisible"), "one that is hidden has yet to come");
+            s.hidden_levels.pop_back();
+            Expect(fails([&] { comes(u"Town"); }, "nobody knows"), "a level that nobody knows");
             in(chapter, u"LoadedLevel") = nullptr;
         }
 

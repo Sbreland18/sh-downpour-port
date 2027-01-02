@@ -1597,6 +1597,8 @@ namespace Native
 
     void LeaveQueue(ScriptMachine& m, EngineState& state, ScriptObject& volume, const char16_t* first)
     {
+        if (!Steps::WorldInfo(state)) // the whole world goes
+            return;
         for (ScriptObject** at = &Field<ScriptObject*>(m, *Steps::WorldInfo(state), first); *at; at = &Field<ScriptObject*>(m, *m.Use(*at), u"NextLowerPriorityVolume"))
             if (*at == &volume)
             {

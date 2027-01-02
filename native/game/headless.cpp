@@ -1,15 +1,19 @@
-// The game without a window, a picture or a sound: NativeHeadless FOLDER [--map ADDRESS] [--turns N] [--values FILE] [--press TURN:BUTTON]... [--play TURN[:NUMBER]] [--roam TURNS] [--stir TURNS] [--entry N] [--reach MAP] [--tell] [--missing]
+// The game without a window, a picture or a sound: NativeHeadless FOLDER [--map ADDRESS] [--turns N] [--values FILE] [--press TURN:BUTTON]... [--play TURN[:NUMBER]] [--roam TURNS] [--stir TURNS] [--entry N] [--do TURN:WHAT]... [--reach MAP] [--tell] [--missing]
 // BUTTON: up, down, left, right, start, back, a, b, x, y, lb, rb, ls or rs, held for three turns. --tell shows what the films of the interface are told.
 // --play lets somebody play who presses what comes, from that turn on; the number is where it draws from. Without MAP at the end the result is 1.
 // --roam puts that player somewhere else every so many turns: at one of the places that characters walk by, in any level that is there.
 // --stir lets one of the named events of the levels' scripts happen every so many turns, whichever comes: the story jumps about.
 // --entry is the number of the way into a chapter, as if it had been chosen from the list of chapters.
+// --do TURN:WHAT lets one thing happen at a turn, and may be given often: +NAME wants a part of the world to be there from then on, !NAME is a named event (once no film plays), :COMMAND is one that the player gives by text, and the end of
+// the address of a step is that step. So a chapter can be left without playing it.
 // --missing passes over functions of the engine's that nobody has written yet, names them and goes on, to see what else a map needs. What it does then is wrong.
 // FILE gets all objects with their values at the end, as tools/live_objects.py --values writes them from the original's memory.
 
 #include "world_checks.h"
 #include "game.h"
 #include "interface_films.h"
+#include "player_keys.h"
+#include "saving.h"
 #include "script.h"
 #include "sound_record.h"
 #include "sequences.h"
@@ -100,6 +104,7 @@ int main(int count, char** given)
     const char* values = nullptr;
     int turns = 60;
     std::vector<std::pair<int, uint16_t>> presses;
+    std::vector<std::pair<int, std::u16string>> orders;
     std::optional<Player> player;
     int plays_from = 0, roams = 0, stirs = 0;
     std::optional<int32_t> entry;
@@ -128,6 +133,14 @@ int main(int count, char** given)
             stirs = std::atoi(given[++i]);
         else if (!std::strcmp(given[i], "--entry") && i + 1 < count)
             entry = std::atoi(given[++i]);
+        else if (!std::strcmp(given[i], "--do") && i + 1 < count)
+        {
+            const std::string one = given[++i];
+            const size_t colon = one.find(':');
+            if (colon == std::string::npos || colon + 1 == one.size())
+                return std::fprintf(stderr, "--do TURN:WHAT\n"), 1;
+            orders.push_back({ std::atoi(one.c_str()), { one.begin() + ptrdiff_t(colon) + 1, one.end() } });
+        }
         else if (!std::strcmp(given[i], "--tell"))
             tells = true;
         else if (!std::strcmp(given[i], "--missing"))
@@ -144,7 +157,7 @@ int main(int count, char** given)
         else
             folder = given[i];
     if (folder.empty())
-        return std::fprintf(stderr, "NativeHeadless FOLDER [--map ADDRESS] [--turns N] [--values FILE] [--press TURN:BUTTON] [--play TURN[:NUMBER]] [--roam TURNS] [--stir TURNS] [--entry N] [--reach MAP] [--tell] [--missing]\n"), 1;
+        return std::fprintf(stderr, "NativeHeadless FOLDER [--map ADDRESS] [--turns N] [--values FILE] [--press TURN:BUTTON] [--play TURN[:NUMBER]] [--roam TURNS] [--stir TURNS] [--entry N] [--do TURN:WHAT] [--reach MAP] [--tell] [--missing]\n"), 1;
     if (!std::filesystem::is_directory(folder))
         return std::printf("the game is not there: %s\n", folder.string().c_str()), 77; // a test that is left out
     std::optional<Native::Mixer> mixer; // of sounds that are silent, but start and end
@@ -189,7 +202,9 @@ int main(int count, char** given)
         std::u16string map_now;
         const auto look = [&] {
             const Native::ScriptObject* const world = Native::Steps::WorldInfo(game->State());
-            const std::u16string now = world ? world->path.substr(0, world->path.find(u'.')) : u"none";
+            std::u16string now = world ? world->path.substr(0, world->path.find(u'.')) : u"none";
+            if (const auto chapter = Native::OptionOf(Native::Inside(game->Machine(), *game->State().engine, u"LastURL"), u"chapter="); world && chapter)
+                now += u", the chapter " + *chapter;
             if (now != map_now)
                 say("turn " + std::to_string(turn) + ": the map " + Native::PlainText(now)), map_now = now;
         };
@@ -199,14 +214,18 @@ int main(int count, char** given)
             Native::ScriptObject* const who = players.count ? m.Use(Native::Field<Native::ScriptObject*>(m, **static_cast<Native::ScriptObject**>(static_cast<void*>(players.data)), u"Actor")) : nullptr;
             return who ? m.Use(Native::Field<Native::ScriptObject*>(m, *who, u"Pawn")) : nullptr;
         };
+        // A film moves the player. If its level went away around it, the original wouldn't survive that either (82C73C50).
+        const auto in_film = [&] {
+            Native::ScriptMachine& m = game->Machine();
+            bool there = false;
+            for (const Native::ScriptObject& o : m.World().Objects())
+                there = there || (o.type && o.data && m.Program().IsA(o.type->id, m.Program().Find(u"SHGame.PlayerSkeletalMeshActor")) && Native::Field<bool>(m, const_cast<Native::ScriptObject&>(o), u"bActive"));
+            return there;
+        };
         const auto roam = [&] {
             Native::ScriptMachine& m = game->Machine();
             Native::ScriptObject* const body = person();
-            // Not while a film moves the player: the level of the film would go away around it, which the original doesn't survive either (82C73C50)
-            bool in_film = false;
-            for (const Native::ScriptObject& o : m.World().Objects())
-                in_film = in_film || (o.type && o.data && m.Program().IsA(o.type->id, m.Program().Find(u"SHGame.PlayerSkeletalMeshActor")) && Native::Field<bool>(m, const_cast<Native::ScriptObject&>(o), u"bActive"));
-            if (in_film)
+            if (in_film())
                 return say("a film is playing");
             std::vector<Native::Vector> places;
             for (const Native::ScriptObject& o : m.World().Objects())
@@ -227,6 +246,39 @@ int main(int count, char** given)
             say("turn " + std::to_string(turn) + ": the event " + Native::PlainText(one) + ", one of " + std::to_string(names.size()));
             Native::Steps::ActivateRemoteEvents(m, game->State(), m.NameFrom(one));
         };
+        const auto order = [&](const std::u16string& what, bool first) {
+            Native::ScriptMachine& m = game->Machine();
+            if (first)
+                say("turn " + std::to_string(turn) + ": " + Native::PlainText(what));
+            if (what[0] == u'!')
+                return Native::Steps::ActivateRemoteEvents(m, game->State(), m.NameFrom(what.substr(1)));
+            if (what[0] == u':')
+            {
+                Native::ScriptObject* const local = Native::Field<Native::ScriptArray>(m, *game->State().engine, u"GamePlayers").count > 0 ? Native::Steps::At(Native::Field<Native::ScriptArray>(m, *game->State().engine, u"GamePlayers"), 0) : nullptr;
+                Native::ScriptObject* const who = local ? m.Use(Native::Field<Native::ScriptObject*>(m, *m.Use(local), u"Actor")) : nullptr;
+                if (!who || !Native::CommandForPlayer(m, game->State(), *who, what.substr(1)).empty())
+                    throw Native::ScriptError("nobody knows the command " + Native::PlainText(what.substr(1)));
+                return;
+            }
+            const auto field = [&](const Native::ScriptObject& o, const char16_t* name) -> bool& { return Native::Field<bool>(m, const_cast<Native::ScriptObject&>(o), name); };
+            size_t found = 0;
+            for (const Native::ScriptObject& o : m.World().Objects())
+                if (!o.type || !o.data)
+                    continue;
+                else if (what[0] == u'+')
+                {
+                    if (m.Program().IsA(o.type->id, m.Program().Find(u"Engine.LevelStreaming")) && Native::Folded(m.World().Names().Text(Native::Field<Native::ScriptName>(m, const_cast<Native::ScriptObject&>(o), u"PackageName"))) == Native::Folded(what.substr(1)))
+                        field(o, u"bShouldBeLoaded") = field(o, u"bShouldBeVisible") = true, found++;
+                }
+                else if (o.path.ends_with(what) && m.Program().IsA(o.type->id, m.Program().Find(u"Engine.SequenceOp")))
+                {
+                    Native::ScriptObject& step = const_cast<Native::ScriptObject&>(o);
+                    Native::Steps::Input(m, step, 0).Get<bool>(u"bHasImpulse") = true;
+                    Native::Steps::AppendNew(m, *m.Use(Native::Field<Native::ScriptObject*>(m, step, u"ParentSequence")), u"ActiveSequenceOps", &step), found++;
+                }
+            if (first && found != 1)
+                throw Native::ScriptError("there are " + std::to_string(found) + " of " + Native::PlainText(what));
+        };
         const auto where = [&] {
             if (Native::ScriptObject* const body = person())
             {
@@ -244,16 +296,21 @@ int main(int count, char** given)
                     pad.buttons |= button;
             if (player && turn >= plays_from)
                 player->Do(pad);
+            for (auto& [when, what] : orders)
+                if (when == turn && what[0] != u'+' && in_film())
+                    when += 30;
+                else if (when == turn || (turn > when && what[0] == u'+')) // an area that the player isn't in would send the part away again
+                    order(what, when == turn);
             if (player && roams > 0 && turn > plays_from && turn % roams == 0)
                 roam(), where();
-            if (player && stirs > 0 && turn > plays_from && turn % stirs == 0)
+            if (player && stirs > 0 && turn > plays_from && turn % stirs == 0 && !in_film()) // no level goes while a film in it has the player
                 stir();
             game->Turn(1.0f / 30), sounds.Go(1.0f / 30), warnings(), look();
             if (player && turn >= plays_from && turn % 300 == 0)
                 where();
         }
         say(std::to_string(turns) + " turns");
-        if (!to_reach.empty() && map_now != to_reach)
+        if (!to_reach.empty() && map_now.find(to_reach) == std::u16string::npos)
             return say("it did not come to " + Native::PlainText(to_reach)), 1;
         if (values && !WriteValues(*game, values))
             return say("can't write the values"), 1;

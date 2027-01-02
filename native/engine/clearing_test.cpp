@@ -94,6 +94,17 @@ namespace
             Expect(machine.World().Load(u"Shelf.Vase") == &vase && real(vase, u"DrawScale") == 3.0f && !yes(vase, u"bDeleteMe"), "when it is read again it is as in the package");
         }
 
+        // A step that something still knows keeps the graph around it, after the level of both has gone
+        void LeftOvers()
+        {
+            Person& p = room();
+            ScriptObject &graph = *machine.World().Load(u"Shelf.Vase"), &part = make(u"Engine.Actor"), &other = make(u"Engine.Actor");
+            real(graph, u"DrawScale") = 7.0f, in(part, u"Outer") = &graph, graph.pending_kill = true;
+            TakeLeftOvers(machine, p.state, { &graph, &part, &other });
+            Expect(!lives(graph) && !graph.pending_kill && !lives(part) && lives(other), "what was left of a level goes");
+            Expect(machine.World().Load(u"Shelf.Vase") == &graph && real(graph, u"DrawScale") == 3.0f, "and is read again");
+        }
+
         void SaysGoodbye()
         {
             Person& p = room();
@@ -111,6 +122,10 @@ namespace
             yes(place, u"m_Valid") = true, byte(place, u"m_SpawnType") = 1, in(place, u"m_Pickup") = &lies, p.state.levels[0].actors.push_back(&lies);
             SayGoodbye(machine, p.state, { &place });
             Expect(!in(place, u"m_Pickup") && yes(lies, u"bDeleteMe"), "what lay in a place goes with it");
+            ScriptObject &late = make(u"SHGame.SHPickupFactory"), &last = make(u"Engine.Actor");
+            yes(late, u"m_Valid") = true, byte(late, u"m_SpawnType") = 1, in(late, u"m_Pickup") = &last;
+            p.state.levels.clear(), SayGoodbye(machine, p.state, { &late });
+            Expect(!in(late, u"m_Pickup") && !yes(last, u"bDeleteMe"), "but not when the whole world has ended");
         }
 
         // One of each kind that does something before it goes
@@ -168,7 +183,11 @@ namespace
                     put(effects, their, it);
                 in(one, u"Outer") = nullptr, goes(one);
                 Expect(holds(effects, their, one), "one that belongs to nothing says nothing");
-                in(one, u"Outer") = &post, goes(one);
+                in(one, u"Outer") = &post;
+                std::vector<Level> world;
+                p.state.levels.swap(world), goes(one), p.state.levels.swap(world);
+                Expect(holds(effects, their, one), "and once the world has ended there is nobody to tell");
+                goes(one);
                 Expect(list(effects, their).count == 1 && slot_of(effects, their, 0) == &stays, "the others stay");
             }
 
@@ -198,7 +217,7 @@ namespace
             Expect(s.texts.empty() && !in(file, u"mLocalizationTable") && !yes(table, u"mGroupStringsInited") && !list(file, u"mLoadedPackages").count && !Inside(machine, file, u"ObjectFlags").Get<uint32_t>(u"B"), "and go with the last who did");
         }
 
-        void Run() { Finds(), Goes(), ComesBack(), SaysGoodbye(), EachGoes(); }
+        void Run() { Finds(), Goes(), ComesBack(), LeftOvers(), SaysGoodbye(), EachGoes(); }
     };
 }
 

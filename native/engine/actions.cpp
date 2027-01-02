@@ -5,8 +5,10 @@
 #include "aims.h"
 #include "animation_notes.h"
 #include "blow_hits.h"
+#include "bone_meshes.h"
 #include "books.h"
 #include "character_parts.h"
+#include "components.h"
 #include "death_screen.h"
 #include "dialogs.h"
 #include "gadgets.h"
@@ -17,6 +19,7 @@
 #include "player_camera.h"
 #include "player_pictures.h"
 #include "player_turn.h"
+#include "poses.h"
 #include "reach.h"
 #include "sequences.h"
 #include "socket_effects.h"
@@ -25,8 +28,11 @@
 #include "statistics.h"
 #include "surfaces.h"
 #include "thinking.h"
+#include "wheelman.h"
 #include "wounds.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace Native
@@ -229,20 +235,83 @@ namespace Native
             }
         }
 
+        void Wound(ScriptMachine& m, EngineState& state, ScriptObject& person, const Members& harm) // it is seen where they are hurt
+        {
+            ScriptObject& wounds = The(m.Use(Field<ScriptObject*>(m, person, u"m_HitEffect")), "somebody without wounds is hurt");
+            ScriptObject& mesh = The(m.Use(Field<ScriptObject*>(m, person, u"Mesh")), "somebody without a mesh is hurt");
+            const Matrix back = Field<Matrix>(m, mesh, u"LocalToWorld").Inverse(); // 82C2F788
+            const Vector at = harm.Get<Vector>(u"m_Location");
+            const auto along = [&](size_t i) { return MulAdd(back.m[2][i], at.z, MulAdd(back.m[0][i], at.x, back.m[1][i] * at.y)) + back.m[3][i]; };
+            const float x = MulAdd(back.m[0][0], at.x, MulAdd(back.m[1][0], at.y, back.m[2][0] * at.z)) + back.m[3][0];
+            HitWounds(m, state, wounds, { x, along(1), along(2) }, 1.0f);
+            TickWounds(m, state, wounds);
+        }
+
+        // Function 1492, 82C1B5D8: the first part of a body above the bone that was hit breaks off, once
+        void BreakOff(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptName hit)
+        {
+            ScriptArray& parts = Field<ScriptArray>(m, person, u"m_DestructibleBodyParts");
+            ScriptObject* const mesh = parts.count > 0 ? As(m, m.Use(Field<ScriptObject*>(m, person, u"Mesh")), u"OurGameAnim.AnimSkelMeshComponent") : nullptr; // 82AF78D0
+            ScriptObject* const look = mesh ? m.Use(Field<ScriptObject*>(m, *mesh, u"SkeletalMesh")) : nullptr;
+            if (!look)
+                return;
+            const Skeleton& skeleton = SkeletonOf(state, look);
+            const auto place = [&](ScriptName name) { return int32_t(std::ranges::find(skeleton.bones, name) - skeleton.bones.begin()); };
+            const int32_t count = int32_t(skeleton.bones.size()), at = place(hit);
+            if (at == count)
+                return;
+            int32_t which = 0, bone = -1;
+            for (; which < parts.count; which++)
+            {
+                const ScriptName name = InList(m, person, u"m_DestructibleBodyParts", parts, which).Get<ScriptName>(u"m_Bone");
+                bone = name == ScriptName{} ? count : place(name);
+                if (bone == count)
+                    continue;
+                int32_t above = at;
+                while (above != 0 && above != bone)
+                    above = skeleton.parents.at(size_t(above));
+                if (above == bone)
+                    break;
+            }
+            if (which == parts.count)
+                return;
+            const Members part = InList(m, person, u"m_DestructibleBodyParts", parts, which);
+            const ScriptName socket = part.Get<ScriptName>(u"m_ParticleSocket");
+            if (ScriptObject* const sparks = m.Use(part.Get<ScriptObject*>(u"m_ParticleTemplate")))
+            {
+                constexpr uint8_t kAfterUpdate = 3; // of Object.ETickingGroup
+                ScriptObject& effect = The(m.MakeObject(m.Program().Find(u"Engine.ParticleSystemComponent"), &person, {}, nullptr), "no particles for what breaks off");
+                Field<uint8_t>(m, effect, u"TickGroup") = kAfterUpdate;
+                SetEffectTemplate(m, state, effect, sparks);
+                HangOnSocket(m, state, *mesh, effect, socket);
+                Append(m, person, u"m_ActiveComponents", &effect);
+            }
+            if (ScriptObject* const cue = m.Use(part.Get<ScriptObject*>(u"m_Sound")))
+                if (ScriptObject* const sound = MakeSound(m, state, cue, &person, false, false))
+                {
+                    for (const char16_t* const how : { u"bUseOwnerLocation", u"bStopWhenOwnerDestroyed", u"bAllowSpatialization" })
+                        Field<bool>(m, *sound, how) = true;
+                    HangOnSocket(m, state, *mesh, *sound, socket);
+                    StartSound(m, state, *sound);
+                    Append(m, person, u"m_ActiveComponents", sound);
+                }
+            HideBone(m, state, *mesh, bone);
+            UseOwnWeights(m, *mesh);
+            const ScriptArray& own = Field<ScriptArray>(m, *mesh, u"InstanceVertexWeightBones");
+            const auto* const first = reinterpret_cast<const std::array<ScriptName, 2>*>(own.data);
+            std::vector<std::array<ScriptName, 2>> bones(first, first + own.count);
+            const int32_t carrier = skeleton.parents.at(size_t(bone));
+            bones.push_back({ skeleton.bones[size_t(bone)], carrier < 0 ? ScriptName{} : skeleton.bones.at(size_t(carrier)) });
+            GiveOwnWeights(m, *mesh, bones);
+            MarkComponent(m, state, *mesh, Change::Everything);
+            RemoveFromArray(ElementOf(m, person, u"m_DestructibleBodyParts"), parts, which, 1);
+        }
+
         void Suffer(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& action) // 82C17278
         {
             const Members harm = Inside(m, action, u"m_PawnDamageInfo");
             if (harm.Get<int32_t>(u"m_Damage") > 0)
-            {
-                ScriptObject& wounds = The(m.Use(Field<ScriptObject*>(m, person, u"m_HitEffect")), "somebody without wounds is hurt");
-                ScriptObject& mesh = The(m.Use(Field<ScriptObject*>(m, person, u"Mesh")), "somebody without a mesh is hurt");
-                const Matrix back = Field<Matrix>(m, mesh, u"LocalToWorld").Inverse(); // 82C2F788
-                const Vector at = harm.Get<Vector>(u"m_Location");
-                const auto along = [&](size_t i) { return MulAdd(back.m[2][i], at.z, MulAdd(back.m[0][i], at.x, back.m[1][i] * at.y)) + back.m[3][i]; };
-                const float x = MulAdd(back.m[0][0], at.x, MulAdd(back.m[1][0], at.y, back.m[2][0] * at.z)) + back.m[3][0];
-                HitWounds(m, state, wounds, { x, along(1), along(2) }, 1.0f);
-                TickWounds(m, state, wounds);
-            }
+                Wound(m, state, person, harm);
             ScriptObject* const attacker = As(m, m.Use(harm.Get<ScriptObject*>(u"m_Instigator")), u"SHGame.SHPawn");
             const bool by_player = attacker && PlayerOf(m, *attacker);
             if (by_player && MayBecomeEnemyOf(m, state, person, *attacker)) // function 1412
@@ -266,8 +335,7 @@ namespace Native
                 ShowBlocked(m, state, person, harm);
             else
                 ShowHarm(m, state, person, action, harm);
-            if (Field<ScriptArray>(m, person, u"m_DestructibleBodyParts").count > 0) // function 1492, 82C1B5D8
-                throw NotWritten("parts of a body that break off");
+            BreakOff(m, state, person, harm.Get<ScriptName>(u"m_BoneName"));
             ScriptObject* const mind = ControllerOf(m, person, u"Engine.PlayerController");
             ScriptObject* const kind = m.Use(harm.Get<ScriptObject*>(u"m_DamageType"));
             ScriptObject* const type = kind ? As(m, m.DefaultObject(kind), u"SHGame.SHDamageType") : nullptr;
@@ -457,8 +525,8 @@ namespace Native
                     HurtHeart(m, state, person, *heart, Inside(m, action, u"m_PawnDamageInfo"));
                     Inside(m, action, u"m_PawnDamageInfo").Get<int32_t>(u"m_Damage") = 0;
                 }
-            if (Is(m, person, u"SHGame.SHPawnBoss_WheelmanBigBase")) // 82C2B968
-                throw NotWritten("what the big one with the wheel does");
+            if (Is(m, person, u"SHGame.SHPawnBoss_WheelmanBigBase") && WheelmanDoes(m, state, person, action))
+                return;
             DoAsPerson(m, state, person, action);
             if (!Is(m, person, u"SHGame.SHPlayerPawn"))
                 return;
@@ -621,6 +689,13 @@ namespace Native
                 Field<int32_t>(m, person, u"Health") = WholeNumber(float(Field<int32_t>(m, person, u"HealthMax")) * Field<float>(m, action, u"m_HealthPercentage") * 0.01f);
         }
 
+    }
+
+    void ShowHurt(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& action)
+    {
+        const Members harm = Inside(m, action, u"m_PawnDamageInfo");
+        Wound(m, state, person, harm);
+        ShowHarm(m, state, person, action, harm);
     }
 
     void EndAction(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& action)

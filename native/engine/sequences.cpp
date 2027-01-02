@@ -1057,9 +1057,18 @@ namespace Native
                     return false;
             }
             for (const char16_t* cls : { u"Engine.SeqEvent_AISeeEnemy", u"Engine.SeqEvent_GetInventory", u"Engine.SeqEvent_ParticleEvent", u"Engine.SeqEvent_ProjectileLanded", u"Engine.SeqEvent_SeeDeath",
-                                         u"Engine.SeqEvent_Used", u"GameFramework.SeqEvent_CrowdAgentReachedDestination", u"SHGame.SeqEvent_Shockwave" })
+                                         u"Engine.SeqEvent_Used", u"GameFramework.SeqEvent_CrowdAgentReachedDestination" })
                 if (Is(m, event, cls))
                     throw NotWritten("an event of level scripts with conditions of its own");
+            if (Is(m, event, u"SHGame.SeqEvent_Shockwave")) // 82BF9CD0: a wave came into one of its volumes
+            {
+                if (!Field<bool>(m, event, u"bEnabled") || test)
+                    return false;
+                const std::u16string name = u"Volume";
+                ScriptObject* const volume = As(m, instigator, u"Engine.Volume");
+                if (std::ranges::none_of(Objects(m, state, event, &name), [&](ScriptObject** one) { return As(m, *one, u"Engine.Volume") == volume; }))
+                    return false;
+            }
             // Events about people: 82C02C28 somebody is there, 82C02A28 went with their level, 82C025E8 and 82C07770 died. They wait for some of them,
             // if they name any. (82C02A28 would give the health to "Hitpoints Left" too, but only looks for it among what stands for an object.)
             const bool loaded = Is(m, event, u"SHGame.SeqEvent_PawnLoaded"), dead = Is(m, event, u"SHGame.SeqEvent_PawnDead"), many = Is(m, event, u"SHGame.SeqEvent_PawnsDead");
@@ -1277,19 +1286,24 @@ namespace Native
     }
 
     // 826D63B8 (function 380 of a graph)
-    void Steps::ActivateRemoteEvents(ScriptMachine& m, EngineState& state, ScriptName name)
+    std::vector<ScriptObject*> Steps::EventsOfLevel(ScriptMachine& m, EngineState& state, const char16_t* kind)
     {
+        std::vector<ScriptObject*> events;
         ScriptObject* const graph = state.levels.empty() || state.levels[0].graphs.empty() ? nullptr : state.levels[0].graphs[0];
         if (!graph)
-            return;
+            return events;
         ScriptObject* const root = Root(m, *graph);
-        std::vector<ScriptObject*> events;
-        FindInside(m, root ? *root : *graph, [&](ScriptObject& o) { return Is(m, o, u"Engine.SeqEvent_RemoteEvent"); }, true, events);
-        for (ScriptObject* e : events)
+        FindInside(m, root ? *root : *graph, [&](ScriptObject& o) { return Is(m, o, kind); }, true, events);
+        return events;
+    }
+
+    void Steps::ActivateRemoteEvents(ScriptMachine& m, EngineState& state, ScriptName name)
+    {
+        for (ScriptObject* e : EventsOfLevel(m, state, u"Engine.SeqEvent_RemoteEvent"))
             if (Field<ScriptName>(m, *e, u"EventName") == name && Field<bool>(m, *e, u"bEnabled"))
             {
                 ExchangeAll(m, state, *e, false);
-                CheckActivate(m, state, *e, nullptr, nullptr, false, nullptr, false);
+                HappensAnyway(m, state, *e, nullptr, nullptr); // function 448, whatever its conditions are
             }
     }
 

@@ -30,6 +30,7 @@
 #include "statistics.h"
 #include "hands.h"
 #include "weapon_breaks.h"
+#include "wheelman.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -1035,7 +1036,7 @@ namespace Native
             else if (Is(m, body, u"SHGame.SHPawnBogeymanBase"))
                 TickBogeyman(m, state, body, seconds);
             else if (Is(m, body, u"SHGame.SHPawnBoss_WheelmanBigBase")) // 82C2A3F8
-                throw NotWritten("what the great wheelman does in each frame");
+                return TickWheelman(m, state, body, seconds);
             if (!Field<bool>(m, body, u"m_DoNotTick"))
             {
                 TickStamina(m, body, seconds);

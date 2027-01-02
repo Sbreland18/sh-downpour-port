@@ -10,6 +10,7 @@
 #include "sequences.h"
 #include "sounds.h"
 #include "thinking.h"
+#include "wheelman.h"
 
 namespace Native
 {
@@ -203,8 +204,8 @@ namespace Native
             }
             else if (Is(m, *person, u"SHGame.SHPawnBogeymanBase"))
                 TellBogeyman(m, state, *person, holder, index);
-            else if (Is(m, *person, u"SHGame.SHPawnBoss_WheelmanBigBase") && called(u"TAParticles") && started) // 82C29D00
-                throw NotWritten("things that fly around a wheelman");
+            else if (Is(m, *person, u"SHGame.SHPawnBoss_WheelmanBigBase"))
+                TellWheelman(m, state, *person, holder, index, started);
         }
 
         template <typename Does> void Each(ScriptMachine& m, EngineState& state, ScriptObject& holder, ScriptName which, const Does& does) // `does` gets the number of each

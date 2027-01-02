@@ -32,11 +32,12 @@ namespace Native
 
         ScriptObject* Player(ScriptMachine& m, EngineState& state) // 82C73020
         {
-            ScriptObject* one = Of(m, Needed(WorldInfo(state)), u"ControllerList");
+            ScriptObject* const info = WorldInfo(state);
+            ScriptObject* one = info ? Of(m, *info, u"ControllerList") : nullptr;
             while (one && !Is(m, *one, u"Engine.PlayerController"))
                 one = Of(m, *one, u"NextController");
             if (!one)
-                throw NotWritten("somebody who acts for a player who is not there"); // 82C755B8
+                return nullptr; // 82C755B8 asks the engine for its first player, and wants the person in what it gets. That is a controller or the engine itself, never a person.
             return As(m, Of(m, *one, u"Pawn"), u"SHGame.SHPawn");
         }
 
@@ -69,7 +70,7 @@ namespace Native
                 return;
             const ScriptArray& all = Field<ScriptArray>(m, c, u"Attachments");
             for (int32_t i = 0; i < all.count; i++)
-                if (ScriptObject* const part = m.Use(InList(m, c, u"Attachments", all, i).Get<ScriptObject*>(u"Component")))
+                if (ScriptObject* const part = As(m, m.Use(InList(m, c, u"Attachments", all, i).Get<ScriptObject*>(u"Component")), u"Engine.PrimitiveComponent")) // 823EC2D8: not a lamp
                     WithParts(m, *part, act);
         }
 
@@ -233,12 +234,14 @@ namespace Native
             DetachFrom(m, state, figure, *body);
         }
         ScriptObject* const own = Of(m, figure, u"OrigSkelMeshComponent");
-        if (player)
+        // The original reads through a null pointer in these two cases (docs/phase8-baseline.md)
+        if (!own)
+            return; // nothing was exchanged: the player was falling over when the film began
+        if (player && body) // not if it went with the person whom it was taken from
         {
             const Vector before = Field<Vector>(m, *player, u"Location");
             if (ScriptObject* const unseen = Of(m, *player, u"Mesh"))
                 DetachFrom(m, state, *player, *unseen);
-            Needed(body), Needed(own);
             MoveTo(m, state, *body, *player);
             Field<ScriptObject*>(m, *player, u"Mesh") = body;
             if (is(u"bUseDynamicLightEnvironmentSwitch"))
@@ -300,10 +303,9 @@ namespace Native
 
         // What belongs to a figure that goes does so too
         if (!goes)
-            MoveTo(m, state, Needed(own), figure);
+            MoveTo(m, state, *own, figure);
         Field<ScriptObject*>(m, figure, u"SkeletalMeshComponent") = Field<ScriptObject*>(m, figure, u"CollisionComponent") = own;
-        if (own)
-            Field<Vector>(m, *own, u"Translation") = {};
+        Field<Vector>(m, *own, u"Translation") = {};
         if (ScriptObject* const unseen = Of(m, figure, u"ReplacementSkelComponent"); unseen && !goes)
             ChangeBoneMesh(m, state, *unseen, nullptr, false);
         Field<ScriptObject*>(m, figure, u"OrigSkelMeshComponent") = nullptr;

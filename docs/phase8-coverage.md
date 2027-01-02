@@ -9,14 +9,14 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | AI and navigation | 2,924 | 1,971 | 1,083 | 939 |
 | Animation | 1,648 | 1,611 | 1,038 | 781 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 790 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 791 |
 | Actors and gameplay framework | 1,699 | 1,002 | 780 | 303 |
-| Rendering | 1,669 | 1,258 | 679 | 239 |
-| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 340 |
+| Rendering | 1,669 | 1,258 | 679 | 245 |
+| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 347 |
 | Engine source files | 219 | 1,146 | 426 | 29 |
 | Interface (Scaleform) | 891 | 654 | 386 | 346 |
 | World and levels | 524 | 664 | 340 | 100 |
-| Particles | 774 | 540 | 306 | 177 |
+| Particles | 774 | 540 | 306 | 178 |
 | Input and control | 772 | 419 | 229 | 366 |
 | Online and network | 572 | 411 | 220 | 23 |
 | Objects and scripts | 532 | 286 | 185 | 188 |
@@ -26,8 +26,8 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Saves | 260 | 193 | 109 | 19 |
 | Editor remains | 243 | 88 | 55 | 17 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 730 |
-| **All** | **18,443** | **47,650** | **16,576** | **5,716** |
+| Unplaced | 0 | 30,487 | 8,080 | 747 |
+| **All** | **18,443** | **47,650** | **16,576** | **5,748** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their

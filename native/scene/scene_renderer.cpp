@@ -1177,7 +1177,7 @@ namespace Native::Scene
                 if (IsBeamOrTrail(*emitter)) // 828CC850, 828D6430
                 {
                     const std::vector<Particle> before = m_shown.effects ? std::vector<Particle>{} : emitter->particles; // drawing makes beams tremble on, which is for the player's picture only
-                    drawn = ReadDrawnBeams(m, m_state, *emitter, { view.eye, emitter->trail.type ? m_ahead : m_up });
+                    drawn = ReadDrawnBeams(m, m_state, *emitter, { view.eye, emitter->trail.type && !emitter->trail.older ? m_ahead : m_up });
                     if (!m_shown.effects)
                         emitter->particles = before;
                 }

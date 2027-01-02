@@ -601,6 +601,44 @@ namespace
             Expect(fails([&] { machine.Tell(man, u"AttachSocketDataInstances"); }, "more than its light"), "one with a flare is not written");
         }
 
+        // Somebody whom a saved game tells of
+        void Saved()
+        {
+            Scene s = scene();
+            EngineState& state = s.p->state;
+            ScriptObject& data = make(u"SHGame.SHPawnSaveData");
+            const auto comes = [&] { in(*s.p->info, u"ControllerList") = in(*s.game, u"Given") = nullptr; return BringSaved(machine, state, data); };
+            text(data, u"PawnClassName") = u"SHGame.SHPawn", real(data, u"Health") = 42.5f, yes(data, u"CountIntoStatistics") = true;
+            vector(data, u"Location") = { 300, 0, 50 }, turn(data, u"Rotation") = { 0, 16384, 0 };
+            Expect(!comes(), "a saved game from before there were any");
+            count(data, u"Version") = 3;
+            ScriptObject* const man = comes();
+            Expect(is(man, u"SHGame.SHPawn") && count(*man, u"Health") == 42 && yes(*man, u"m_CountIntoStatistics") && vector(*man, u"Location") == Vector{ 300, 0, 50 } && Near(vector(*man, u"LookDirection").y, 1), "somebody is as they were");
+            ScriptObject* const mind = in(*s.p->info, u"ControllerList");
+            Expect(is(mind, u"SHGame.SHAIController") && in(*mind, u"Possessed") == man && count(*mind, u"Team") == 255 && in(*s.game, u"Given") == man, "with a mind and things");
+            const auto entries = [&] { return list(*state.saves, u"RegistredEntries").count; };
+            Expect(entries() == 1, "and is saved again");
+
+            // Kinds that are not there
+            ScriptObject* const usual = machine.DefaultObject(kind(u"SHGame.SHPawn"));
+            machine.World().is_there = [&](const ScriptObject& o) { return &o != usual; };
+            Expect(!comes(), "nobody comes whose kind was cleared away"), machine.World().is_there = {};
+            text(data, u"PawnClassName") = u"Engine.Actor";
+            Expect(!comes(), "or who is not a person");
+            text(data, u"PawnClassName") = u"Nowhere.Nobody";
+            Expect(!comes(), "or of whom nobody knows"), text(data, u"PawnClassName") = u"SHGame.SHPawn";
+
+            // The player's own body
+            yes(data, u"PlayerPawn") = true;
+            ScriptObject* const alone = comes();
+            Expect(alone && !in(*s.p->info, u"ControllerList") && in(*s.game, u"Given") == alone && entries() == 1, "a body without a player");
+            ScriptObject &player = make(u"SHGame.SHPlayerController"), &before = monster();
+            yes(player, u"bIsPlayer") = true, in(player, u"Pawn") = &before, byte(before, u"Role") = 3, state.levels[0].actors.push_back(&before);
+            in(*s.p->info, u"ControllerList") = &player;
+            ScriptObject* const own = BringSaved(machine, state, data);
+            Expect(own && own != &before && yes(before, u"bDeleteMe") && in(player, u"Heard") == own && entries() == 1, "the player leaves the old one and gets a new one");
+        }
+
         // Nobody controls them any more
         void Leaves()
         {
@@ -627,7 +665,7 @@ namespace
             Expect(list(*around.glows, u"m_Instigators").count == 1, "once");
         }
 
-        void Run() { Points(), Lamps(), Leaves(), Counting(), Looks(), Wounds(), Trees(), Gaits(), Controlled(), Things_(), Kinds(), Step(); }
+        void Run() { Points(), Lamps(), Leaves(), Counting(), Looks(), Wounds(), Trees(), Gaits(), Controlled(), Things_(), Kinds(), Step(), Saved(); }
     };
 }
 

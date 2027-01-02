@@ -169,8 +169,47 @@ namespace
             // Afterwards nothing is kept of it
             End(*murphy, typed);
             Expect(!Harm(typed).Get<ScriptObject*>(u"m_Instigator"), "and what belongs to it is let go");
-            More(*foe, u"m_DestructibleBodyParts");
-            Expect(Refused([&] { Do(*foe, back); }, "break off"), "what is not written");
+        }
+
+        void Breaking() // parts of a body
+        {
+            ScriptObject &skin = *In(*foe, u"Mesh"), &look = Make(u"Engine.SkeletalMesh"), &sparks = Make(u"Engine.ParticleSystem"), &asset = Make(u"Engine.PhysicsAsset"), &bodies = Make(u"Engine.PhysicsAssetInstance");
+            ScriptObject &wrist = Make(u"Engine.SkeletalMeshSocket"), &arm_body = Make(u"Engine.RB_BodyInstance"), &head_body = Make(u"Engine.RB_BodyInstance"), &arm_setup = Make(u"Engine.RB_BodySetup"), &head_setup = Make(u"Engine.RB_BodySetup");
+            In(skin, u"SkeletalMesh") = &look, state.skeletons[&look].bones = { Name(u"Hips"), Name(u"Arm"), Name(u"Hand"), Name(u"Head") }, state.skeletons[&look].parents = { 0, 0, 1, 0 };
+            Of<ScriptName>(wrist, u"SocketName") = Name(u"Wrist"), Of<ScriptName>(wrist, u"BoneName") = Name(u"Hand"), Put(look, u"Sockets", { &wrist });
+            In(skin, u"PhysicsAsset") = &asset, In(skin, u"PhysicsAssetInstance") = &bodies, Put(asset, u"BodySetup", { &arm_setup, &head_setup }), Put(bodies, u"Bodies", { &arm_body, &head_body });
+            Of<ScriptName>(arm_setup, u"BoneName") = Name(u"Hand"), Of<ScriptName>(head_setup, u"BoneName") = Name(u"Head");
+            Yes(arm_body, u"bEnableCollisionResponse") = Yes(head_body, u"bEnableCollisionResponse") = true;
+            ResizeArray(ElementOf(machine, skin, u"LocalAtoms"), List(skin, u"LocalAtoms"), 4), ResizeArray(ElementOf(machine, skin, u"BoneVisibility"), List(skin, u"BoneVisibility"), 4);
+            auto* const atoms = reinterpret_cast<BoneAtom*>(List(skin, u"LocalAtoms").data);
+            auto* const seen = reinterpret_cast<uint8_t*>(List(skin, u"BoneVisibility").data);
+            for (int i = 0; i < 4; i++)
+                atoms[i].scale = 1, seen[i] = 1;
+            More(skin, u"LODInfo"), More(skin, u"LODInfo");
+            InList(machine, skin, u"LODInfo", List(skin, u"LODInfo"), 1).Get<uint8_t>(u"InstanceWeightUsage") = 1, Whole(skin, u"bRequiredBonesUpToDate") = 7;
+            for (const auto& [name, bone] : { std::pair{ u"Nothing", u"None" }, { u"Arm", u"Arm" }, { u"Head", u"Head" } })
+            {
+                const Members part = More(*foe, u"m_DestructibleBodyParts");
+                part.Get<ScriptName>(u"m_Name") = Name(name), part.Get<ScriptName>(u"m_Bone") = std::u16string_view(bone) == u"None" ? ScriptName{} : Name(bone);
+                part.Get<ScriptName>(u"m_ParticleSocket") = Name(u"Wrist"), part.Get<ScriptObject*>(u"m_ParticleTemplate") = name[0] == u'A' ? &sparks : nullptr;
+            }
+            const auto hit = [&](const char16_t* bone) {
+                ScriptObject& blow = Blow(1, murphy);
+                Harm(blow).Get<ScriptName>(u"m_BoneName") = Name(bone), Do(*foe, blow);
+                return Count(*foe, u"m_DestructibleBodyParts");
+            };
+            Expect(hit(u"Hips") == 3 && hit(u"Tail") == 3 && !Count(*foe, u"m_ActiveComponents"), "a blow where nothing can break off");
+            const bool breaks = hit(u"Hand") == 2;
+            ScriptObject* const flies = Count(*foe, u"m_ActiveComponents") == 1 ? At(*foe, u"m_ActiveComponents") : nullptr;
+            Expect(breaks && flies && In(*flies, u"Template") == &sparks && Byte(*flies, u"TickGroup") == 3, "an arm breaks off when the hand is hit, with sparks");
+            Expect(atoms[1].scale == 0 && !seen[1] && atoms[2].scale == 1 && atoms[3].scale == 1 && !Yes(arm_body, u"bEnableCollisionResponse") && Yes(head_body, u"bEnableCollisionResponse"), "it is not seen any more, and pushes nobody");
+            const auto detail = [&](int32_t i) { return InList(machine, skin, u"LODInfo", List(skin, u"LODInfo"), i); };
+            const auto pair = [&](int32_t i) { return reinterpret_cast<const ScriptName*>(List(skin, u"InstanceVertexWeightBones").data) + i * 2; };
+            Expect(detail(0).Get<bool>(u"bAlwaysUseInstanceWeights") && detail(0).Get<bool>(u"bNeedsInstanceWeightUpdate") && detail(1).Get<bool>(u"bAlwaysUseInstanceWeights") && Whole(skin, u"bRequiredBonesUpToDate") == 0, "the corners around it have other weights");
+            Expect(Count(skin, u"InstanceVertexWeightBones") == 1 && pair(0)[0] == Name(u"Arm") && pair(0)[1] == Name(u"Hips"), "those of the shoulder");
+            Whole(skin, u"bRequiredBonesUpToDate") = 7;
+            Expect(hit(u"Hand") == 2 && hit(u"Head") == 1 && Count(skin, u"InstanceVertexWeightBones") == 2 && pair(1)[0] == Name(u"Head") && Whole(skin, u"bRequiredBonesUpToDate") == 7, "each goes once");
+            Expect(Count(*foe, u"m_ActiveComponents") == 1, "without sparks if it has none");
         }
 
         void Dying()
@@ -381,7 +420,7 @@ namespace
             const bool stays = Yes(shadow, u"VisibilityState");
             End(shadow, Action(u"AttackSpecial"));
             Expect(stays && !Yes(shadow, u"VisibilityState"), "after a blow it goes out of sight");
-            Expect(Refused([&] { Do(wheel, Action(u"Turn")); }, "with the wheel"), "what is not written");
+            Do(wheel, Action(u"Turn"));
             ScriptObject& takes = Make(u"SHGame.BogeymanActionAttack");
             Body(bogey), Whole(bogey, u"Health") = 5, Byte(takes, u"m_AttackType") = 3, End(bogey, takes);
             Expect(Whole(bogey, u"Health") == 100, "one who takes strength from others");
@@ -532,7 +571,7 @@ int main()
 {
     more_tasks.push_back({ "SHModalDialog", "Clean", "", false, false }); // of the screen after the death, whose film there is not
     int failures = 0;
-    for (void (Test::*const part)() : { &Test::Courses, &Test::Hurting, &Test::Dying, &Test::States, &Test::Points, &Test::Small, &Test::Next, &Test::Kinds, &Test::Hearing, &Test::Speaking, &Test::Pictures })
+    for (void (Test::*const part)() : { &Test::Courses, &Test::Hurting, &Test::Breaking, &Test::Dying, &Test::States, &Test::Points, &Test::Small, &Test::Next, &Test::Kinds, &Test::Hearing, &Test::Speaking, &Test::Pictures })
         try
         {
             Test t; // each begins anew

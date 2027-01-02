@@ -157,27 +157,6 @@ namespace Native
             Add(ElementOf(m, reach, u"m_DbgCurrList"), Field<ScriptArray>(m, reach, u"m_DbgCurrList"), place);
         }
 
-        // 82B534D8: what is near of the things that can be used; the list loses those that are gone. The last found is the first of the list.
-        std::vector<ScriptObject*> Near(ScriptMachine& m, ScriptObject& lists, const Vector& at, float distance)
-        {
-            std::vector<ScriptObject*> near_by;
-            ScriptArray& all = Field<ScriptArray>(m, lists, u"m_Interactions");
-            for (int32_t i = all.count; i-- > 0;)
-            {
-                ScriptObject* const one = m.Use(At(all, i));
-                if (!one || IsLeaving(m, *one))
-                {
-                    reinterpret_cast<ScriptObject**>(all.data)[i] = At(all, all.count - 1);
-                    RemoveFromArray(ElementOf(m, lists, u"m_Interactions"), all, all.count - 1, 1);
-                    continue;
-                }
-                const Vector& there = Field<Vector>(m, *one, u"Location");
-                const float x = there.x - at.x, y = there.y - at.y, z = there.z - at.z;
-                if (MulAdd(z, z, MulAdd(x, x, y * y)) < distance * distance)
-                    near_by.push_back(one);
-            }
-            return near_by;
-        }
 
         // 82B13190
         void Collect(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& who, const Vector& eyes, const Vector& ahead)
@@ -205,7 +184,7 @@ namespace Native
             const ScriptArray& always = Field<ScriptArray>(m, reach, u"m_WhiteList");
             if (state.entities)
             {
-                const std::vector<ScriptObject*> near_by = Near(m, *state.entities, Field<Vector>(m, who, u"Location"), Field<float>(m, reach, u"m_EnumRadius"));
+                const std::vector<ScriptObject*> near_by = ThingsNear(m, *state.entities, u"m_Interactions", Field<Vector>(m, who, u"Location"), Field<float>(m, reach, u"m_EnumRadius"));
                 for (size_t i = near_by.size(); i-- > 0;)
                     if (there(near_by[i]) && !Has(always, near_by[i]))
                         Consider(m, state, reach, who, eyes, ahead, *near_by[i]);
@@ -560,5 +539,27 @@ namespace Native
             if (value(best) > value(i))
                 best = i;
         Choose(m, state, reach, *who, InList(m, reach, u"m_EnumAList", all, best));
+    }
+
+    // 82B534D8: what is near of one of the lists of things; the list loses those that are gone. The last found is the first of the list.
+    std::vector<ScriptObject*> ThingsNear(ScriptMachine& m, ScriptObject& lists, const char16_t* which, const Vector& at, float distance)
+    {
+        std::vector<ScriptObject*> near_by;
+        ScriptArray& all = Field<ScriptArray>(m, lists, which);
+        for (int32_t i = all.count; i-- > 0;)
+        {
+            ScriptObject* const one = m.Use(At(all, i));
+            if (!one || IsLeaving(m, *one))
+            {
+                reinterpret_cast<ScriptObject**>(all.data)[i] = At(all, all.count - 1);
+                RemoveFromArray(ElementOf(m, lists, which), all, all.count - 1, 1);
+                continue;
+            }
+            const Vector& there = Field<Vector>(m, *one, u"Location");
+            const float x = there.x - at.x, y = there.y - at.y, z = there.z - at.z;
+            if (MulAdd(z, z, MulAdd(x, x, y * y)) < distance * distance)
+                near_by.push_back(one);
+        }
+        return near_by;
     }
 }

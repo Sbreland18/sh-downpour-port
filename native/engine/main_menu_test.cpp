@@ -199,7 +199,7 @@ namespace
         const int32_t screen = cls("GuiScreenSH", m.Import("OurGameGFx", "GuiScreen"), "byte: HudAppearenceUpdate HudLayoutType flag: bHideHudCompletely list-GuiAction: Actions list-GuiSound: Sounds things: LoopedSounds");
         cls("GuiScreen_Frontend", screen, "flag: bPauseBackgroundMusic delegate: __NotifyFireEvent__Delegate");
         words.Structure("Pending", "one: Player real: Delay"), words.Structure("Page", "name: Alias one: MovieInfo flag: bAddToStack real: TransformToNextTime TransformBackTime names: KismetEventConditions");
-        const int32_t client = cls("GuiClientSH", m.Import("OurGameGFx", "GuiClient"), "name: CloudName one: MaterialInstance");
+        const int32_t client = With(m, build, words, "GuiClientSH", m.Import("OurGameGFx", "GuiClient"), "name: CloudName one: MaterialInstance", { { "LoadMap", "text: Name", "flag: ReturnValue" } });
         const auto asks = [](const char* name) { return Task{ name, "whole: Question", "" }; };
         const auto takes = [](const char* name) { return Task{ name, "whole: Value", "" }; };
         const auto file = [](const char* name) { return Task{ name, "text: Name", "" }; };
@@ -458,6 +458,9 @@ int main()
         Ask<int>(m, client, u"GotoMainMenu", false), state.saved.branch = 3, state.saved.branch_base = u"x";
         Ask<int>(m, *dialog(u"ask_GotoMainMenu_TitleID_1"), u"SetResult", Text(u"action_0"));
         Expect(was("loading") && was("go to SHMenu") && was("still") && !state.saved.branch && state.saved.branch_base.empty(), "yes: back to the main menu");
+        const bool goes = Ask<bool>(m, client, u"LoadMap", Text(u"Elsewhere?chapter=Two"));
+        ScriptObject* const played = std::exchange(in(local, u"Actor"), nullptr);
+        Expect(goes && was("go to Elsewhere?chapter=Two") && was("still") && !Ask<bool>(m, client, u"LoadMap", Text(u"Elsewhere")) && !was("go to Elsewhere"), "any map, if somebody plays"), in(local, u"Actor") = played;
         place.Get<uint8_t>(u"PendingState") = uint8_t(ScreenState::Open);
 
         // Ways to open one from scripts, and to close it

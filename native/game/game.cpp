@@ -12,6 +12,7 @@
 #include "map_changes.h"
 #include "notices.h"
 #include "object_files.h"
+#include "platform.h"
 #include "saving.h"
 #include "screen_clouds.h"
 #include "subsystems.h"
@@ -98,6 +99,7 @@ namespace Native
         m_state.saved.fetch = [this](const std::u16string& name) { m_wanted_save = Folded(name); };
         m_state.store_settings = [this](ScriptObject& settings) { StoreSettings(settings); };
         m_state.load_settings = [this](ScriptObject& settings) { LoadSettings(settings); };
+        m_state.tick_services = [this](float) { GivePlatformItsTurn(m_machine, m_state); };
         m_state.turn.keys = [this](float seconds) { m_gamepads.Tell(m_machine, m_state, pads, seconds, m_now); };
         m_state.turn.draw = [this] { SeeWorld(m_machine, m_state); };
         m_state.show_notices = [this](ScriptObject& screen, float seconds) { TellNotices(m_machine, m_state, screen, seconds); };
@@ -243,6 +245,17 @@ namespace Native
 
     void Game::Read(const std::vector<uint32_t>& packages)
     {
+        for (const uint32_t package : packages)
+        {
+            std::vector<ScriptObject*> known;
+            bool used = false; // by the world, as a level
+            for (size_t i = 0; i < m_program.PackageAt(package).Exports().size(); i++)
+                if (const DefinitionId id{ package, ObjectReference(i + 1) }; !m_program.All().contains(id) && m_world.Comes(id))
+                    if (ScriptObject* const o = m_world.Refer(id, m_program.Path(id)); o->loaded && o->stored == id)
+                        known.push_back(o), used = used || FindLevel(m_state, o);
+            if (!used)
+                TakeLeftOvers(m_machine, m_state, known);
+        }
         std::vector<ScriptObject*> come; // all that is not there yet, before any of them brings others along
         for (const uint32_t package : packages)
             for (size_t i = 0; i < m_program.PackageAt(package).Exports().size(); i++)
