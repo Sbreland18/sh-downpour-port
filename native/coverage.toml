@@ -3886,9 +3886,9 @@ functions = [
 
 [[subsystem]]
 name = "Wounds that can be seen"
-state = "partial"
-# What paints them (paint_wounds) is not connected to the renderer yet.
-files = ["engine/wounds.cpp"]
+state = "written"
+# Painted by the renderer (SceneRenderer::Wound); seen in pictures, not laid beside the original's.
+files = ["engine/wounds.cpp", "scene/scene_renderer.cpp"]
 test = "native_wounds"
 functions = [
     "827E1BF0", "82C2F418", "82C2F4D8", "82C2F890", "82C2FA78", "82C2FFB0", "82C300F0", "82C301A0",

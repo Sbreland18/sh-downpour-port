@@ -1,6 +1,7 @@
 """Decrypt and decompress an Xbox 360 XEX2 executable, cross-platform (CLAUDE.md §10).
 
 Usage: python -I xex_unpack.py IN.xex OUT.xex [--image IMAGE.bin] [--xextool]
+                                     [--resource NAME FILE]
        python -I xex_unpack.py --check IN.xex SHA256 [--xextool]
                                                        (exit 0 if the output has that SHA-256,
                                                         1 if not, 77 if IN.xex is missing)
@@ -9,7 +10,9 @@ Usage: python -I xex_unpack.py IN.xex OUT.xex [--image IMAGE.bin] [--xextool]
 Writes OUT.xex the way `XexTool -e u -c u` does: the same file, with the PE data decrypted and
 decompressed ("retail unencrypted uncompressed"), so the port's tools and the launcher can work
 on Linux and the Steam Deck without the Windows-only XexTool. With --image it also writes the
-loaded image (the PE as the console maps it: image_size bytes from the load address).
+loaded image (the PE as the console maps it: image_size bytes from the load address),
+and with --resource one of the executable's resources: that named after the title ID (4B4E0823) has
+the names and icons of the achievements, which the native program reads (--achievement-data).
 
 Supported: encryption none or normal (AES-128-CBC with the retail or devkit key), compression
 none, basic (data blocks and zero runs) or normal (LZX: the SHA-1-chained compressed blocks'
@@ -155,7 +158,9 @@ def aes128_ecb_decrypt_block(key, block):
 
 # --- XEX2 ------------------------------------------------------------------------------------
 
+RESOURCE_INFO = 0x000002FF
 FILE_FORMAT_INFO = 0x000003FF
+IMAGE_BASE = 0x00010201
 SEC_HEADER_DIGEST = 0x164   # security info: SHA-1 of the header (see header_digest)
 SEC_AES_KEY = 0x150
 SEC_SIGNATURE = 0x8
@@ -383,6 +388,18 @@ def loaded_image(x):
     return bytes(out[:image_size])
 
 
+def resource(x, name):
+    """The bytes of one of the executable's resources (its table: a size, then 16 bytes for each)."""
+    opt = dict(parse(x)[2])
+    at, base = opt[RESOURCE_INFO], opt[IMAGE_BASE]
+    for i in range((be32(x, at) - 4) // 16):
+        entry = at + 4 + 16 * i
+        if x[entry:entry + 8].rstrip(b"\0") == name.encode():
+            start, size = be32(x, entry + 8) - base, be32(x, entry + 12)
+            return loaded_image(x)[start:start + size]
+    raise XexError("no resource %s" % name)
+
+
 def self_test():
     # FIPS-197 appendix C.1 (AES-128), and a two-block CBC chain built from it.
     key = bytes(range(16))
@@ -419,7 +436,11 @@ def main(argv):
     if "--image" in argv:
         image = argv[argv.index("--image") + 1]
         args.remove(image)
-    if len(args) != 2:
+    wanted = None
+    if "--resource" in argv:
+        wanted = argv[argv.index("--resource") + 1:][:2]
+        args = [a for a in args if a not in wanted]
+    if len(args) != 2 or (wanted is not None and len(wanted) != 2):
         sys.exit(__doc__)
     src, dst = args
     d = open(src, "rb").read()
@@ -436,6 +457,13 @@ def main(argv):
     if image:
         with open(image, "wb") as f:
             f.write(loaded_image(out))
+    if wanted:
+        try:
+            data = resource(out, wanted[0])
+        except XexError as e:
+            sys.exit("xex_unpack: %s: %s" % (src, e))
+        with open(wanted[1], "wb") as f:
+            f.write(data)
     return 0
 
 

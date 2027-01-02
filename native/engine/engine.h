@@ -448,6 +448,8 @@ namespace Native
         std::function<void(ScriptObject& from, ScriptObject& to, float blur, float scale, float darkening)> blur_picture;      // 82C41078
         struct Smeared { ScriptObject *from, *to; float blur, scale, darkening; }; // without `to`, `from` becomes black
         std::vector<Smeared> smeared; // what of this waits for the next picture, as the renderer keeps it
+        struct Wounded { ScriptObject *picture, *spot; std::vector<Spot> spots; };
+        std::vector<Wounded> wounded; // and the wounds that wait for it
         bool death_is_shown = false; // since the player died, until somebody comes into the world or leaves it. 0x837ABE78
         bool healed = false; // whether the player of the next saved game that is loaded has all of their health, 0x837ABE7C
         std::shared_ptr<InterfaceFilms> films; // those of the interface (interface_films.h), once there are any

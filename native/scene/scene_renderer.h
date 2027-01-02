@@ -249,6 +249,7 @@ namespace Native::Scene
         bool WholeScreen(); // makes m_whole
         void PaintOn(Rhi::Texture& to, ScriptObject& paint, const std::array<float, 4>& place); // left, top, width and height in dots of it
         bool Smear(const EngineState::Smeared& what); // false: the reason is in Error()
+        bool Wound(const EngineState::Wounded& what);
         MaterialMoment m_now_of_films;
         bool LayOver(const std::vector<ScriptObject*>& materials, const View& view);
         void Particles_(ScriptObject& effect, const View& view, std::deque<FallingLight>& falling, std::vector<Piece>& solid, std::vector<Piece>& clear);
@@ -311,6 +312,8 @@ namespace Native::Scene
         uint32_t m_of_waves = 0, m_of_ripples = 0;
         Stream m_ones, m_nothing; // for what a mesh does not have
         ScreenSteps m_steps;
+        ScreenStep m_wound; // a spot that is added to a picture
+        std::unique_ptr<Rhi::Buffer> m_spots;
         FineRipples m_ripples;
         std::unique_ptr<DrawnFilms> m_films;
         WaitingRipples* m_waiting = nullptr;

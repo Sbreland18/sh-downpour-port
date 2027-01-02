@@ -57,6 +57,8 @@ namespace Native::Show
         void Begin(std::function<void()> what);
         // Whether it is done within that time; what was thrown there is thrown here then
         bool Done(float seconds);
+        // Waits until nothing is at work, and forgets what was thrown there
+        void Settle();
 
     private:
         void Work();

@@ -1,5 +1,6 @@
 #include "game.h"
 
+#include "achievements.h"
 #include "clearing.h"
 #include "engine.h"
 #include "engine_start.h"
@@ -19,11 +20,13 @@
 #include "text.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <ratio>
 #include <utility>
 
 namespace Native
@@ -94,6 +97,27 @@ namespace Native
             char digits[20];
             std::snprintf(digits, sizeof(digits), "%016llx", static_cast<unsigned long long>(m_state.profiles[0].number));
             return std::u16string(digits, digits + 16);
+        };
+        m_state.achievements.give = [this](uint8_t, int32_t id) {
+            constexpr int64_t kFrom1601 = 116'444'736'000'000'000; // to 1970
+            const auto now = std::chrono::duration_cast<std::chrono::duration<int64_t, std::ratio<1, 10'000'000>>>(std::chrono::system_clock::now().time_since_epoch()).count();
+            if (earned.try_emplace(id, uint64_t(now + kFrom1601)).second)
+                m_said("achievement " + std::to_string(id) + " is earned");
+            return true;
+        };
+        m_state.achievements.known = [this](uint8_t) { // as many as the game has: it compares
+            std::vector<EngineState::KnownAchievement> all;
+            if (ScriptObject* const service = Achievements(m_machine, m_state))
+            {
+                const ScriptArray& list = Field<ScriptArray>(m_machine, *service, u"Achievements");
+                for (int32_t i = 0; i < list.count; i++)
+                    if (const int32_t id = InList(m_machine, *service, u"Achievements", list, i).Get<int32_t>(u"Id"); id > 0)
+                    {
+                        EngineState::KnownAchievement& one = all.emplace_back();
+                        one.id = id, one.won = earned.contains(id);
+                    }
+            }
+            return all;
         };
         m_state.saved.store = [this](const std::u16string& name, const std::vector<std::byte>& file) { saved_games[Folded(name)] = file; };
         m_state.saved.fetch = [this](const std::u16string& name) { m_wanted_save = Folded(name); };

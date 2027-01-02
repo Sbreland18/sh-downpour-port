@@ -158,6 +158,34 @@ namespace Native
 
     std::unique_ptr<FilmVideo> PlayVideo(std::unique_ptr<VideoSource> source, Mixer* mixer) { return std::make_unique<Player>(std::move(source), mixer); }
 
+    namespace
+    {
+        // The console did not care for upper and lower case in the names of files
+        std::filesystem::path InFolder(const std::filesystem::path& folder, const std::filesystem::path& name)
+        {
+            std::error_code trouble;
+            if (std::filesystem::exists(folder / name, trouble))
+                return folder / name;
+            const auto small = [](std::u16string text) {
+                for (char16_t& c : text)
+                    c = c >= u'A' && c <= u'Z' ? char16_t(c + 32) : c;
+                return text;
+            };
+            const std::u16string wanted = small(name.u16string());
+            for (std::filesystem::directory_iterator one(folder, trouble), end; !trouble && one != end; one.increment(trouble))
+                if (small(one->path().filename().u16string()) == wanted)
+                    return one->path();
+            return folder / name;
+        }
+    }
+
+    std::filesystem::path StoredFile(std::filesystem::path folder, const std::filesystem::path& below)
+    {
+        for (const std::filesystem::path& part : below)
+            folder = InFolder(folder, part);
+        return folder;
+    }
+
     std::unique_ptr<FilmVideo> OpenVideo(const std::filesystem::path& packages, const std::u16string& file, Mixer* mixer, std::string& why)
     {
         std::u16string name = file;
@@ -166,7 +194,7 @@ namespace Native
         if (below.empty() || below.has_root_path() || name.find(u':') != name.npos || std::ranges::find(below, std::filesystem::path("..")) != below.end())
             return why = "the file is not one of the game's", nullptr;
         auto source = std::make_unique<FileSource>();
-        if (!source->Open(std::filesystem::absolute(packages / "").parent_path().parent_path().parent_path() / below, why))
+        if (!source->Open(StoredFile(std::filesystem::absolute(packages / "").parent_path().parent_path().parent_path(), below), why))
             return nullptr;
         return PlayVideo(std::move(source), mixer);
     }

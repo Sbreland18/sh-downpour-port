@@ -558,7 +558,7 @@ if(NATIVE_GPU)
     set_target_properties(NativeScene PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/runtime")
     foreach(backend IN ITEMS d3d12 vulkan)
         if(WIN32 OR backend STREQUAL "vulkan")
-            add_test(NAME native_scene_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map 00_pe_monastery --turns 60 --from -11134.3,41981.4,1885.85,352,-16872,75
+            add_test(NAME native_scene_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map 00_pe_monastery --turns 60 --from -11134.3,41981.4,1885.85,352,-16872,75 --health 20:20
                      --lamp SHGame.Default__SHInventory_WeaponFlashlight.FlashlightLight,-11150,41750,1765,300,-2000 --lamp SHGame.Default__SHInventory_GadgetLighter.LighterLight,-11080,41750,1765,0,0 --parts 1000 --colors 3000 --${backend})
             # Beams and a ribbon of particles, in the last fight
             add_test(NAME native_scene_lightning_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map 14_prn_otw_boss_wheelman_cs --turns 30 --draws 6 --from -900,0,200,0,0,75
@@ -579,7 +579,7 @@ if(NATIVE_GPU)
     set_tests_properties(native_film_renderer_vulkan PROPERTIES SKIP_RETURN_CODE 77)
 
     # The game itself, in its window
-    add_executable(NativePlay show/play.cpp show/sound_output.cpp show/video_player.cpp show/window_input.cpp)
+    add_executable(NativePlay show/play.cpp show/kept_achievements.cpp show/sound_output.cpp show/video_player.cpp show/window_input.cpp)
     target_link_libraries(NativePlay PRIVATE DownpourNativeShow ${NATIVE_GPU} ${NATIVE_INPUT} ${NATIVE_AUDIO} SDL3::SDL3-static)
     target_compile_definitions(NativePlay PRIVATE NATIVE_WINDOW_ICON="window_icon_downpour.inc")
     set_target_properties(NativePlay PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/runtime")
@@ -600,7 +600,7 @@ if(NATIVE_GPU)
     foreach(backend IN ITEMS d3d12 vulkan)
         if(WIN32 OR backend STREQUAL "vulkan")
             # From the logos past Start and New Game into the first prison, some steps along its corridor
-            add_test(NAME native_play_${backend} COMMAND NativePlay "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --hidden --validation --turns 3900 --press 800:16 --press 1100:4096 --press 1400:4096
+            add_test(NAME native_play_${backend} COMMAND NativePlay "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --hidden --validation --turns 3900 --earn 3000:1 --press 800:16 --press 1100:4096 --press 1400:4096
                      --press 1700:4096 --press 2000:4096 --press 2300:4096 --press 2600:4096 --stick 3700:3900:0:1:0:0 --size 640x360 --colors 3000 --loud 0.02 --${backend})
             # The video of the prison corridor over the main menu
             add_test(NAME native_video_${backend} COMMAND NativePlay "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --hidden --validation --turns 1500 --press 800:16 --film 900:cs06 --size 640x360 --colors 5000 --loud 0.1 --${backend})

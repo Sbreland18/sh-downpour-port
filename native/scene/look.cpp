@@ -4,6 +4,7 @@
 // What the native program would draw: NativeScene FOLDER [--map ADDRESS] [--turns N] [--at POINT] [--from X,Y,Z,PITCH,YAW,ANGLE] [--list] [--films] [--press TURN:BUTTON] [--picture FILE] [--d3d12 | --vulkan] [--parts N] [--colors N] [--draws N]
 // --lamp PATH,X,Y,Z,PITCH,YAW: also with a lamp like the one of that path, such as a flashlight that somebody holds
 // --press TURN:BUTTON: what the first player presses for three turns, as the number that the gamepad has for it: 16 is Start, 4096 is A
+// --health TURN:N: what is left of the first player from then on
 // --draws: also in so many of the last turns, as effects and people rest that nobody sees
 // --parts and --colors: at least so many pieces and different colors, or it fails
 #include "game.h"
@@ -50,6 +51,7 @@ int main(int count, char** given)
     std::vector<std::pair<int, int>> presses;
     std::vector<std::pair<int, std::u16string>> steps;
     std::vector<std::string> known;
+    std::pair<int, int> health{ -1, 0 };
     float splash = 0, splash_radius = 0;
     for (int i = 1; i < count; i++)
         if (!std::strcmp(given[i], "--turns") && i + 1 < count)
@@ -67,6 +69,8 @@ int main(int count, char** given)
             auto& [turn, button] = presses.emplace_back();
             std::sscanf(given[++i], "%d:%d", &turn, &button);
         }
+        else if (!std::strcmp(given[i], "--health") && i + 1 < count)
+            std::sscanf(given[++i], "%d:%d", &health.first, &health.second);
         else if (!std::strcmp(given[i], "--list")) // what kinds of things are there
             list = true;
         else if (!std::strcmp(given[i], "--at") && i + 1 < count) // that point for walking
@@ -150,6 +154,9 @@ int main(int count, char** given)
                         Steps::AppendNew(m, *m.Use(Field<ScriptObject*>(m, o, u"ParentSequence")), u"ActiveSequenceOps", &o);
                         std::printf("turn %d: %s\n", now, PlainText(o.path).c_str());
                     }
+            if (ScriptObject* const player = now == health.first ? FirstPlayer(m, game.State()) : nullptr)
+                if (ScriptObject* const person = m.Use(Field<ScriptObject*>(m, *player, u"Pawn")))
+                    Field<int32_t>(m, *person, u"Health") = health.second;
             now++, game.Turn(1.0f / 30);
         };
         for (int i = draws; i < turns; i++)

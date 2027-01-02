@@ -13,6 +13,8 @@
 
 namespace Port::AchievementList
 {
+    // What it does to the world: `busy` tells whether it may not open now, `stop` lets the world stand still or go on. Without them only the list itself opens: the native program stops its game by itself.
+    void SetWorld(bool (*busy)(), void (*stop)(bool));
     void RequestToggle();
     bool IsOpen();
     // Move the selection by `rows` (negative: up). Large values go to the ends.

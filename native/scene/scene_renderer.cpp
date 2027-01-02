@@ -71,12 +71,15 @@ namespace Native::Scene
             const Loaded* const loaded = PictureOf(&picture);
             return loaded ? Show::FilmRenderer::Found{ loaded->texture.get(), loaded->gamma } : Show::FilmRenderer::Found{};
         }, [this](const std::string& what) { Trouble(what); });
-        // Both wait until a picture is drawn, which may be in another thread's time
+        // All of these wait until a picture is drawn, which may be in another thread's time
         state.clear_picture = [&state](ScriptObject& picture) {
             std::erase_if(state.smeared, [&](const auto& one) { return !one.to && one.from == &picture; }), state.smeared.push_back({ &picture, nullptr, 0, 0, 0 });
         };
         state.blur_picture = [&state](ScriptObject& from, ScriptObject& to, float blur, float scale, float darkening) {
             std::erase_if(state.smeared, [&](const auto& one) { return one.to == &to; }), state.smeared.push_back({ &from, &to, blur, scale, darkening });
+        };
+        state.paint_wounds = [&state](ScriptObject& picture, ScriptObject* spot, const std::vector<EngineState::Spot>& spots) {
+            std::erase_if(state.wounded, [&](const auto& one) { return one.picture == &picture; }), state.wounded.push_back({ &picture, spot, spots });
         };
         const uint32_t white = 0xFFFFFFFF;
         Rhi::TextureDesc desc;
@@ -102,7 +105,7 @@ namespace Native::Scene
         m_ones = Make(ones, sizeof(ones), 0, Rhi::Format::R32G32B32A32_FLOAT, "Ones");
         m_nothing = Make(nothing, sizeof(nothing), 0, Rhi::Format::R32G32B32A32_FLOAT, "Nothing");
     }
-    SceneRenderer::~SceneRenderer() { m_state.clear_picture = nullptr, m_state.blur_picture = nullptr, m_state.smeared.clear(); }
+    SceneRenderer::~SceneRenderer() { m_state.clear_picture = nullptr, m_state.blur_picture = nullptr, m_state.paint_wounds = nullptr, m_state.smeared.clear(), m_state.wounded.clear(); }
 
     void SceneRenderer::Trouble(const std::string& what)
     {
@@ -2061,6 +2064,77 @@ namespace Native::Scene
         return true;
     }
 
+    // 82C309B8: the picture becomes black, and each spot is added to it: 827BC158 with "li r25,3; stw r25,116(r1)", the third way of mixing
+    bool SceneRenderer::Wound(const EngineState::Wounded& what)
+    {
+        struct Corner { float place[4], on[2], color[4]; };
+        const Loaded *const to = PictureOf(what.picture), *const spot = what.spot ? PictureOf(what.spot) : nullptr;
+        if (!to || !to->painted)
+            return true;
+        const Rhi::ScopedMarker marker(m_device, "Wounds");
+        constexpr float kNothing[4] = { 0, 0, 0, 1 };
+        m_device.ClearTexture(*to->texture, kNothing);
+        if (!spot || what.spots.empty())
+            return true;
+        if (!m_wound.pair)
+        {
+            m_wound = m_steps.Shaders("FSimpleElementVertexShader", "FSimpleElementPixelShader", m_error);
+            if (!m_wound.pair)
+                return false;
+            Rhi::PipelineDesc how;
+            how.vertex_shader = &m_wound.pair->corners, how.pixel_shader = &m_wound.pair->pixels, how.color_format = Rhi::Format::R8G8B8A8_UNORM;
+            how.blend = true, how.src = how.dst = Rhi::BlendFactor::One, how.src_alpha = Rhi::BlendFactor::Zero, how.dst_alpha = Rhi::BlendFactor::One;
+            for (const ShaderPair::Input& input : m_wound.pair->inputs)
+            {
+                const bool place = input.what == CornerValue::Place, on = input.what == CornerValue::Texture;
+                how.elements.push_back({ input.semantic, on ? Rhi::Format::R32G32_FLOAT : Rhi::Format::R32G32B32A32_FLOAT, 0, uint32_t(place ? offsetof(Corner, place) : on ? offsetof(Corner, on) : offsetof(Corner, color)) });
+            }
+            m_wound.pipeline = m_device.CreatePipeline(how);
+        }
+        if (!m_wound.pipeline)
+            return m_error = "no pipeline for wounds", false;
+        std::vector<Corner> corners;
+        for (const EngineState::Spot& one : what.spots)
+        {
+            const auto at = [&](float right, float down) {
+                return Corner{ { one.x + one.width * right, one.y + one.height * down, 0, 1 }, { right, down }, { one.colour[0], one.colour[1], one.colour[2], one.colour[3] } };
+            };
+            for (const Corner& corner : { at(0, 0), at(1, 0), at(0, 1), at(0, 1), at(1, 0), at(1, 1) })
+                corners.push_back(corner);
+        }
+        const uint32_t size = uint32_t(corners.size() * sizeof(Corner));
+        if (!m_spots || m_spots->Size() < size)
+            m_spots = m_device.CreateBuffer(size, "Wounds");
+        if (!m_spots)
+            return m_error = "no memory for wounds", false;
+        m_device.UploadBuffer(*m_spots, 0, corners.data(), size);
+        const float width = float(to->texture->Width()), height = float(to->texture->Height());
+        Matrix on_picture = Matrix::FromRotationAndOrigin({}, { -1, 1, 0 });
+        on_picture.m[0][0] = 2 / width, on_picture.m[1][1] = -2 / height;
+        Constants corner_values, values;
+        corner_values.Put(m_wound.corners->Find("Transform"), &on_picture, sizeof(on_picture));
+        values.values[kPixelColorScale] = { 1, 1, 1, 1 };
+        Shared shared;
+        for (const auto& [to_fill, code] : { std::pair(&corner_values, &m_wound.pair->corner_code), std::pair(&values, &m_wound.pair->pixel_code) })
+        {
+            for (const ShaderCode::Fixed& one : code->fixed)
+                to_fill->values[one.place] = one.value;
+            for (const ShaderCode::Loop& one : code->loops)
+                shared.loops[one.place] = one.value;
+        }
+        std::ranges::fill(shared.flat, spot->index), std::ranges::fill(shared.samplers, spot->sampler);
+        m_device.SetRenderTarget(*to->texture);
+        m_device.SetViewport(0, 0, width, height);
+        m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
+        m_device.SetPipeline(*m_wound.pipeline);
+        m_device.SetConstants(Rhi::ConstantBlock::Vertex, corner_values.values.data(), sizeof(corner_values.values));
+        m_device.SetConstants(Rhi::ConstantBlock::Pixel, values.values.data(), sizeof(values.values));
+        m_device.SetConstants(Rhi::ConstantBlock::Shared, &shared, sizeof(shared));
+        m_device.SetVertexBuffer(0, *m_spots, 0, size, sizeof(Corner));
+        m_device.Draw(uint32_t(corners.size()));
+        return true;
+    }
+
     bool SceneRenderer::Draw(const View& given, uint32_t width, uint32_t height, const std::optional<Finish>& finish)
     {
         ScriptMachine& m = m_machine;
@@ -2085,6 +2159,9 @@ namespace Native::Scene
         };
         for (const EngineState::Smeared& one : std::exchange(m_state.smeared, {}))
             if (!Smear(one))
+                return false;
+        for (const EngineState::Wounded& one : std::exchange(m_state.wounded, {}))
+            if (!Wound(one))
                 return false;
         // 826985C0, 823F10E0: what lies under the films comes first, and then the films leave it there
         ScriptObject* const under = m_state.drawn_before_interface.empty() ? nullptr : m.World().Find(u"RenderTargets.UITexture");
