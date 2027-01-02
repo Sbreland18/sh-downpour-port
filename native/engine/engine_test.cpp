@@ -58,7 +58,7 @@ int main()
     };
     const int32_t of_timers = element("StructProperty", "Timers_Element", data), of_actors = element("ObjectProperty", "Actors_Element", cls);
     std::vector<Member> own{ { "Owner", "ObjectProperty", 0, cls }, { "Timers", "ArrayProperty", 0, of_timers }, { "Children", "ArrayProperty", 0, of_actors }, { "Touching", "ArrayProperty", 0, of_actors },
-        { "AllComponents", "ArrayProperty", 0, of_actors }, { "DrawScale", "FloatProperty" }, { "Gained", "IntProperty" }, { "Lost", "IntProperty" } };
+        { "AllComponents", "ArrayProperty", 0, of_actors }, { "DrawScale", "FloatProperty" }, { "Gained", "IntProperty" }, { "Lost", "IntProperty" }, { "LatentSeqNode", "ObjectProperty", 0, cls }, { "Pawn", "ObjectProperty", 0, cls }, { "bPlaying", "BoolProperty" }, { "bRelevant", "BoolProperty" } };
     // What an actor stands on, and what it touches.
     for (const Member& v : { Member{ "Base", "ObjectProperty", 0, cls }, { "PhysicsVolume", "ObjectProperty", 0, cls }, { "BaseSkelComponent", "ObjectProperty", 0, cls }, { "CollisionComponent", "ObjectProperty", 0, cls },
              { "BaseBoneName", "NameProperty" }, { "Attached", "ArrayProperty", 0, of_actors }, { "Components", "ArrayProperty", 0, of_actors }, { "GeneratedEvents", "ArrayProperty", 0, of_actors },
@@ -171,7 +171,8 @@ int main()
     add("Tick", kDefined, { parameter("DeltaTime", "FloatProperty") },
         [&](Code& code, const std::vector<Member>& v) { code.Do(Op::Let).Variable(Op::InstanceVariable, ticks).Variable(Op::LocalVariable, v[0].object).Do(Op::Return).Do(Op::Nothing); });
     add("Alarm", kDefined, {}, [&](Code& code, const auto&) { set(code, lost); });
-    add("OutsideWorldBounds", kDefined, {}, [&](Code& code, const auto&) { set(code, lost); });
+    for (const char* event : { "OutsideWorldBounds", "LongFall" })
+        add(event, kDefined, {}, [&](Code& code, const auto&) { set(code, lost); });
     const int32_t waiting = m.Add("State", "Waiting", cls);
     Code body{ m, {} };
     body.Variable(Op::FinalFunction, sleep).Do(Op::FloatConstant).bytes.U32(0x3F000000);
@@ -545,6 +546,30 @@ int main()
         Expect(clock.state->latent_action != 0 && whole(clock, u"Gained") == 0, "it sleeps on");
         passes(0.25f);
         Expect(clock.state->latent_action == 0 && clock.state->next == StateFrame::kNoCode && whole(clock, u"Gained") == 5, "it wakes up, and its code ends");
+
+        // Other things its code can wait for
+        const auto waits_for = [&](uint16_t what) { machine.GotoLabel(clock, name(u"Begin")), clock.state->latent_action = what, clock.state->continued = false; };
+        const auto goes_on = [&] { return passes(0.25f), clock.state->latent_action != 0; };
+        {
+            constexpr uint16_t kAnimation = 385, kLanding = 528;
+            ScriptObject& other = *act(info, u"Make", what, none);
+            ScriptObject*& animation = value(clock, u"LatentSeqNode", static_cast<ScriptObject**>(nullptr)) = &other;
+            flag(other, u"bPlaying") = flag(other, u"bRelevant") = true, waits_for(kAnimation);
+            const bool plays = goes_on() && animation == &other;
+            flag(other, u"bPlaying") = false;
+            passes(0.25f);
+            Expect(plays && !animation && clock.state->latent_action != kAnimation, "code waits for an animation to end");
+            value(clock, u"Pawn", static_cast<ScriptObject**>(nullptr)) = &other, value(other, u"Physics", static_cast<uint8_t*>(nullptr)) = 2;
+            waits_for(kLanding), value(clock, u"LatentFloat", static_cast<float*>(nullptr)) = 0.4f, value(clock, u"Lost", static_cast<int32_t*>(nullptr)) = 0;
+            const bool falls = goes_on() && whole(clock, u"Lost") == 0, fell_long = goes_on() && whole(clock, u"Lost") == 1;
+            value(other, u"Physics", static_cast<uint8_t*>(nullptr)) = 1;
+            passes(0.25f);
+            Expect(falls && fell_long && clock.state->latent_action != kLanding, "or for somebody to land, and hears if that takes long");
+            waits_for(999);
+            Expect(refused([&] { passes(0.25f); }), "but not for what is not written");
+            clock.state->latent_action = 0, clock.state->next = StateFrame::kNoCode, value(clock, u"Pawn", static_cast<ScriptObject**>(nullptr)) = nullptr, value(clock, u"Lost", static_cast<int32_t*>(nullptr)) = 0;
+            act(other, u"Go", none, false);
+        }
 
         const auto set_alarm = [&](float rate, bool again, ScriptObject* whose = nullptr, const char16_t* what_then = u"Alarm") {
             ScriptObject& of = whose ? *whose : clock;

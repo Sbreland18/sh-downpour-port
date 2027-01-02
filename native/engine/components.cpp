@@ -65,6 +65,7 @@ namespace Native
             Water,    // whose surface has waves
             Sprite,   // a flat picture that always turns to who looks
             Ground,   // a part of a terrain
+            Walls,    // a part of a level's own walls
             Haze,     // fog that fills a shape
             Look,     // a camera of its own whose picture is shown somewhere in the level
             Smear,    // the picture is smeared away from it
@@ -106,6 +107,8 @@ namespace Native
                 return Kind::Sprite;
             if (IsExactly(m, c, u"Engine.TerrainComponent"))
                 return Kind::Ground;
+            if (IsExactly(m, c, u"Engine.ModelComponent")) // 8261C2B0
+                return Kind::Walls;
             if (IsExactly(m, c, u"Engine.DynamicLightEnvironmentComponent") || IsExactly(m, c, u"Engine.ParticleLightEnvironmentComponent"))
                 return Kind::Lights;
             for (const char16_t* one : { u"Engine.PointLightComponent", u"Engine.SpotLightComponent", u"Engine.DominantSpotLightComponent", u"Engine.DominantPointLightComponent", u"Engine.DirectionalLightComponent", u"Engine.DominantDirectionalLightComponent", u"Engine.SkyLightComponent", u"Engine.SphericalHarmonicLightComponent" })
@@ -625,6 +628,34 @@ namespace Native
             return now;
         }
 
+        MeshBounds AroundWalls(ScriptMachine& m, const EngineState& state, ScriptObject& c) // 8261F730
+        {
+            const auto part = state.wall_parts.find(&c);
+            if (part == state.wall_parts.end())
+                throw ScriptError("walls that are in no package");
+            m.Use(part->second.model);
+            const auto model = state.walls.find(part->second.model);
+            if (model == state.walls.end())
+                return { { {}, { 262144.0f, 262144.0f, 262144.0f } }, std::sqrt(0x1.8p+37f) };
+            Extremes all;
+            for (const uint16_t n : part->second.nodes)
+            {
+                const BrushTree::Node& node = model->second.nodes.at(n);
+                for (uint32_t i = 0; i < node.count; i++)
+                    all.Add(model->second.corners.at(node.first + i));
+            }
+            all = all.In(Field<Matrix>(m, c, u"LocalToWorld"));
+            MeshBounds now;
+            for (float Vector::*axis : { &Vector::x, &Vector::y, &Vector::z }) // 823D4B88
+            {
+                const float half = (all.high.*axis - all.low.*axis) * 0.5f;
+                now.box.extent.*axis = half, now.box.centre.*axis = all.low.*axis + half;
+            }
+            const Vector& e = now.box.extent;
+            now.radius = std::sqrt(MulAdd(e.z, e.z, MulAdd(e.x, e.x, e.y * e.y)));
+            return now;
+        }
+
         // Function 360: how large it is.
         void Measure(ScriptMachine& m, const EngineState& state, ScriptObject& c, Kind kind)
         {
@@ -674,6 +705,8 @@ namespace Native
                 now = MeasureWater(m, c);
             else if (kind == Kind::Ground)
                 now = AroundGround(m, state, c);
+            else if (kind == Kind::Walls)
+                now = AroundWalls(m, state, c);
             else if (kind == Kind::Decal)
                 now = std::bit_cast<MeshBounds>(MeasureMark(m, c));
             else if (kind == Kind::Sprite) // 82483E20

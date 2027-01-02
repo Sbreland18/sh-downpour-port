@@ -86,6 +86,16 @@ int main()
         own.push_back(one(n));
     const int32_t primitive = add("PrimitiveComponent", root, own);
     add("Model", root, {});
+    const int32_t curve = structure("InterpCurveVector", { list_of("Points", structure("InterpCurvePointVector", { real("InVal"), of("OutVal", vector), of("ArriveTangent", vector), of("LeaveTangent", vector), byte("InterpMode") })) });
+    add("SplineComponent", primitive, { of("SplineInfo", curve) }), add("ModelComponent", primitive, {});
+    add("DrawSphereComponent", primitive, { real("SphereRadius") }), add("RB_RadialImpulseComponent", primitive, { real("ImpulseRadius"), one("PreviewSphere") });
+    add("DrawFrustumComponent", primitive, { real("FrustumEndDist") });
+    add("Texture2D", root, { whole("SizeX"), whole("SizeY") }), add("SpriteComponent", primitive, { one("Sprite") });
+    add("LensFlare", root, { flag("bUseFixedRelativeBoundingBox"), of("FixedRelativeBoundingBox", structure("FlareBox", { of("Min", vector), of("Max", vector), byte("IsValid") })) });
+    add("LensFlareComponent", primitive, { one("Template") });
+    add("FoliageComponent", primitive, { one("InstanceStaticMesh"), list_of("LitInstances", structure("FoliageInstance", { of("Location", vector) })) });
+    add("Terrain", actor, { whole("MaxTesselationLevel") });
+    add("TerrainComponent", primitive, { whole("SectionSizeX"), whole("SectionSizeY"), whole("SectionBaseX"), whole("SectionBaseY"), list_of("PatchBounds", structure("TerrainPatchBounds", { real("MinHeight"), real("MaxHeight"), real("MaxDisplacement") })) });
     add("BrushComponent", primitive, { one("Brush") });
     add("DynamicLightEnvironmentComponent", root, { one("Owner"), flag("bEnabled"), flag("bAttached"), flag("bNeedsReattach"), flag("bNeedsUpdateTransform"), whole("Scene") });
     add("StaticMeshComponent", primitive, { one("StaticMesh"), list("LODData") });
@@ -296,6 +306,77 @@ int main()
         moves(figure);
         Expect(near({ Field<Matrix>(machine, figure, u"LocalToWorld").m[3][0], 0, 0 }, { 500, 0, 0 }), "and in its place");
         in(figure, u"ParentAnimComponent") = nullptr;
+
+        // Others, by what is known of them
+        {
+            const auto measured = [&](ScriptObject& c, const Vector& place) -> MeshBounds& {
+                Field<Matrix>(machine, c, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, place);
+                MeasureComponent(machine, state, c);
+                return around(c);
+            };
+            const auto fits = [&](const MeshBounds& b, const Vector& centre, const Vector& extent, float radius) { return near(b.box.centre, centre) && near(b.box.extent, extent) && same(b.radius, radius); };
+            ScriptObject &ball = make(u"Engine.DrawSphereComponent"), &push = make(u"Engine.RB_RadialImpulseComponent"), &cone = make(u"Engine.DrawFrustumComponent");
+            size(ball, u"SphereRadius") = 5, size(push, u"ImpulseRadius") = 7, size(cone, u"FrustumEndDist") = 100;
+            Expect(fits(measured(ball, { 1, 2, 3 }), { 1, 2, 3 }, { 5, 5, 5 }, 5) && fits(measured(push, { 1, 2, 3 }), { 1, 2, 3 }, { 7, 7, 7 }, 7), "balls");
+            Expect(fits(measured(cone, { 1, 2, 3 }), { 1, 2, 3 }, { 100, 100, 100 }, 100), "what a camera sees");
+
+            ScriptObject& way = make(u"Engine.SplineComponent");
+            Expect(fits(measured(way, { 1, 2, 3 }), { 1, 2, 3 }, {}, 0), "a way without points");
+            const Members points = Inside(machine, way, u"SplineInfo");
+            ScriptArray& stops = points.Get<ScriptArray>(u"Points");
+            InsertInArray(points.ElementOf(u"Points"), stops, 0, 3);
+            const auto stop = [&](int32_t i) { return points.InList(u"Points", i); };
+            stop(1).Get<float>(u"InVal") = 1, stop(1).Get<Vector>(u"OutVal") = { 10, 0, 0 }, stop(2).Get<float>(u"InVal") = 2, stop(2).Get<Vector>(u"OutVal") = { 10, 4, 0 };
+            stop(0).Get<Vector>(u"LeaveTangent") = { 0, 0, 12 }, stop(0).Get<uint8_t>(u"InterpMode") = 3; // it rises to 12 t (1 - t)^2, at a third of the time
+            Expect(fits(measured(way, {}), { 5, 2, 0.8889f }, { 5, 2, 0.8889f }, std::sqrt(29.79f)), "a way that bends out of the box around its points");
+            stop(0).Get<uint8_t>(u"InterpMode") = 0;
+            Expect(measured(way, {}).box.extent.z == 0, "and a straight one");
+
+            ScriptObject &sign = make(u"Engine.SpriteComponent"), &picture = make(u"Engine.Texture2D");
+            Expect(fits(measured(sign, {}), {}, { 1, 1, 1 }, std::sqrt(3.0f)), "a sign without a picture");
+            count(picture, u"SizeX") = 32, count(picture, u"SizeY") = 64, in(sign, u"Sprite") = &picture, in(sign, u"Owner") = &cart;
+            const float before = std::exchange(size(cart, u"DrawScale"), 2.0f);
+            Expect(fits(measured(sign, {}), {}, { 128, 128, 128 }, 128 * std::sqrt(3.0f)), "one of somebody who is twice as large"), size(cart, u"DrawScale") = before;
+
+            ScriptObject &flare = make(u"Engine.LensFlareComponent"), &glow = make(u"Engine.LensFlare");
+            in(flare, u"Template") = &glow;
+            Expect(measured(flare, {}).box.extent.x == 262144, "a flare that could be anywhere");
+            yes(glow, u"bUseFixedRelativeBoundingBox") = true, Inside(machine, glow, u"FixedRelativeBoundingBox").Get<Vector>(u"Min") = { -1, -2, -3 }, Inside(machine, glow, u"FixedRelativeBoundingBox").Get<Vector>(u"Max") = { 3, 2, 1 };
+            Expect(near(measured(flare, { 10, 0, 0 }).box.centre, { 11, 0, -1 }) && near(around(flare).box.extent, { 2, 2, 2 }), "and one whose box is known");
+
+            ScriptObject &bushes = make(u"Engine.FoliageComponent"), &bush = make(u"Engine.StaticMesh");
+            InsertInArray(ElementOf(machine, bushes, u"LitInstances"), list_in(bushes, u"LitInstances"), 0, 2);
+            InList(machine, bushes, u"LitInstances", list_in(bushes, u"LitInstances"), 1).Get<Vector>(u"Location") = { -10, 4, 0 };
+            Expect(fits(measured(bushes, {}), { -5, 2, 0 }, { 5, 2, 0 }, std::sqrt(29.0f)), "copies of a mesh that is not there");
+            in(bushes, u"InstanceStaticMesh") = &bush;
+            Expect(refused([&] { measured(bushes, {}); }), "one whose shape nobody has read");
+            state.meshes[&bush].bounds.radius = 1;
+            Expect(near(measured(bushes, {}).box.extent, { 6, 3, 1 }), "and around each of them");
+
+            ScriptObject &land = make(u"Engine.Terrain"), &piece = make(u"Engine.TerrainComponent");
+            in(piece, u"Outer") = &land, count(land, u"MaxTesselationLevel") = 2, count(piece, u"SectionSizeX") = 2, count(piece, u"SectionSizeY") = 1, count(piece, u"SectionBaseX") = 1;
+            const auto wrong = [&](const char* why) {
+                try
+                {
+                    measured(piece, {});
+                }
+                catch (const ScriptError& e)
+                {
+                    return std::string(e.what()).find(why) != std::string::npos;
+                }
+                return false;
+            };
+            Expect(wrong("without the ground"), "a part of no ground");
+            Ground& ground = state.grounds[&land];
+            Expect(wrong("without its heights"), "ground without heights");
+            ground.width = 4, ground.height = 3, ground.heights.assign(12, 32768);
+            ground.heights[6] = 32768 + 1280, ground.heights[3] = 32768 - 256; // at 2, 1 ten up, and the last of the first row two down
+            const MeshBounds& whole_land = measured(piece, {});
+            const ScriptArray& patches = list_in(piece, u"PatchBounds");
+            const auto patch = [&](int32_t i, const char16_t* what) { return InList(machine, piece, u"PatchBounds", patches, i).Get<float>(what); };
+            Expect(patches.count == 2 && patch(0, u"MaxHeight") == 10 && patch(0, u"MinHeight") == -2 && patch(1, u"MaxHeight") == 0 && patch(1, u"MinHeight") == -2 && patch(1, u"MaxDisplacement") == 1, "how high and low the squares of ground are");
+            Expect(near(whole_land.box.centre, { 2, 1, 4 }) && near(whole_land.box.extent, { 4, 3, 7 }), "and all of them");
+        }
 
         // At rest
         state.playing = true, count(figure, u"FramesPhysicsAsleep") = 6, Field<uint8_t>(machine, cart, u"Physics") = 10;

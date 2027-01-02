@@ -79,4 +79,12 @@ namespace Native::Scene
     // 82911D18: an Engine.TerrainComponent's, as a single level. Throws FormatError.
     std::vector<ComponentLevel> ReadGroundLight(ScriptMachine& m, const ScriptObject& component);
     std::vector<ComponentLevel> ReadWaterLight(ScriptMachine& m, const ScriptObject& component);
+
+    // A part of a level's own walls: an Engine.ModelComponent and its model, both from their packages. Their places are those in the level
+    struct DrawnWalls
+    {
+        DrawnMesh mesh;
+        std::vector<ComponentLevel> light; // for each of its parts
+    };
+    DrawnWalls ReadDrawnWalls(ScriptMachine& m, ScriptObject& component); // Throws FormatError
 }

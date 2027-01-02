@@ -115,6 +115,11 @@ namespace Native::Scene
             DrawnGround drawn;
             Mesh mesh;
         };
+        struct Built // a part of a level's own walls
+        {
+            Mesh mesh;
+            std::vector<Lit> lights; // of each part of it
+        };
         struct Sea // a surface of water, as it is in this picture
         {
             DrawnWater drawn;
@@ -202,7 +207,7 @@ namespace Native::Scene
         bool Fit(Canvas& canvas, uint32_t width, uint32_t height);
         bool Scene_(const View& view, const Seeing& from, const Shown& shown); // onto m_canvas
         bool Captures(const View& view, const Seeing& from); // pictures of the scene that things in it show
-        enum class What : uint8_t { Nothing, LevelEffects, Particles, Flare, Ground, Water, Skin, Mesh, Copies, Mirror, Camera, Above };
+        enum class What : uint8_t { Nothing, LevelEffects, Particles, Flare, Ground, Walls, Water, Skin, Mesh, Copies, Mirror, Camera, Above };
         What WhatIs(const ObjectType& type); // for the picture
         void Look(); // what is there: fills m_there
         bool IsSeen(ScriptObject& component);
@@ -213,6 +218,9 @@ namespace Native::Scene
         void PutBones(const Piece& piece, const CompiledShader& shader, Constants& values);
         const Lit& LightOf(ScriptObject& component);
         const Land* LandOf(ScriptObject& component);
+        void Send(Lit& light);            // the same
+        const Built* BuiltOf(ScriptObject& component);
+        Mesh Made(DrawnMesh&& read); // on the graphics card
         const Sea* SeaOf(ScriptObject& component);
         static const char* ShapeOf(const Piece& piece); // the kind of its corners for the shaders
         const Mark* MarkOn(ScriptObject& mark, ScriptObject& surface, const Mesh& mesh, const Lit& light);
@@ -261,6 +269,7 @@ namespace Native::Scene
         std::unordered_map<const ScriptObject*, std::unique_ptr<Mesh>> m_meshes;
         std::unordered_map<const ScriptObject*, Lit> m_lights;
         std::unordered_map<const ScriptObject*, std::unique_ptr<Land>> m_lands;
+        std::unordered_map<const ScriptObject*, std::unique_ptr<Built>> m_built;
         std::unordered_map<const ScriptObject*, Sea> m_seas;
         std::map<std::pair<const ScriptObject*, const ScriptObject*>, Mark> m_marks;
         std::unordered_map<const ScriptObject*, Loaded> m_pictures;

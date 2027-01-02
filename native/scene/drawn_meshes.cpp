@@ -428,4 +428,131 @@ namespace Native::Scene
     // Before it: its places in the world, its boxes, and how high and low its squares are
     std::vector<ComponentLevel> ReadGroundLight(ScriptMachine& m, const ScriptObject& component) { return LightBehind(m, component, { 12, 37, 12 }); }
     std::vector<ComponentLevel> ReadWaterLight(ScriptMachine& m, const ScriptObject& component) { return LightBehind(m, component, {}); }
+
+    namespace
+    {
+        struct Walls // an Engine.Model
+        {
+            struct Side
+            {
+                uint32_t surface = 0, first = 0, corners = 0;
+                std::array<uint8_t, 2> zones{};
+            };
+            std::vector<Side> sides;
+            std::vector<uint32_t> flags; // of its surfaces
+            DrawnLevel level;
+        };
+
+        Walls ReadWalls(FileReader& in) // 82618AB0
+        {
+            Walls walls;
+            PassVariables(in, u"");
+            in.Skip(28);                         // the box and the ball around it
+            in.SkipValues(), in.SkipValues();    // directions and points
+            uint32_t count = 0;
+            ByteReader sides = in.Values(64, count);
+            for (uint32_t i = 0; i < count; i++)
+            {
+                Walls::Side& side = walls.sides.emplace_back();
+                sides.Skip(20);
+                side.surface = sides.U32(), side.first = sides.U32();
+                sides.Skip(24);
+                const auto bytes = sides.Take(4);
+                side.zones = { bytes[0], bytes[1] }, side.corners = bytes[2];
+                sides.Skip(8);
+            }
+            in.Skip(4);
+            for (uint32_t left = in.Count(60); left-- > 0;)
+                in.Skip(4), walls.flags.push_back(in.U32()), in.Skip(52);
+            in.SkipValues();                     // which points they have
+            in.Skip(4);
+            in.Skip(size_t(in.Count(24)) * 24);  // zones
+            in.Skip(4);                          // polygons
+            in.SkipValues(), in.SkipValues();    // its convex parts, and what is in which
+            in.Skip(8);
+            in.SkipValues();                     // openings
+            in.Skip(4);
+            DrawnLevel& level = walls.level;
+            ByteReader corners = in.Values(36, level.corners);
+            level.picture_sets = 2;
+            for (uint32_t i = 0; i < level.corners; i++)
+            {
+                const auto real = [&] { return std::bit_cast<float>(corners.U32()); };
+                const float x = real(), y = real(), z = real();
+                level.places.push_back({ x, y, z });
+                level.along.push_back(LowestFirst(corners)), level.away.push_back(LowestFirst(corners));
+                for (int set = 0; set < 2; set++)
+                {
+                    const float across = real(), down = real();
+                    level.picture_places.push_back({ across, down });
+                }
+            }
+            return walls;
+        }
+
+        // 8261DAC0: the triangles of a part. Corners are in a fan, and a side that is seen from behind too has them twice.
+        void AddPart(Walls& walls, DrawnPart part, const std::vector<uint16_t>& nodes, int32_t zone)
+        {
+            constexpr uint32_t kUnseen = 0x04000000, kBothSides = 0x100;
+            DrawnLevel& level = walls.level;
+            part.first = uint32_t(level.order.size()), part.lowest = UINT32_MAX;
+            for (const uint16_t n : nodes)
+            {
+                const Walls::Side& side = n < walls.sides.size() ? walls.sides[n] : throw FormatError("a side that walls do not have");
+                const uint32_t flags = side.surface < walls.flags.size() ? walls.flags[side.surface] : throw FormatError("a side of walls without a surface");
+                if (flags & kUnseen)
+                    continue;
+                for (uint32_t behind = 0; behind < (flags & kBothSides ? 2u : 1u); behind++)
+                {
+                    if (zone != -1 && side.zones[1 - behind] != zone)
+                        continue;
+                    const uint32_t first = side.first + behind * side.corners;
+                    if (side.corners == 0 || first + side.corners > std::min(level.corners, 0x10000u))
+                        throw FormatError("a side with corners that its walls do not have");
+                    for (uint32_t i = 2; i < side.corners; i++, part.triangles++)
+                        for (const uint32_t corner : { first, first + i, first + i - 1 })
+                            level.order.push_back(uint16_t(corner));
+                    part.lowest = std::min(part.lowest, first), part.highest = std::max(part.highest, first + side.corners - 1);
+                }
+            }
+            part.lowest = std::min(part.lowest, part.highest);
+            level.parts.push_back(part);
+        }
+    }
+
+    DrawnWalls ReadDrawnWalls(ScriptMachine& m, ScriptObject& component) // 8261C210
+    {
+        const PackageExport* const entry = EntryOf(m, component);
+        if (!entry)
+            throw FormatError("walls that are in no package");
+        const std::span<const uint8_t> data = m.Program().PackageAt(component.stored.package).Data(*entry);
+        if (component.engine_data == 0 || component.engine_data > data.size())
+            throw FormatError("a component whose file is shorter than what it has read");
+        FileReader in(m, component.stored.package, data, data.size() - component.engine_data);
+        ScriptObject* const model = in.Object();
+        const PackageExport* const of_model = model ? EntryOf(m, *model) : nullptr;
+        if (!of_model)
+            throw FormatError("a part of walls without the walls");
+        FileReader file(m, model->stored.package, m.Program().PackageAt(model->stored.package).Data(*of_model), 0);
+        Walls walls = ReadWalls(file);
+        const int32_t zone = in.I32();
+        DrawnWalls drawn;
+        for (uint32_t left = in.Count(24); left-- > 0;) // 8261BFF8
+        {
+            drawn.light.emplace_back().light = Light(in);
+            in.Skip(4); // the component
+            DrawnPart part;
+            part.material = in.Object(), part.number = -1;
+            std::vector<uint16_t> nodes(in.Count(2));
+            for (uint16_t& node : nodes)
+                node = in.U16();
+            for (uint32_t n = in.Count(4); n-- > 0;)
+                drawn.light.back().shadow_pictures.push_back(in.Object());
+            in.SkipList(16); // the lights that shine on it in no way
+            AddPart(walls, part, nodes, zone);
+        }
+        drawn.mesh.light_set = 1;
+        drawn.mesh.levels.push_back(std::move(walls.level));
+        return drawn;
+    }
 }

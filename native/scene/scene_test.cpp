@@ -140,6 +140,36 @@ namespace
                 pond.U32(uint32_t(i == 1 ? 0 : bricks)), Reals(pond, { float(i), 0, 0 });
             Reals(pond, { 1, 2, 0.25f, 0 });
 
+            // Walls: a side that is seen from both, one that nobody sees and a plain one, and what shows them
+            const int32_t walls = t.Class("Model", root, {}), shows = t.Class("ModelComponent", root, {});
+            for (uint32_t wrong = 0; wrong < 6; wrong++) // 1 is not wrong, but shows both zones
+            {
+                const auto [tower, b] = thing(walls, ("Tower" + std::to_string(wrong)).c_str());
+                m.PutName(b, "None");
+                Junk(b, 28), Values(b, 12, 1), Values(b, 12, 2), b.U32(64), b.U32(3);
+                for (uint32_t i = 0; i < 3; i++)
+                    Junk(b, 20), b.U32(wrong == 2 ? 3 : i), b.U32(i == 0 ? 0 : 4 + i * 4), Junk(b, 24), b.U8(2), b.U8(1), b.U8(4), b.U8(0), Junk(b, 8);
+                b.U32(0), b.U32(3);
+                for (const uint32_t flags : { 0x100u, 0x04000000u, 0u })
+                    b.U32(0), b.U32(flags), Junk(b, 52);
+                Values(b, 16, 1), b.U32(4), b.U32(1), Junk(b, 24), b.U32(0), Values(b, 4, 3), Values(b, 4, 1), Junk(b, 8), Values(b, 4, 0), b.U32(16);
+                const uint32_t corners = wrong == 3 ? 12 : 16;
+                b.U32(36), b.U32(corners);
+                for (uint32_t i = 0; i < corners; i++)
+                    Reals(b, { float(i), 2, 3 }), b.U32(0x01020304), b.U32(0xFF0080FF), Reals(b, { 0.25f, 0.5f, 0.75f, float(i) });
+
+                Bytes& hall = thing(shows, ("Hall" + std::to_string(wrong)).c_str()).second;
+                m.PutName(hall, "None");
+                hall.U32(wrong == 4 ? 0 : uint32_t(tower)), hall.U32(wrong == 1 ? 0xFFFFFFFF : 1), hall.U32(1), hall.U32(2), hall.U32(0);
+                for (int i = 0; i < 3; i++)
+                    hall.U32(uint32_t(i == 1 ? 0 : bricks)), Reals(hall, { float(i), 0, 0 });
+                Reals(hall, { 0.75f, 1, 0, 0 });
+                hall.U32(0), hall.U32(uint32_t(stone)), hall.U32(3);
+                for (uint32_t i = 0; i < 3; i++)
+                    hall.U16(wrong == 5 ? 3 : i);
+                hall.U32(1), hall.U32(uint32_t(tiles)), hall.U32(1), Junk(hall, 16), hall.U16(0), hall.U32(0);
+            }
+
             const auto [lost, l] = thing(constant, "Lost");
             m.PutName(l, "None");
 
@@ -338,6 +368,18 @@ try
     Expect(pictures.pictures[0] == &thing(u"Tiles") && !pictures.pictures[1] && pictures.strength[2].x == 2 && pictures.scale[1] == 0.25f && pictures.start[0] == 0.125f, "light on pictures");
     Expect(Refused([&] { ReadComponentLevels(m, thing(u"Part3")); }, "kind that is not known"), "light of another kind");
     Expect(ReadComponentLevels(m, ScriptObject{}).empty(), "a component of nowhere");
+
+    const DrawnWalls hall = ReadDrawnWalls(m, thing(u"Hall0")), both_zones = ReadDrawnWalls(m, thing(u"Hall1"));
+    const DrawnLevel& sides = hall.mesh.levels.at(0);
+    Expect(sides.corners == 16 && sides.places.at(5).x == 5 && sides.along.at(0) == std::array<uint8_t, 4>{ 4, 3, 2, 1 } && sides.picture_places.at(7) == std::array{ 0.75f, 3.0f } && hall.mesh.light_set == 1, "walls");
+    Expect(sides.order == std::vector<uint16_t>{ 0, 2, 1, 0, 3, 2, 12, 14, 13, 12, 15, 14 }, "their triangles, without what nobody sees");
+    Expect(sides.parts.size() == 1 && sides.parts[0].material == &thing(u"Stone") && sides.parts[0].triangles == 4 && sides.parts[0].lowest == 0 && sides.parts[0].highest == 15, "their part");
+    Expect(hall.light.size() == 1 && hall.light[0].light.pictures[0] == &thing(u"Bricks") && hall.light[0].light.scale[0] == 0.75f && hall.light[0].shadow_pictures[0] == &thing(u"Tiles"), "their light");
+    Expect(both_zones.mesh.levels.at(0).order.size() == 18 && both_zones.mesh.levels.at(0).order.at(6) == 4, "walls seen from behind too");
+    for (const auto& [name, why] : { std::pair(u"Hall2", "without a surface"), std::pair(u"Hall3", "corners that its walls do not have"), std::pair(u"Hall4", "without the walls"), std::pair(u"Hall5", "a side that walls do not have") })
+        Expect(Refused([&] { ReadDrawnWalls(m, thing(name)); }, why), why);
+    ScriptObject nowhere;
+    Expect(Refused([&] { ReadDrawnWalls(m, nowhere); }, "in no package"), "walls of nowhere");
 
     Materials materials(m);
     const Material& stone = materials.Of(&thing(u"Stone"));
