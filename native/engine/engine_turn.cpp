@@ -257,8 +257,8 @@ namespace Native
             std::u16string error; // nobody hears of it
             if (LoadChapter(m, state, chapter, error))
                 KeepAddress(Inside(m, *state.engine, u"LastURL"), address);
-            if (shows && state.loading_films.break_off && SettingsFiles::IsOn(Setting(m, u"Engine", u"FullScreenMovie", u"bShouldStopMovieAtEndOfLoadMap")))
-                state.loading_films.break_off();
+            if (shows)
+                EndLoadingScreen(m, state);
         }
 
         // 82B9D840: some minutes after friends in the network have heard what the player does they hear something else

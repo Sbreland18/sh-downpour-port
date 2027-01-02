@@ -67,7 +67,7 @@ namespace
              { { "PlayerTick", "real: DeltaTime", "", false }, { "InitInputSystem", "", "", false } });
         cls("Camera", actor, "one: PCOwner");
         words.Structure("BoxSphereBounds", "Vector: Origin BoxExtent real: SphereRadius"), cls("CylinderComponent", root, "real: CollisionRadius CollisionHeight");
-        words.Structure("Attachment", "one: Component"), cls("SkeletalMeshComponent", root, "one: SkeletalMesh things: Materials flag: CastShadow list-Attachment: Attachments BoxSphereBounds: Bounds");
+        words.Structure("Attachment", "one: Component"), cls("SkeletalMeshComponent", root, "one: SkeletalMesh PhysicsAssetInstance things: Materials flag: CastShadow list-Attachment: Attachments BoxSphereBounds: Bounds");
         cls("SkeletalMesh", root, "things: Materials"), cls("SoundCue", root, "one: FirstNode whole: MaxConcurrentPlayCount CurrentPlayCount"), cls("AudioComponent", root, "one: SoundCue CueFirstNode Owner LastOwner things: WaveInstances real: PlaybackTime FadeInStartTime FadeInStopTime FadeInTargetVolume FadeOutStartTime FadeOutStopTime FadeOutTargetVolume flag: bWasPlaying bFinished");
         words.Structure("Number", "name: ParameterName real: ParameterValue"), words.Structure("Colour", "name: ParameterName LinearColor: ParameterValue");
         cls("MaterialInstanceConstant", cls("MaterialInstance", root, ""), "list-Number: ScalarParameterValues list-Colour: VectorParameterValues"), cls("Material", root, "");
@@ -114,7 +114,7 @@ namespace
         With(m, build, words, "SHPlayerInput", anything, "things: CurrentHints PendingHints flag: bNeedsUpdateHud", { { "UpdateHud", "", "" }, { "Update", "real: DeltaTime", "" } });
         words.Structure("PawnStateBits", "whole: High Low"), words.Structure("AutoHeal", "whole: m_HealthTreshold m_HpPerSecond");
         std::vector<Member> of_pawn = words("PawnStateBits: m_PawnState things: m_ActiveActions m_ActiveComponents one: WaterVolume ShowerEffect WaterEffect m_InventoryController m_InventoryManager HeartBeatEffect PostProcesses DissolveEffect "
-                                            "SocketDataInstances LightEnvironment m_FootStepsData m_BatArchetype m_BatMaterial AutoHeal: AutoHealDef Vector: InputMove m_MeleeAttackTargetEnum_Center Rotator: ViewRotation "
+                                            "SocketDataInstances LightEnvironment m_FootStepsData m_BatArchetype m_BatMaterial AutoHeal: AutoHealDef Vector: InputMove MoveVelocity m_MeleeAttackTargetEnum_Center Rotator: ViewRotation "
                                             "flag: m_DoNotTick m_StaminaUnlimited bUseDitherAndDissolveShaderChunk bKilledByShadeMass ChaseState m_WasWet DefaultShadowCastSettings "
                                             "real: ScareLevel WaterVolumeSinkRatio m_Stamina m_MaximalStamina m_CombatStamina m_CombatStaminaAttackCost m_CombatStaminaRegeneration m_MaximalCombatStamina m_StaminaModificationWhileStanding "
                                             "m_StaminaModificationWhileWalking m_StaminaModificationWhileRunning ChaseDistanceRatio m_MeleeAttackTargetEnum_Offset ZShadowFadingDistance m_BlockedSlowdownTimer m_BlockedSlowdownRecoveryTime");
@@ -136,14 +136,16 @@ namespace
         const std::string frame = "real: DeltaTime";
         const int32_t player = With(m, build, words, "SHPlayerPawn", pawn, "", { { "UpdateChaseMaterialInstances", frame, "" } });
         With(m, build, words, "SHPawnCharlesBase", player, "", { { "PawnSpecificTick", frame, "" } });
-        cls("PawnActionAttackStandard", anything, "whole: m_Status byte: m_Type one: m_Target"), cls("SHMonsterDissolveEffect", anything, "real: Duration StartTime flag: CloudSpawned bShouldSpawnCloud things: MatList one: TorchLightActor");
+        cls("PawnActionAttackStandard", anything, "whole: m_Status byte: m_Type one: m_Target");
+        With(m, build, words, "SHMonsterDissolveEffect", anything, "real: Duration StartTime flag: CloudSpawned bShouldSpawnCloud things: MatList one: TorchLightActor", { { "SpawnDissolveCloudEmitter", "one: Who Vector: Where Rotator: Turned", "" } });
+        words.Structure("Rhythm", "real: First Later whole: Times"), cls("SHPawnMinerBase", pawn, "one: m_DebrisCaster Rhythm: m_DebrisFrequency"), cls("DebrisCaster", anything, "real: m_TimeToCast flag: m_IsEnabled m_LoopInProgress Rhythm: m_LoopData");
         cls("SHShowerVolume", actor, "real: WaterStrength LinearColor: WaterColor"), cls("SHWaterVolume", actor, "");
         With(m, build, words, "SHPawnShowerEffect", anything, "real: WaterIntensity IntensityFalloff LinearColor: CurrentWaterColor", { { "UpdateMaterialsOnAssociatedActors", frame, "" } });
         With(m, build, words, "SHPawnWaterEffect", anything,
              "real: CurrentDepth ActorHeight WaterHeight WaterHeight2 WaterBlendStrength WaterBlendStrength2 MaxWaterBlendStrength WetSpeedFactor DrySpeedFactor DeltaTimeWatering materialWaterHeight materialWaterHeight2 "
              "materialWaterBlendStrength materialWaterBlendStrength2 LinearColor: WaterColor",
-             { { "UpdateWaterEffect", "real: Depth DeltaTime", yes }, { "UpdateWaterEffectAndColor", "real: Depth DeltaTime LinearColor: Color", yes } });
-        With(m, build, words, "SHPawnDitherEffect", anything, "real: DitherStrength TransitionTime TresholdDistance things: Materials flag: bIsEnabled", { { "UpdateDistanceBasedDithering", frame, yes } });
+             { { "UpdateWaterEffect", "real: Depth DeltaTime", yes }, { "UpdateWaterEffectAndColor", "real: Depth DeltaTime LinearColor: Color", yes }, { "SetMaterialParameters", "real: High Strong High2 Strong2", "" }, { "GetCompositeWetCoeficient", "", "real: ReturnValue" } });
+        With(m, build, words, "SHPawnDitherEffect", anything, "real: DitherStrength TransitionTime TresholdDistance things: Materials flag: bIsEnabled", { { "UpdateDistanceBasedDithering", frame, yes }, { "Init", "", "" }, { "SetEnabled", "flag: On real: Strong", "" } });
         With(m, build, words, "SHPawnHitEffectBase", anything, "real: LastPlayersHealth flag: bRenderHalfFrameRateSwitch DataInitialized", { { "UpdateHitEffect", "", "" } });
         words.Structure("Two", "real: X Y"), words.Structure("Four", "real: R G B A"), words.Structure("Picture", "one: Resource");
         With(m, build, words, "Crosshair", anything, "flag: bDirty bVisible name: CrossInfoName Two: CrossLocation CrossScaleMult Four: CrossColorMult Picture: CrossInfo",
@@ -612,6 +614,11 @@ int main()
             Expect(real(water, u"WaterHeight") == 0 && real(water, u"WaterBlendStrength") == 0.0f + real(water, u"materialWaterBlendStrength") && Near(real(water, u"WaterBlendStrength2"), 0.188889f) && Near(real(water, u"WaterHeight2"), 0.49f), "until nothing is left");
             real(water, u"WaterHeight") = -1, wade(0, 0.1f);
             Expect(real(water, u"WaterHeight") == 0 && call(water, u"UpdateWaterEffectAndColor", false, 0.0f, 0.1f, FourNumbers{ 1, 2, 3, 4 }) && shown_colour(paint, u"codeWaterColor") == FourNumbers{ 1, 2, 3, 4 }, "in the water's colour");
+            run(water, u"SetMaterialParameters", 0.1f, 0.2f, 0.3f, 0.4f), real(water, u"WaterBlendStrength") = 0.6f, real(water, u"WaterBlendStrength2") = 0.7f;
+            const float second = call(water, u"GetCompositeWetCoeficient", 0.0f);
+            real(water, u"WaterBlendStrength2") = 0.5f;
+            Expect(shown(paint, u"WaterHeight") == 0.1f && shown(paint, u"WaterBlendStrength") == 0.2f && shown(below, u"WaterHeight2") == 0.3f && shown(below, u"WaterBlendStrength2") == 0.4f && second == 0.7f && call(water, u"GetCompositeWetCoeficient", 0.0f) == 0.6f,
+                   "and how wet somebody is where they are wettest");
 
             ScriptObject &shower = make(u"SHGame.SHPawnShowerEffect"), &area = make(u"SHGame.SHShowerVolume");
             const auto rain = [&](float seconds) { run(shower, u"UpdateMaterialsOnAssociatedActors", seconds); };
@@ -661,7 +668,12 @@ int main()
             const auto close = [&](Vector from) { return eye = from, strength() = 0.5f, fade(), strength() == 0.75f; };
             Expect(close({ 30, 40, 149.8f }) && !close({ 30, 40, 150.2f }) && !close({ 60, 80.1f, 99.8f }) && close({ 0, 99.8f, 0 }) && close({ 99.8f, 0, 20 }) && !close({ 0, 100, 0 }), "how close that is");
             put(dither, u"Materials", nullptr);
-            Expect(fails(fade, "without a material"), "all materials are there"), clear(dither, u"Materials"), in(game, u"SHSpecialEffects") = nullptr;
+            Expect(fails(fade, "without a material"), "all materials are there"), clear(dither, u"Materials"), put(dither, u"Materials", &own);
+            run(dither, u"SetEnabled", true, 3.0f);
+            const bool sets = yes(dither, u"bIsEnabled") && strength() == 1 && shown(paint, u"codeDitherStrength") == 1;
+            run(dither, u"SetEnabled", false, -3.0f);
+            Expect(sets && !yes(dither, u"bIsEnabled") && strength() == 0 && shown(paint, u"codeDitherStrength") == 0, "or as scripts say"), strength() = 0.5f, run(dither, u"Init");
+            Expect(count(dither, u"Materials") == 0 && shown(paint, u"codeDitherStrength") == 0.5f, "it begins without materials"), run(dither, u"SetEnabled", true, 0.0f), in(game, u"SHSpecialEffects") = nullptr;
             Expect(fails(fade, "without its effects"), "and the effects"), in(game, u"SHSpecialEffects") = &effects;
 
             ScriptObject &hat = make(u"Engine.SkeletalMeshComponent"), &felt = make(u"Engine.MaterialInstanceConstant");
@@ -915,8 +927,42 @@ int main()
                 return count(paint, u"ScalarParameterValues") ? at(paint, u"ScalarParameterValues", 0).Get<float>(u"ParameterValue") : 0.0f;
             };
             Expect(gone(0) == 0 && gone(10) == 0 && gone(12) == 0.25f && gone(16) == 0.75f && yes(above, u"bUseDitherAndDissolveShaderChunk"), "a dead monster dissolves");
+            struct Cloud
+            {
+                ScriptObject* who = nullptr;
+                Vector where;
+                Rotator turned;
+            };
+            std::vector<Cloud> clouds;
+            machine.Register(u"SHGame.SHMonsterDissolveEffect.SpawnDissolveCloudEmitter", [&](NativeCall& c) { clouds.push_back({ c.Get<ScriptObject*>(0), c.Get<Vector>(1), c.Get<Rotator>(2) }); });
+            in(dissolves, u"Outer") = &above, yes(dissolves, u"bShouldSpawnCloud") = true, vector(above, u"Location") = { 7, 8, 9 }, turned(above, u"Rotation") = { 0, 300, 0 }, gone(10), gone(12), gone(14);
+            Expect(clouds.size() == 1 && clouds[0].who == &above && clouds[0].where == Vector{ 7, 8, 9 } && clouds[0].turned == Rotator{ 0, 300, 0 } && yes(dissolves, u"CloudSpawned"), "in one cloud, where it is");
+            yes(dissolves, u"CloudSpawned") = false, byte(above, u"Physics") = 10, byte(above, u"Role") = 0, gone(12); // so that only this is done with it
+            const bool whole_body = clouds.size() == 2 && clouds[1].where == Vector{ 7, 8, 9 };
+            yes(dissolves, u"CloudSpawned") = false, in(dissolves, u"Outer") = &info;
+            Expect(whole_body && refuses(u"DissolveEffect", &dissolves, "nobody who dissolves"), "also if it lies there as a solid body without bones that move"), byte(above, u"Physics") = 0, byte(above, u"Role") = 3, yes(dissolves, u"CloudSpawned") = true;
             clear(dissolves, u"MatList"), put(dissolves, u"MatList", nullptr);
             Expect(refuses(u"DissolveEffect", &dissolves, "nothing to dissolve"), "if it has something to dissolve");
+
+            // Bits that fall from a miner who storms ahead
+            ScriptObject &miner = make(u"SHGame.SHPawnMinerBase"), &caster = make(u"SHGame.DebrisCaster");
+            in(miner, u"Mesh") = &shape, in(miner, u"LightEnvironment") = &lit, in(miner, u"ShowerEffect") = &shower, in(miner, u"WaterEffect") = &water, in(miner, u"Controller") = &own, yes(miner, u"m_DoNotTick") = true;
+            const Members often = Inside(machine, miner, u"m_DebrisFrequency");
+            often.Get<float>(u"First") = 0.25f, often.Get<int32_t>(u"Times") = 3, real(caster, u"m_TimeToCast") = -1;
+            const auto casts_in = [&](const Vector& way, bool storms) {
+                vector(miner, u"MoveVelocity") = way, Inside(machine, miner, u"m_PawnState").Get<int32_t>(u"Low") = storms ? 1 << 22 : 0;
+                run(miner, u"PawnSpecificTick", 0.1f);
+                return real(caster, u"m_TimeToCast");
+            };
+            casts_in({ 100, 0, 0 }, true), in(miner, u"m_DebrisCaster") = &caster;
+            const bool off = casts_in({ 100, 0, 0 }, true) == -1;
+            yes(caster, u"m_IsEnabled") = true;
+            Expect(off && casts_in({}, true) == -1 && casts_in({ 100, 0, 0 }, false) == -1 && !yes(caster, u"m_LoopInProgress") && casts_in({ 100, 0, 0 }, true) == 0.25f && yes(caster, u"m_LoopInProgress") && Inside(machine, caster, u"m_LoopData").Get<int32_t>(u"Times") == 3,
+                   "bits fall from a miner who storms ahead");
+            real(caster, u"m_TimeToCast") = 0.1f;
+            const bool goes = casts_in({ 0, 50, 0 }, true) == 0.1f, stands = casts_in({}, true) == -1;
+            real(caster, u"m_TimeToCast") = 0.1f;
+            Expect(goes && stands && casts_in({ 0, 50, 0 }, false) == -1, "until they stand or walk");
         }
 
         // Noises

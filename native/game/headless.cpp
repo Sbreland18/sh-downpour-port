@@ -208,6 +208,11 @@ int main(int count, char** given)
             if (now != map_now)
                 say("turn " + std::to_string(turn) + ": the map " + Native::PlainText(now)), map_now = now;
         };
+        bool film_shows = false;
+        const auto film = [&] {
+            if (const bool now = game->Films().Shows(); now != film_shows)
+                say("turn " + std::to_string(turn) + (now ? ": a film over the whole screen" : ": no film over the screen any more")), film_shows = now;
+        };
         const auto person = [&] {
             Native::ScriptMachine& m = game->Machine();
             const Native::ScriptArray& players = Native::Field<Native::ScriptArray>(m, *game->State().engine, u"GamePlayers");
@@ -305,7 +310,7 @@ int main(int count, char** given)
                 roam(), where();
             if (player && stirs > 0 && turn > plays_from && turn % stirs == 0 && !in_film()) // no level goes while a film in it has the player
                 stir();
-            game->Turn(1.0f / 30), sounds.Go(1.0f / 30), warnings(), look();
+            game->Turn(1.0f / 30), game->Films().Go(1.0f / 30), film(), sounds.Go(1.0f / 30), warnings(), look();
             if (player && turn >= plays_from && turn % 300 == 0)
                 where();
         }

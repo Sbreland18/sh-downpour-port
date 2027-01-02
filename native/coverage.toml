@@ -3943,7 +3943,6 @@ functions = [
 [[subsystem]]
 name = "Loading screens"
 state = "partial"
-# Not yet: what plays the films (EngineState.loading_films is left to whoever does that).
 files = ["engine/loading_screens.cpp"]
 test = "native_loading_screens"
 functions = ["82579D78", "82A073C0", "82A074C0", "82A0AD58", "82AE5538", "82AE5610", "82A0AE10", "82A0AF88"]
@@ -6076,4 +6075,23 @@ test = "native_mind_acts"
 functions = [
     "82B8CEE8", "8276AD50", "82B84778", "8288E590", "8288ED68", "828D4E30", "828DD4D0", "82BF9CD0", "825AB268", "82520658", "8269FD88", "825421D8",
     "829E2810", "8295E530", "82C755B8", "827984D8", "82798680", "827172F8", "8277D2E8",
+]
+
+[[subsystem]]
+# The group "loading-hints" of the comparison: 1,000 random cases on each of three saves.
+name = "Hints on the loading screen"
+state = "verified"
+files = ["engine/loading_hints.cpp"]
+test = "native_loading_hints"
+functions = ["82B63DB8", "82B639E8", "82A3BE80", "82B64128", "82B63F28", "82B64258"]
+
+[[subsystem]]
+# Not compared with the original one by one. Videos ("mov://") are not played yet.
+name = "Films over the whole screen"
+state = "written"
+files = ["engine/full_screen_films.cpp", "engine/loading_hints.cpp", "show/loading_picture.cpp", "engine/loading.cpp"]
+test = "native_loading_hints"
+functions = [
+    "82A08370", "82A08830", "82A08AD8", "82A08CE0", "82A08F20", "82A09480", "82A09C20", "82A0A038", "82A0ACC0", "82A3BA78", "82B638C0",
+    "82C23FC0",
 ]

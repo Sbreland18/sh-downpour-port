@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
 
 namespace
 {
@@ -43,9 +44,9 @@ namespace
             own.push_back(Of(name, place));
         for (const char* name : { "bStatic", "bHidden", "bDeleteMe", "bNoDelete", "bNetDirty", "bMovable", "bWorldGeometry", "bHardAttach", "bIgnoreBaseRotation", "bCollideActors", "bCollideWorld", "bCollideWhenPlacing", "bBlockActors", "bNoEncroachCheck",
                  "bCollideAsEncroacher", "bIgnoreEncroachers", "bPushedByEncroachers", "bJustTeleported", "bPendingDelete", "bIsMoving", "bTickIsDisabled", "bShadowParented", "bAlwaysEncroachCheck", "bForceNetUpdate", "bStationary", "bProjTarget",
-                 "bCollideComplex", "bMoveIgnoresDestruction", "bForceOctreeSNFilter", "bComponentOutsideWorld", "bIgnoreRigidBodyPawns", "bTearOff" })
+                 "bCollideComplex", "bMoveIgnoresDestruction", "bForceOctreeSNFilter", "bComponentOutsideWorld", "bIgnoreRigidBodyPawns", "bTearOff", "bBounce" })
             own.push_back(Flag(name));
-        own.insert(own.end(), { Named("BaseBoneName"), Of("Rotation", turns), Of("RelativeRotation", turns), Byte("Physics"), Byte("RemoteRole"), Byte("Role"), Byte("CollisionType"), Byte("ReplicatedCollisionType"), Flag("BlockRigidBody"), Real("DrawScale"), Real("LastRenderTime") });
+        own.insert(own.end(), { Named("BaseBoneName"), Of("Rotation", turns), Of("RelativeRotation", turns), Of("RotationRate", turns), Byte("Physics"), Byte("RemoteRole"), Byte("Role"), Byte("CollisionType"), Byte("ReplicatedCollisionType"), Flag("BlockRigidBody"), Real("DrawScale"), Real("LastRenderTime") });
 
         const int32_t note = build.Add(object, "Note", 0, kDefined | kNative, { { "What", "NameProperty", kParameter }, { "Who", "ObjectProperty", kParameter, root } }, nullptr).object;
         const int32_t turn_to = build.Add(object, "TurnTo", 0, kDefined | kNative, { { "To", "StructProperty", kParameter, turns } }, nullptr).object;
@@ -79,7 +80,7 @@ namespace
         };
         using Functions = std::vector<std::pair<const char*, int32_t>>;
         t.Class("WorldInfo", object, { Byte("NetMode"), Real("TimeSeconds"), Flag("bBegunPlay") });
-        t.Class("Trigger", object, {});
+        t.Class("Trigger", object, {}), t.Class("Projectile", object, {}), t.Class("KActorFromStatic", object, {});
         more("Stubborn", object, {}, [&](int32_t cls) { return Functions{ heard(cls, "EncroachingOn", { who }, 0, 1) }; }); // it lets nobody be where it goes
         t.Class("Pawn", object, { One("Controller", root), One("Mesh", root), One("CylinderComponent", root), One("HeadVolume", root), One("PhysicsPushBody", root), Real("BaseEyeHeight"), Flag("bForceFloorCheck"), Flag("bCrawler") });
         const int32_t controller = more("Controller", object, { One("Pawn", root), Of("OldBasedRotation", turns) }, [&](int32_t cls) {
@@ -154,7 +155,12 @@ int main()
             ScriptObject* who;
         };
         std::vector<Heard> heard;
-        machine.Register(u"Engine.Actor.Note", [&](NativeCall& call) { heard.push_back({ call.self, std::u16string(world.Names().Text(call.Get<ScriptName>(0).index)), call.Get<ScriptObject*>(1) }); });
+        std::function<void(const Heard&)> answers; // what a script would do when it hears something
+        machine.Register(u"Engine.Actor.Note", [&](NativeCall& call) {
+            heard.push_back({ call.self, std::u16string(world.Names().Text(call.Get<ScriptName>(0).index)), call.Get<ScriptObject*>(1) });
+            if (answers)
+                answers(Heard(heard.back()));
+        });
         machine.Register(u"Engine.Actor.TurnTo", [&](NativeCall& call) { turned(*call.self) = call.Get<Rotator>(0); });
         const auto told = [&](ScriptObject& by, const char16_t* what, ScriptObject* who) {
             int n = 0;
@@ -225,6 +231,60 @@ int main()
             Expect(!MoveActor(machine, p->state, man, { 10, 0, 0 }, {}, 0, hit) && Near(at(man).x, before.x + 300), "a fixed thing does not go");
             yes(man, u"bStatic") = false, yes(man, u"bDeleteMe") = true;
             Expect(!MoveActor(machine, p->state, man, { 10, 0, 0 }, {}, 0, hit), "one that is gone does not go");
+        }
+
+        // Flying
+        {
+            constexpr uint8_t kFalling = 2, kProjectile = 6;
+            auto p = place();
+            ScriptObject &ball = thing(*p, u"Engine.Actor", { 0, 0, 0 }, 10, 10), &pillar = thing(*p, u"Engine.Actor", { 100, 0, 0 }, 30, 100), &other = thing(*p, u"Engine.Actor", { -100, 0, 0 }, 30, 100);
+            Vector &speed = vector(ball, u"Velocity"), &push = vector(ball, u"Acceleration");
+            const auto flies = [&](const Vector& from, const Vector& by, float seconds) { at(ball) = from, speed = by, heard.clear(), FollowActor(machine, p->state, ball), PerformPhysics(machine, p->state, ball, seconds); };
+            physics(ball) = kProjectile, push = { 0, 0, 10 };
+            flies({}, {}, 0.5f);
+            Expect(speed == Vector{ 0, 0, 5 } && Near(at(ball), { 0, 0, 2.5f }), "a thing flies faster and faster");
+            flies({}, { 0, 8, 6 }, 0.5f);
+            const float all = std::sqrt(64.0f + 121.0f);
+            Expect(Near(speed, { 0, 80 / all, 110 / all }) && Near(at(ball), { 0, 40 / all, 55 / all }), "as fast as it is pushed at most");
+            push = {}, flies({}, { 200, 0, 0 }, 0.5f);
+            Expect(at(ball).x > 55 && at(ball).x < 60.01f && told(ball, u"HitWall", &pillar) == 1 && speed.x == 200, "it hears what it flew into");
+            const auto bounces = [&](const Heard& h) {
+                if (h.by == &ball && h.what == u"HitWall")
+                    speed.x = -speed.x;
+            };
+            yes(ball, u"bBounce") = true, answers = bounces, flies({}, { 200, 0, 0 }, 0.5f);
+            Expect(at(ball).x > 15 && at(ball).x < 21 && speed.x == -200 && told(ball, u"HitWall", &pillar) == 1, "and flies on from there if it bounces");
+            flies({}, { 1000, 0, 0 }, 1);
+            Expect(told(ball, u"HitWall", &pillar) == 2 && told(ball, u"HitWall", &other) == 1 && at(ball).x > 55, "three times in one turn at most");
+            answers = [&](const Heard& h) { yes(*h.by, u"bDeleteMe") = h.what == u"HitWall"; }, turned(ball) = {}, Field<Rotator>(machine, ball, u"RotationRate") = { 0, 1000, 0 }, flies({}, { 200, 0, 0 }, 0.5f);
+            Expect(told(ball, u"HitWall", &pillar) == 1 && at(ball).x > 55 && turned(ball).yaw == 0, "one that is gone then does nothing more");
+            yes(ball, u"bDeleteMe") = false, answers = nullptr, flies({}, { 0, 10, 0 }, 0.5f);
+            Expect(turned(ball).yaw == 500 && Near(at(ball), { 0, 5, 0 }), "it turns while it flies");
+            answers = [&](const Heard&) { physics(ball) = kFalling; };
+            Expect(refused([&] { flies({}, { 200, 0, 0 }, 0.5f); }), "one that falls after that is not written, and says so");
+            ScriptObject& shot = thing(*p, u"Engine.Projectile", { 0, 500, 0 }, 1, 1);
+            physics(shot) = kProjectile, answers = nullptr;
+            Expect(refused([&] { PerformPhysics(machine, p->state, shot, 0.1f); }), "nor is the flight of a shot");
+            physics(shot) = 12;
+            Expect(refused([&] { PerformPhysics(machine, p->state, shot, 0.1f); }), "nor other ways to move");
+            ScriptObject& plank = thing(*p, u"Engine.KActorFromStatic", { 0, -200, 0 }, 10, 10);
+            thing(*p, u"Engine.Actor", { 100, -200, 0 }, 10, 10);
+            LineHit hit;
+            Expect(refused([&] { MoveActor(machine, p->state, plank, { 100, 0, 0 }, {}, 0, hit); }), "nor a thing that comes loose when something hits it");
+        }
+
+        // Between two walls
+        {
+            const auto goes_on = [](const Vector& way, const Vector& second, const Vector& first) {
+                Vector now = way;
+                AlongTwoWalls(way, now, second, first, 0.25f);
+                return now;
+            };
+            const float half = std::sqrt(0.5f);
+            Expect(Near(goes_on({ 4, 0, 4 }, { -1, 0, 0 }, { -half, half, 0 }), { 0, 0, 3 }), "along the second wall, if the two face the same side");
+            Expect(goes_on({ 4, 0, 0 }, { -1, 0, 0 }, { -half, half, 0 }) == Vector{}, "nowhere, if that leads no further");
+            Expect(Near(goes_on({ 4, 4, 8 }, { -1, 0, 0 }, { 0, -1, 0 }), { 0, 0, 6 }) && Near(goes_on({ 4, 4, -8 }, { -1, 0, 0 }, { 0, -1, 0 }), { 0, 0, -6 }), "along the edge in their corner");
+            Expect(Near(goes_on({ 4, 4, 8 }, { -half, 0, half }, { half, 0, -half }), {}), "but there is none between walls that face each other");
         }
 
         // Running into others

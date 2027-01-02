@@ -16,7 +16,7 @@
 
 namespace Native
 {
-    namespace Flash { class Playback; struct Movie; struct Value; }
+    namespace Flash { class Playback; struct Host; struct Movie; struct Value; }
 
     // One that is loaded, as the original's engine keeps it beside the player
     struct InterfaceFilm
@@ -71,6 +71,10 @@ namespace Native
     };
     InterfaceFilms& FilmsOf(EngineState& state); // 829826C0: made when they are first asked for
     std::u16string FilmLetters(ScriptMachine& m);                                       // the film with the letters for all others, by the texts
+    std::shared_ptr<const Flash::Movie> FilmFile(ScriptMachine& m, EngineState& state, ScriptObject* info); // of a GFxUI.GFxMovieInfo; null if it has none
+    // Another film by the name of its file, which one of them has in it: the one next to it, or any that is called so. `whose`: its object
+    std::shared_ptr<const Flash::Movie> OtherFilmFile(ScriptMachine& m, EngineState& state, const std::u16string& file, const std::shared_ptr<const Flash::Movie>& by, ScriptObject** whose = nullptr);
+    Flash::Host HostOfFilms(ScriptMachine& m, EngineState& state); // what all films have: each other, letters, and random numbers
     Flash::Playback& PlaybackOf(ScriptMachine& m, EngineState& state, const std::shared_ptr<InterfaceFilm>& film);
 
     bool StartMovie(ScriptMachine& m, EngineState& state, ScriptObject& player, bool paused);  // 8298FB28, 829A62F0 and 82A38170, by the player's class; whether it runs

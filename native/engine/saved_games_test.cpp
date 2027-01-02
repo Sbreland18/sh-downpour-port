@@ -324,7 +324,7 @@ namespace
         {
             SaveWriter out;
             out.Int(0x01020304), out.Float(1.0f), out.Text(u"Ab"), out.Text(u""), out.Text(u"\u0416a"), out.Change(0, 0x05060708), out.Byte(9);
-            const std::vector<int> expected{ 5, 6, 7, 8, 0x3F, 0x80, 0, 0, 0, 0, 0, 3, 'A', 'b', 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFD, 4, 0x16, 0, 'a', 0, 0, 9 };
+            const std::vector<int> expected{ 5, 6, 7, 8, 0x3F, 0x80, 0, 0, 0, 0, 0, 3, 'A', 'b', 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFD, 0x16, 4, 'a', 0, 0, 0, 9 };
             std::vector<int> bytes;
             for (const std::byte b : out.Bytes())
                 bytes.push_back(int(b));

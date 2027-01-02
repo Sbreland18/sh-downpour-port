@@ -9,6 +9,7 @@
 // Nothing comes from the speakers with --turns. --sound writes what they would get; --loud: how loud it has to be at least once, where 1 is as loud as it gets, or it fails.
 #include "game.h"
 #include "interface_films.h"
+#include "loading_picture.h"
 #include "picture_files.h"
 #include "saved_files.h"
 #include "scene_renderer.h"
@@ -30,6 +31,7 @@
 #include <iterator>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -185,9 +187,6 @@ namespace
         if (!w.saves.empty())
             game.saved_games = kept = ReadSavedFiles(w.saves);
         game.Start();
-        std::u16string error;
-        if (!game.GoToMap(w.map, error))
-            return std::printf("no map: %s\n", PlainText(error).c_str()), 1;
         ScriptMachine& m = game.Machine();
         Scene::WaitingRipples ripples;
         game.State().ripple = [&](ScriptObject& surface, Water& water) { ripples.Move(m, surface, water); };
@@ -205,15 +204,22 @@ namespace
         int pixel_width = 0, pixel_height = 0;
         SDL_GetWindowSizeInPixels(window.window, &pixel_width, &pixel_height);
         uint32_t width = 0, height = 0; // of the picture
-        Scene::View view;
-        Times times;
-        double before = Now();
-        for (int turn = 0; !by_itself || turn < w.turns; turn++)
-        {
+        const auto fit = [&] {
+            if (int x = 0, y = 0; SDL_GetWindowSizeInPixels(window.window, &x, &y) && x > 0 && y > 0 && (x != pixel_width || y != pixel_height))
+            {
+                pixel_width = x, pixel_height = y;
+                if (!window.device->Resize(uint32_t(x), uint32_t(y)))
+                    throw std::runtime_error("the window's new size cannot be used");
+            }
+            // As large as the window lets a picture of this shape be
+            width = uint32_t(std::min(pixel_width, pixel_height * 16 / 9)), height = uint32_t(std::min(pixel_height, pixel_width * 9 / 16));
+        };
+        bool leaves = false;
+        const auto hear = [&] {
             for (SDL_Event event; SDL_PollEvent(&event);)
             {
                 if (event.type == SDL_EVENT_QUIT)
-                    return 0;
+                    leaves = true;
                 if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT) && !event.key.repeat)
                     SDL_SetWindowFullscreen(window.window, !(SDL_GetWindowFlags(window.window) & SDL_WINDOW_FULLSCREEN));
                 if (!by_itself && (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_FOCUS_LOST))
@@ -223,12 +229,59 @@ namespace
                 if (input)
                     input->Hear(event);
             }
-            if (int x = 0, y = 0; SDL_GetWindowSizeInPixels(window.window, &x, &y) && x > 0 && y > 0 && (x != pixel_width || y != pixel_height))
-            {
-                pixel_width = x, pixel_height = y;
-                if (!window.device->Resize(uint32_t(x), uint32_t(y)))
-                    return std::puts("the window's new size cannot be used"), 1;
-            }
+        };
+        Show::LoadingPicture loading(*window.device, game.Films(), [&](const std::u16string& path) { return renderer.PictureNamed(path); });
+        double film_time = Now();
+        const auto film_goes_on = [&] {
+            const double now = Now();
+            game.Films().Go(by_itself ? 1.0f / 30 : std::min(float(now - film_time), 0.25f)), film_time = now;
+        };
+        const auto draw_film = [&]() -> Rhi::Texture* {
+            Rhi::Texture* const picture = loading.Draw(width, height);
+            if (!loading.Error().empty())
+                throw std::runtime_error("the film while loading is not drawn: " + loading.Error());
+            return picture;
+        };
+        // What may take long is done beside the window, which shows the film of it meanwhile and doesn't stop
+        Show::Helper helper;
+        int meanwhile = 0; // so many pictures
+        const auto beside = [&](const std::function<void()>& what) {
+            if (by_itself)
+                return what();
+            helper.Begin(what);
+            for (const double start = Now(); !helper.Done(0.01f);)
+                if (Now() - start > 0.05)
+                {
+                    hear();
+                    if (leaves)
+                        SDL_HideWindow(window.window);
+                    fit(), film_goes_on();
+                    if (Rhi::Texture* const picture = draw_film(); picture && !window.device->EndFrame(picture, w.waits ? 1 : 0))
+                        throw std::runtime_error("the picture could not be shown");
+                    else if (picture)
+                        meanwhile++;
+                }
+            if (w.times && meanwhile > 0)
+                std::printf("%d pictures of a film while something was loaded\n", std::exchange(meanwhile, 0)), std::fflush(stdout);
+        };
+        fit();
+        {
+            std::u16string error;
+            bool there = false;
+            beside([&] { there = game.GoToMap(w.map, error); });
+            if (!there)
+                return std::printf("no map: %s\n", PlainText(error).c_str()), 1;
+        }
+        Scene::View view;
+        Rhi::Texture* shown = nullptr;
+        Times times;
+        double before = Now();
+        for (int turn = 0; !by_itself || turn < w.turns; turn++)
+        {
+            hear();
+            if (leaves)
+                return 0;
+            fit();
             const double start = Now();
             float seconds = 1.0f / 30;
             if (by_itself)
@@ -251,7 +304,8 @@ namespace
                 game.pads = input->Held(window.window, float(start - before));
             }
             before = start;
-            game.Turn(seconds);
+            beside([&] { game.Turn(seconds); });
+            film_goes_on();
             if (by_itself)
                 record.Go(seconds);
             if (!w.saves.empty() && !WriteSavedFiles(w.saves, game.saved_games, kept))
@@ -259,23 +313,24 @@ namespace
             const double turned = Now();
             if (const auto seen = Scene::ViewOfPlayer(m, game.State())) // otherwise from where it was
                 view = *seen;
-            // As large as the window lets a picture of this shape be
-            width = uint32_t(std::min(pixel_width, pixel_height * 16 / 9)), height = uint32_t(std::min(pixel_height, pixel_width * 9 / 16));
-            if (!renderer.Draw(view, width, height) || !renderer.DrawFilms())
+            shown = draw_film(); // 82A08370: the scene isn't drawn under it
+            if (!shown && (!renderer.Draw(view, width, height) || !renderer.DrawFilms()))
                 return std::printf("not drawn in turn %d: %s\n", turn, renderer.Error().c_str()), 1;
+            if (!shown)
+                shown = renderer.Picture();
             if (by_itself && turn + 1 == w.turns)
                 break;
             if (w.each > 0 && turn > 0 && turn % w.each == 0 && !w.picture.empty())
-                if (std::vector<uint8_t> now; !window.device->ReadTexture(*renderer.Picture(), now) || !WritePicture(w.picture + "." + std::to_string(turn), now, width, height))
+                if (std::vector<uint8_t> now; !window.device->ReadTexture(*shown, now) || !WritePicture(w.picture + "." + std::to_string(turn), now, width, height))
                     return std::puts("a picture cannot be written"), 1;
             const double drawn = Now();
-            if (!window.device->EndFrame(renderer.Picture(), !by_itself && w.waits ? 1 : 0))
+            if (!window.device->EndFrame(shown, !by_itself && w.waits ? 1 : 0))
                 return std::puts("the picture could not be shown"), 1;
             if (w.times)
                 times.Add(turned - start, drawn - turned);
         }
         std::vector<uint8_t> rgba;
-        if (!window.device->ReadTexture(*renderer.Picture(), rgba))
+        if (!window.device->ReadTexture(*shown, rgba))
             return std::puts("the picture cannot be read"), 1;
         std::set<uint32_t> colors;
         for (size_t i = 0; i < rgba.size(); i += 4)

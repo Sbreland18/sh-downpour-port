@@ -67,6 +67,7 @@ namespace Native::Scene
             uint32_t components = 0, parts = 0, triangles = 0, particles = 0, left_out = 0;
         };
         const Count& Counted() const { return m_count; }
+        Show::FilmRenderer::Found PictureNamed(const std::u16string& path); // an Engine.Texture2D of the game, for what is drawn beside the scene
         bool DrawFilms(); // over Picture(), after Draw: the films of the interface that are open, and the picture that the others are painted on
         void Ripples(WaitingRipples& waiting) { m_waiting = &waiting; } // water has none without it
 

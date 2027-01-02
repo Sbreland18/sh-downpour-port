@@ -9,6 +9,14 @@ namespace Native
 {
     using namespace Steps;
 
+    void EndLoadingScreen(ScriptMachine& m, EngineState& state) // as 825C2EB8 and 82A62190 end
+    {
+        const SettingsFiles* const settings = m.World().Settings();
+        const SettingsSection* const about = settings ? settings->Find(SettingsFiles::FileFor(u"Engine"), u"FullScreenMovie") : nullptr;
+        if (state.loading_films.break_off && about && SettingsFiles::IsOn(about->Find(u"bShouldStopMovieAtEndOfLoadMap")))
+            state.loading_films.break_off();
+    }
+
     void EndFilm(ScriptMachine& m, EngineState& state, float after, bool to_the_end, bool at_once)
     {
         const bool plays = state.loading_films.stop && state.loading_films.stop(after, to_the_end, at_once);

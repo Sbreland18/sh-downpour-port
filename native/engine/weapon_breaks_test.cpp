@@ -619,9 +619,71 @@ namespace
             Expect(asks, "and will be in the hand at once");
         }
 
+        // ---- Out of a saved game ----
+
+        void Saved()
+        {
+            Fighter f = fighter();
+            Holder& h = f.h;
+            EngineState& state = f.p().state;
+            ScriptObject &skin = shape_with({}), &shells = make(u"SHGame.AmmoDefinition"), &kit = make(u"SHGame.MedikitDefinition"), &data = make(u"SHGame.SHInventoryManagerSaveData"), &held = make(u"SHGame.SHInventoryControllerSaveData");
+            count(shells, u"m_ShellsNum") = 12, count(kit, u"m_ModHealth") = 50;
+            const auto saves = [&](const char16_t* cls, const char16_t* id, ScriptObject* specific, int32_t number, int32_t amount) {
+                const auto [definition, spec] = complete(id, skin);
+                const Members one = more(data, u"m_Slots");
+                one.Get<ScriptObject*>(u"m_Class") = kind(cls), one.Get<std::u16string>(u"m_ResCommon") = PathOf(machine, definition), one.Get<int32_t>(u"m_Flags") = 8;
+                if (ScriptObject* const of = specific == &data ? spec : specific)
+                    one.Get<std::u16string>(u"m_ResSpecific") = PathOf(machine, of);
+                one.Get<int32_t>(u"m_ItemData") = number, one.Get<int32_t>(u"m_Amount") = amount, one.Get<bool>(u"m_Enabled") = true;
+                return one;
+            };
+            saves(u"SHGame.SHInventory_Ammo", u"shells", &shells, 0, 7);
+            saves(u"SHGame.SHInventory_Medikit", u"kit", &kit, 0, 2);
+            saves(u"SHGame.SHInventory_Puzzle", u"key", nullptr, 0, 1);
+            saves(u"SHGame.SHInventory_Map", u"map", nullptr, 0, 1); // nobody carries it around
+            saves(u"SHGame.SHInventory_Weapon", u"gun", &data, 3, 1);
+            saves(u"SHGame.SHInventory_Gadget", u"watch", nullptr, 0, 1);
+            saves(u"SHGame.SHInventory_Puzzle", u"lost", nullptr, 0, 1).Get<std::u16string>(u"m_ResCommon") = u"Nothing.Like.That";
+            saves(u"SHGame.SHInventory_Puzzle", u"gone", nullptr, 0, 1).Get<std::u16string>(u"m_ResSpecific") = u"Nothing.Like.That";
+            count(data, u"m_Hidden") = 3;
+            const auto item = [&](int32_t i) -> ScriptObject& { return *slot(h, i).Get<ScriptObject*>(u"m_Item"); };
+            const auto is = [&](int32_t i, const char16_t* cls, int32_t amount) { return item(i).type->id == program.Find(cls) && slot(h, i).Get<int32_t>(u"m_Amount") == amount && count(item(i), u"m_Flags") == 8 && in(item(i), u"m_Owner") == f.p().person; };
+
+            yes(*h.bag, u"m_Sorted") = true, in(*h.bag, u"m_Hidden") = f.axe;
+            FillBag(machine, state, *h.bag, nullptr);
+            Expect(slots(h) == 0 && !in(*h.bag, u"m_Hidden") && yes(*h.bag, u"m_Sorted"), "without a saved bag it is empty");
+            FillBag(machine, state, *h.bag, &held);
+            const bool still_empty = slots(h) == 0;
+            FillBag(machine, state, *h.bag, &data);
+            Expect(still_empty && slots(h) == 5 && !yes(*h.bag, u"m_Sorted"), "what is known comes back into the bag");
+            if (slots(h) != 5)
+                return;
+            Expect(is(0, u"SHGame.SHInventory_Ammo", 7) && in(item(0), u"m_AmmoDef") == &shells && is(1, u"SHGame.SHInventory_Medikit", 2) && in(item(1), u"m_MedikitDef") == &kit && is(2, u"SHGame.SHInventory_Puzzle", 1), "cartridges, medicine and a key");
+            Expect(is(3, u"SHGame.SHInventory_Weapon", 1) && count(item(3), u"m_Ammo") == 6 && in(*h.bag, u"m_Hidden") == &item(3), "a weapon, which is put away for now");
+            Expect(is(4, u"SHGame.SHInventory_Gadget", 1) && yes(item(4), u"m_Enabled"), "and something that is on");
+            ScriptObject& spec = *in(item(3), u"m_WeaponSpec");
+            Inside(machine, *Inside(machine, spec, u"m_10Basic").Get<ScriptObject*>(u"m_Definition"), u"m_XFire").Get<bool>(u"m_Allowed") = true;
+            count(data, u"m_Hidden") = 9, FillBag(machine, state, *h.bag, &data);
+            Expect(slots(h) == 5 && count(item(3), u"m_Ammo") == 3 && !in(*h.bag, u"m_Hidden"), "a gun has as many cartridges as before");
+
+            // The hands
+            const auto asked = [&] { return list(*f.p().person, u"m_NewActions").count; };
+            const int32_t before = asked();
+            hand(h, 0).Get<ScriptObject*>(u"m_Item") = hand(h, 0).Get<ScriptObject*>(u"m_Weapon") = &item(3);
+            FillHands(machine, state, *h.hands, nullptr), FillHands(machine, state, *h.hands, &data);
+            const bool kept = hand(h, 0).Get<ScriptObject*>(u"m_Item") == &item(3);
+            ResizeArray(ElementOf(machine, held, u"m_ItemID"), list(held, u"m_ItemID"), 3);
+            std::u16string* const ids = reinterpret_cast<std::u16string*>(list(held, u"m_ItemID").data);
+            ids[0] = u"GUN", ids[2] = u"nowhere";
+            FillHands(machine, state, *h.hands, &held);
+            Expect(kept && !hand(h, 0).Get<ScriptObject*>(u"m_Item") && !hand(h, 0).Get<ScriptObject*>(u"m_Weapon") && asked() == before + 1, "what was in a hand is to come back into it");
+            ScriptObject& takes = *slot_of(*f.p().person, u"m_NewActions", before);
+            Expect(takes.type->id == program.Find(u"SHGame.PawnActionEquipInstant") && Field<std::u16string>(machine, takes, u"m_ItemName") == u"gun" && count(takes, u"m_AttachIndex") == 0, "by its name");
+        }
+
         void Run()
         {
-            FirstThings(), Making(), Parts(), Thrown(), Items(), PlaceHears(), Counting(), InHand(), Begins();
+            FirstThings(), Making(), Parts(), Thrown(), Items(), PlaceHears(), Counting(), InHand(), Begins(), Saved();
             try // without the library for solid bodies
             {
                 Solid();
