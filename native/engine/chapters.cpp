@@ -233,7 +233,8 @@ namespace Native
             case kLeaves: return true;
             case kWaitsForParts:
                 wait = Field<float>(m, op, u"TravelUpdateDelay");
-                if (WaitsForParts(m, state)) // the next parts are on their way
+                // The next parts are on their way. Here they can be there before this looks again, and the journey would never end: see WatchForReadiness
+                if (state.chapter.level_was_asked_for || WaitsForParts(m, state))
                     now = kSaves;
                 return false;
             case kSaves: goes_on = SaveForTravel(m, state, op); break;

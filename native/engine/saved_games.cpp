@@ -551,9 +551,9 @@ namespace Native
         for (int32_t i = 0; i < length; i++)
         {
             const char16_t c = i + 1 < length ? text[size_t(i)] : u'\0';
-            if (wide)
-                Byte(uint8_t(c >> 8));
             Byte(uint8_t(c));
+            if (wide) // the lower one first: 823580F8
+                Byte(uint8_t(c >> 8));
         }
     }
 

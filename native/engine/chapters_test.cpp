@@ -308,6 +308,8 @@ namespace
             Expect(goes_on(9) == true, "which is then over");
             way = 1, real(op, u"UpdateDelay") = 0, goes_on(0);
             Expect(way == 1, "it only begins once something is on its way");
+            state.chapter.level_was_asked_for = true, goes_on(2), state.chapter.level_was_asked_for = false;
+            Expect(way == 2, "or was, and has come already");
 
             way = 3, real(op, u"UpdateDelay") = 0, yes(*manager, u"SaveInProgress") = true, goes_on(0);
             Expect(way == 3 && real(op, u"SaveFinished") == 0 && real(op, u"UpdateDelay") == 4, "the game is being saved");

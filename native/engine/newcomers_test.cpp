@@ -601,6 +601,106 @@ namespace
             Expect(fails([&] { machine.Tell(man, u"AttachSocketDataInstances"); }, "more than its light"), "one with a flare is not written");
         }
 
+        // The engine's own step that makes people, one after the other
+        void Factory()
+        {
+            using namespace Steps;
+            constexpr uint32_t kStep = 0x826DDE48, kGoesOn = 0x826DDE98, kStepEnds = 0x826DE448;
+            Scene s = scene();
+            EngineState& state = s.p->state;
+            ScriptObject &op = make(u"Engine.SeqAct_ActorFactory"), &factory = make(u"Engine.ActorFactoryAI"), &gift = make(u"Engine.Object"), &game = make(u"SHGame.FactoryGame");
+            for (int i = 0; i < 4; i++)
+                more(op, u"InputLinks"), more(op, u"OutputLinks");
+            const auto asks = [&](std::initializer_list<int32_t> inputs) {
+                for (int32_t i = 0; i < 4; i++)
+                    at(op, u"InputLinks", i).Get<bool>(u"bHasImpulse") = std::find(inputs.begin(), inputs.end(), i) != inputs.end();
+            };
+            const auto begins = [&] { asks({ 0 }), ActivateStep(machine, state, op, kStep), asks({}); };
+            const auto goes_on = [&](float seconds = 0.25f) { in(*s.variable, u"ObjValue") = nullptr, at(op, u"OutputLinks", 0).Get<bool>(u"bHasImpulse") = false; return UpdateStep(machine, state, op, kGoesOn, seconds); };
+            const auto who = [&] { return in(*s.variable, u"ObjValue"); };
+            link(op, u"Spawned", s.variable);
+            asks({ 1 }), ActivateStep(machine, state, op, kStep);
+            const bool on = yes(op, u"bEnabled");
+            asks({ 2 }), ActivateStep(machine, state, op, kStep);
+            const bool off = !yes(op, u"bEnabled");
+            asks({ 3 }), ActivateStep(machine, state, op, kStep);
+            Expect(on && off && yes(op, u"bEnabled") && !yes(op, u"bIsSpawning"), "a step that makes people is switched on, off and over");
+            begins();
+            Expect(!yes(op, u"bIsSpawning") && goes_on(), "without a description it makes nobody");
+            in(op, u"Factory") = &factory, count(op, u"SpawnedCount") = 7, real(op, u"RemainingDelay") = 3, begins();
+            Expect(yes(op, u"bIsSpawning") && count(op, u"SpawnedCount") == 0 && real(op, u"RemainingDelay") == 0 && goes_on(), "nor without a place");
+
+            // At places, in their order
+            count(op, u"SpawnCount") = 3, count(op, u"LastSpawnIdx") = -1, real(op, u"SpawnDelay") = 0.5f;
+            for (const Vector& one : { Vector{ 300, 0, 50 }, Vector{ 600, 0, 50 } })
+                more(op, u"SpawnLocations"), reinterpret_cast<Vector*>(list(op, u"SpawnLocations").data)[list(op, u"SpawnLocations").count - 1] = one;
+            more(op, u"SpawnOrientations"), reinterpret_cast<Vector*>(list(op, u"SpawnOrientations").data)[0] = { 0, 1, 0 };
+            Expect(!goes_on() && !who() && count(op, u"SpawnedCount") == 0 && real(op, u"RemainingDelay") == 0.5f, "somebody of no kind is not made");
+            in(factory, u"PawnClass") = kind(u"SHGame.FactoryPawn"), in(factory, u"ControllerClass") = kind(u"SHGame.SHAIController"), count(factory, u"TeamIndex") = 4, put(factory, u"InventoryList", &gift), begins();
+            Expect(!goes_on() && who() && is(who(), u"SHGame.FactoryPawn") && vector(*who(), u"Location") == Vector{ 300, 0, 50 } && turn(*who(), u"Rotation") == Rotator{ 0, 16384, 0 }, "somebody at the first place, who looks where all do");
+            ScriptObject &first = *who(), *const mind = in(*s.p->info, u"ControllerList");
+            Expect(in(factory, u"Made") == &first && in(factory, u"NewActorClass") == kind(u"SHGame.FactoryPawn") && in(first, u"Carries") == &gift && yes(first, u"bKillDuringLevelTransition"), "with what they carry");
+            Expect(mind && in(*mind, u"Possessed") == &first && count(*mind, u"Team") == 4 && at(op, u"OutputLinks", 0).Get<bool>(u"bHasImpulse") && count(op, u"SpawnedCount") == 1, "and a mind, and the step tells of them");
+            Expect(!goes_on() && !who() && real(op, u"RemainingDelay") == 0.25f && !goes_on() && !who() && !goes_on() && who() && vector(*who(), u"Location").x == 600 && count(op, u"LastSpawnIdx") == 1, "the next one after a while, at the next place");
+            goes_on(1);
+            Expect(goes_on() && who() && vector(*who(), u"Location").x == 300 && count(op, u"SpawnedCount") == 3, "until there are enough");
+
+            // At things, the other way round, where nobody stands yet
+            count(op, u"SpawnCount") = 9, real(op, u"SpawnDelay") = 0, real(op, u"RemainingDelay") = 0, count(op, u"LastSpawnIdx") = -1, byte(op, u"PointSelection") = 2;
+            ScriptObject& far = make(u"Engine.Actor");
+            vector(far, u"Location") = { 0, 900, 50 }, turn(far, u"Rotation") = { 0, 5, 0 };
+            put(op, u"SpawnPoints", s.place), put(op, u"SpawnPoints", nullptr), put(op, u"SpawnPoints", &far);
+            goes_on();
+            Expect(who() && vector(*who(), u"Location").y == 900 && turn(*who(), u"Rotation").yaw == 5 && nth(op, u"SpawnPoints", 2) == s.place, "where things stand, the last of them first");
+            goes_on();
+            Expect(who() && vector(*who(), u"Location").y == 900 && count(op, u"LastSpawnIdx") == 2, "and turned round again; a thing that is not there is left out");
+            byte(op, u"PointSelection") = 1;
+            int near_ = 0, far_ = 0;
+            for (int i = 0; i < 40; i++)
+                count(op, u"SpawnedCount") = 0, goes_on(), (who() && vector(*who(), u"Location").y == 900 ? far_ : near_)++;
+            Expect(near_ > 5 && far_ > 5 && nth(op, u"SpawnPoints", 0) != nth(op, u"SpawnPoints", 1), "or anywhere");
+            byte(op, u"PointSelection") = 0, ResizeArray(ElementOf(machine, op, u"SpawnPoints"), list(op, u"SpawnPoints"), 0), count(op, u"LastSpawnIdx") = -2;
+            Expect(fails([&] { goes_on(); }, "before the first"), "a place before the first is an error");
+
+            // Each place has its own way to look; the other kind of step counts them
+            more(op, u"SpawnOrientations"), reinterpret_cast<Vector*>(list(op, u"SpawnOrientations").data)[1] = { -1, 0, 0 };
+            count(op, u"LastSpawnIdx") = 0, goes_on();
+            Expect(who() && std::abs(turn(*who(), u"Rotation").yaw) == 32768, "each place has its own way to look");
+            byte(op, u"PointSelection") = 2, count(op, u"LastSpawnIdx") = -1, goes_on();
+            Expect(who() && vector(*who(), u"Location").x == 600 && std::abs(turn(*who(), u"Rotation").yaw) == 32768, "which goes with it");
+
+            // A name, and things of the game
+            ScriptObject& known = make(u"SHGame.PlayerReplicationInfo");
+            in(*machine.DefaultObject(kind(u"SHGame.SHAIController")), u"PlayerReplicationInfo") = &known, text(factory, u"PawnName") = u"Guard", yes(factory, u"bGiveDefaultInventory") = true, in(*s.p->info, u"Game") = &game;
+            goes_on();
+            Expect(text(known, u"Called") == u"Guard" && who() && in(game, u"Given") == who(), "they have a name, and what everybody has");
+            in(factory, u"ControllerClass") = nullptr, in(*s.p->info, u"ControllerList") = nullptr, goes_on();
+            Expect(who() && !in(*s.p->info, u"ControllerList"), "or nobody controls them");
+
+            // Who cannot be made
+            yes(*s.p->info, u"bBegunPlay") = true, yes(*machine.DefaultObject(kind(u"SHGame.FactoryPawn")), u"bNoDelete") = true, goes_on();
+            Expect(!who() && count(op, u"SpawnedCount") != 9, "nobody who must be there from the beginning"), yes(*machine.DefaultObject(kind(u"SHGame.FactoryPawn")), u"bNoDelete") = false;
+            in(op, u"Factory") = &make(u"Engine.ActorFactory");
+            Expect(fails([&] { goes_on(); }, "other than a person"), "things are not written, and say so");
+            in(op, u"Factory") = &factory;
+            DeactivateStep(machine, state, op, kStepEnds);
+            Expect(!yes(op, u"bIsSpawning") && goes_on() && !who(), "in the end it makes nobody more");
+
+            // One that counts
+            ScriptObject &numbered = make(u"Engine.SeqAct_ActorFactoryEx"), &second = make(u"Engine.SeqVar_Object");
+            for (int i = 0; i < 4; i++)
+                more(numbered, u"InputLinks");
+            for (const char16_t* one : { u"Finished", u"Spawned 1", u"Spawned 2" })
+                more(numbered, u"OutputLinks").Get<std::u16string>(u"LinkDesc") = one;
+            link(numbered, u"Spawned 1", s.variable), link(numbered, u"Spawned 2", &second);
+            in(numbered, u"Factory") = &factory, yes(numbered, u"bEnabled") = yes(numbered, u"bIsSpawning") = true, count(numbered, u"SpawnCount") = 2, count(numbered, u"LastSpawnIdx") = -1, put(numbered, u"SpawnPoints", &far);
+            in(*s.variable, u"ObjValue") = nullptr;
+            const bool more_to_come = !UpdateStep(machine, state, numbered, kGoesOn, 0.1f);
+            const auto fired = [&](int32_t i) { return std::exchange(at(numbered, u"OutputLinks", i).Get<bool>(u"bHasImpulse"), false); };
+            Expect(more_to_come && who() && !in(second, u"ObjValue") && fired(0) && fired(1) && !fired(2), "one that counts tells of the first");
+            Expect(UpdateStep(machine, state, numbered, kGoesOn, 0.1f) && in(second, u"ObjValue") && in(second, u"ObjValue") != who() && fired(0) && !fired(1) && fired(2), "and of the second apart");
+        }
+
         // Somebody whom a saved game tells of
         void Saved()
         {
@@ -665,7 +765,7 @@ namespace
             Expect(list(*around.glows, u"m_Instigators").count == 1, "once");
         }
 
-        void Run() { Points(), Lamps(), Leaves(), Counting(), Looks(), Wounds(), Trees(), Gaits(), Controlled(), Things_(), Kinds(), Step(), Saved(); }
+        void Run() { Points(), Lamps(), Leaves(), Counting(), Looks(), Wounds(), Trees(), Gaits(), Controlled(), Things_(), Kinds(), Step(), Factory(), Saved(); }
     };
 }
 

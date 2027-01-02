@@ -5,6 +5,7 @@
 #include "game_begins.h"
 #include "level_files.h"
 #include "level_start.h"
+#include "loading_screens.h"
 #include "level_streaming.h"
 #include "loading_game.h"
 #include "player_animations.h"
@@ -61,7 +62,7 @@ namespace Native
         bool LoadWorld(ScriptMachine& m, EngineState& state, const MapAddress& address, std::u16string& error)
         {
             ScriptObject& engine = Needed(state.engine);
-            EndWorld(m, state, address);
+            const bool shows = EndWorld(m, state, address);
             const ScriptArray& kept = Field<ScriptArray>(m, engine, u"ObjectReferencers"); // 825C2B88
             for (int32_t i = 0; i < std::min(kept.count, 4); i++)
                 reinterpret_cast<ScriptObject**>(kept.data)[i] = nullptr;
@@ -88,6 +89,8 @@ namespace Native
                 if (!BringPlayer(m, state, Needed(m.Use(At(players, i))), address))
                     m.Warn("a player can't come into the map");
             state.saved.changes_map = false; // event 51
+            if (shows)
+                EndLoadingScreen(m, state);
             Field<bool>(m, engine, u"bWorldWasLoadedThisTick") = true;
             return true;
         }

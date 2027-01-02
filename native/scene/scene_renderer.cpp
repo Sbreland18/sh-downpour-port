@@ -1984,6 +1984,12 @@ namespace Native::Scene
         return true;
     }
 
+    Show::FilmRenderer::Found SceneRenderer::PictureNamed(const std::u16string& path)
+    {
+        const Loaded* const loaded = PictureOf(m_machine.World().Find(path, u"Texture2D"));
+        return loaded ? Show::FilmRenderer::Found{ loaded->texture.get(), loaded->gamma } : Show::FilmRenderer::Found{};
+    }
+
     bool SceneRenderer::DrawFilms()
     {
         if (!m_picture)

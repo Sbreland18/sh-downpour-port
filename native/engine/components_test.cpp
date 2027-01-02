@@ -50,10 +50,19 @@ int main()
     const auto named = [](const char* name) { return Member{ name, "NameProperty" }; };
     const auto byte = [](const char* name) { return Member{ name, "ByteProperty" }; };
     const auto of = [](const char* name, int32_t kind) { return Member{ name, "StructProperty", 0, kind }; };
-    const auto add = [&](const char* name, int32_t parent, std::vector<Member> variables, int32_t object = 0) {
+    using Functions = std::vector<std::pair<const char*, std::vector<Member>>>; // that the engine has, and what they are given
+    const auto add = [&](const char* name, int32_t parent, std::vector<Member> variables, int32_t object = 0, const Functions& natives = {}) {
         if (!object)
             object = m.Add("Class", name, 0);
-        const Builder::Class c = build.AddClass(name, parent, variables, {}, 0, "None", object);
+        std::vector<std::pair<const char*, int32_t>> functions;
+        for (const auto& [called, with] : natives)
+        {
+            std::vector<Member> given = with;
+            for (Member& one : given)
+                one.flags |= kParameter;
+            functions.push_back({ called, build.Add(object, called, 0, kDefined | kNative, std::move(given), nullptr).object });
+        }
+        const Builder::Class c = build.AddClass(name, parent, variables, functions, 0, "None", object);
         m.PutName(m.Data(c.defaults), "None");
         return c.object;
     };
@@ -75,8 +84,9 @@ int main()
     add("StaticMesh", root, {});
     add("SkeletalMesh", root, { of("Bounds", bounds), of("Origin", vector), of("RotOrigin", rotator), one("BoundsPreviewAsset") });
     const int32_t actor = add("Actor", root, { of("Location", vector), of("Rotation", rotator), of("DrawScale3D", vector), of("PrePivot", vector), real("DrawScale"), byte("Physics"), one("Base"), one("BaseSkelComponent"),
-                                                 list("Components"), list("AllComponents"), list("Attached"), flag("bDeleteMe"), flag("bStatic"), flag("bCollideActors"), flag("bShadowParented"), flag("bForceOctreeSNFilter"), flag("bComponentOutsideWorld") });
-    add("WorldInfo", actor, { real("TimeSeconds") });
+                                                 list("Components"), list("AllComponents"), list("Attached"), flag("bDeleteMe"), flag("bStatic"), flag("bCollideActors"), flag("bShadowParented"), flag("bForceOctreeSNFilter"), flag("bComponentOutsideWorld"), flag("bTickIsDisabled"), one("CollisionComponent"), list("Touching") },
+        0, { { "AttachComponent", { one("C") } }, { "DetachComponent", { one("C") } }, { "ReattachComponent", { one("C") } } });
+    add("WorldInfo", actor, { real("TimeSeconds"), real("RealTimeSeconds") });
     std::vector<Member> own{ one("Owner"), of("LocalToWorld", matrix), of("CachedParentToWorld", matrix), of("Bounds", bounds), of("Translation", vector), of("Scale3D", vector), of("Rotation", rotator), of("LightingChannels", channels),
         real("Scale"), real("BoundsScale"), real("LocalToWorldDeterminant"), real("CachedMaxDrawDistance"), real("MaxDrawDistance"), real("LastRenderTime"), whole("Scene"), list("DecalList"), list("DecalsToReattach"), byte("TickGroup") };
     for (const char* n : { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform", "CollideActors", "BlockActors", "AbsoluteTranslation", "AbsoluteRotation", "AbsoluteScale", "bAcceptsLights", "bUsePrecomputedShadows",
@@ -84,7 +94,13 @@ int main()
         own.push_back(flag(n));
     for (const char* n : { "FogVolumeComponent", "LightEnvironment", "PreviousLightEnvironment", "ShadowParent", "BodyInstance" })
         own.push_back(one(n));
-    const int32_t primitive = add("PrimitiveComponent", root, own);
+    const int32_t some = add("ActorComponent", root, {}, 0, { { "DetachFromAny", {} }, { "ForceUpdate", { flag("bTransformOnly") } } });
+    own.push_back(flag("AlwaysCheckCollision")), own.push_back(flag("BlockZeroExtent")), own.push_back(flag("BlockNonZeroExtent"));
+    const int32_t primitive = add("PrimitiveComponent", some, own, 0,
+        { { "SetScale3D", { of("To", vector) } }, { "SetAbsolute", { flag("bPlace"), flag("bTurn"), flag("bSize") } }, { "SetActorCollision", { flag("bCollide"), flag("bBlock"), flag("bAlways") } }, { "SetTraceBlocking", { flag("bLines"), flag("bBoxes") } } });
+    const int32_t capture = add("SceneCaptureComponent", some, { one("Owner"), whole("Scene"), one("PostProcess"), flag("bAttached"), flag("bNeedsReattach"), flag("bNeedsUpdateTransform"), flag("bEnabled"), flag("bEnablePostProcess"), flag("bUpdateMatrices"), flag("bForceUpdate"), flag("bUseOrthogonalProjection"),
+        flag("AbsoluteTranslation"), flag("AbsoluteRotation"), real("LastUpdateTime"), real("FrameRate"), real("NearPlane"), real("FarPlane"), real("FieldOfView"), whole("FrustumSize"), one("TextureTarget"), of("ProjMatrix", matrix), of("ViewMatrix", matrix), of("Rotation", vector), of("Translation", vector) });
+    add("SceneCaptureDepthComponent", capture, {}), add("SceneCapture2DComponent", capture, {});
     add("Model", root, {});
     const int32_t curve = structure("InterpCurveVector", { list_of("Points", structure("InterpCurvePointVector", { real("InVal"), of("OutVal", vector), of("ArriveTangent", vector), of("LeaveTangent", vector), byte("InterpMode") })) });
     add("SplineComponent", primitive, { of("SplineInfo", curve) }), add("ModelComponent", primitive, {});
@@ -376,6 +392,108 @@ int main()
             const auto patch = [&](int32_t i, const char16_t* what) { return InList(machine, piece, u"PatchBounds", patches, i).Get<float>(what); };
             Expect(patches.count == 2 && patch(0, u"MaxHeight") == 10 && patch(0, u"MinHeight") == -2 && patch(1, u"MaxHeight") == 0 && patch(1, u"MinHeight") == -2 && patch(1, u"MaxDisplacement") == 1, "how high and low the squares of ground are");
             Expect(near(whole_land.box.centre, { 2, 1, 4 }) && near(whole_land.box.extent, { 4, 3, 7 }), "and all of them");
+        }
+
+        // Cameras of a level itself
+        {
+            ScriptObject &tower = make(u"Engine.Actor"), &depth = make(u"Engine.SceneCaptureDepthComponent"), &look = make(u"Engine.SceneCapture2DComponent");
+            at(tower, u"DrawScale3D") = { 1, 1, 1 }, size(tower, u"DrawScale") = 1, at(tower, u"Location") = { 100, 0, 0 };
+            const uint32_t scene = std::exchange(state.scene, 1u);
+            const auto sees = [&](ScriptObject& c, const char16_t* which, const Vector& p) {
+                const auto& t = Field<Matrix>(machine, c, which).m;
+                const auto along = [&](size_t i) { return p.x * t[0][i] + p.y * t[1][i] + p.z * t[2][i] + t[3][i]; };
+                return Vector{ along(0), along(1), along(2) };
+            };
+            const auto now_is = [&](float time) { size(info, u"RealTimeSeconds") = time; };
+            const auto comes_in = [&](ScriptObject& c) { AttachComponent(machine, state, c, &tower, ActorToWorld(machine, tower)); };
+            const auto goes_on = [&] {
+                for (ScriptObject* c : { &depth, &look })
+                    yes(*c, u"bNeedsUpdateTransform") = true;
+                UpdateActorComponents(machine, state, tower);
+            };
+            for (ScriptObject* c : { &depth, &look })
+                yes(*c, u"bEnabled") = yes(*c, u"bUpdateMatrices") = true, size(*c, u"FrameRate") = 10, size(*c, u"NearPlane") = 10, size(*c, u"FarPlane") = 110, size(*c, u"FieldOfView") = 90, put(tower, u"Components", c);
+            now_is(5), yes(depth, u"bUseOrthogonalProjection") = true, count(depth, u"FrustumSize") = 50, at(depth, u"Rotation") = { 1, 0, 0 }, at(depth, u"Translation") = { 0, 5, 0 };
+            comes_in(depth);
+            Expect(yes(depth, u"bAttached") && near(sees(depth, u"ViewMatrix", { 150, 25, 30 }), { 20, 30, 50 }) && near(sees(depth, u"ProjMatrix", { 100, 50, 60 }), { 2, 1, 0.599f }) && size(depth, u"LastUpdateTime") == 5, "a camera that only takes how far everything is");
+            at(tower, u"Location") = { 200, 0, 0 }, now_is(5.05f), goes_on();
+            const bool waits = near(sees(depth, u"ViewMatrix", { 150, 25, 30 }), { 20, 30, 50 });
+            now_is(5.2f), goes_on();
+            const bool follows = near(sees(depth, u"ViewMatrix", { 250, 25, 30 }), { 20, 30, 50 }) && size(depth, u"LastUpdateTime") == 5.2f;
+            at(tower, u"Location") = { 300, 0, 0 }, yes(depth, u"bForceUpdate") = true, goes_on();
+            Expect(waits && follows && near(sees(depth, u"ViewMatrix", { 350, 25, 30 }), { 20, 30, 50 }) && !yes(depth, u"bForceUpdate"), "it only follows when it takes its next picture, or is told to");
+            Field<Rotator>(machine, tower, u"Rotation") = { 0, 16384, 0 }, yes(depth, u"bForceUpdate") = true, goes_on();
+            const bool turns = near(sees(depth, u"ViewMatrix", { 300, 50, 0 }), { -5, 0, 50 }); // its own place is 5 to the side, which is now against x
+            yes(depth, u"AbsoluteRotation") = yes(depth, u"bForceUpdate") = true, goes_on();
+            const bool own_way = near(sees(depth, u"ViewMatrix", { 350, 25, 30 }), { 20, 30, 50 });
+            yes(depth, u"AbsoluteTranslation") = yes(depth, u"bForceUpdate") = true, goes_on();
+            Expect(turns && own_way && near(sees(depth, u"ViewMatrix", { 50, 25, 30 }), { 20, 30, 50 }), "with its actor, or in a direction and at a place of its own");
+            yes(depth, u"bUseOrthogonalProjection") = false, yes(depth, u"bForceUpdate") = true;
+            const bool narrows = refused(goes_on);
+            yes(depth, u"bForceUpdate") = true, yes(depth, u"bUpdateMatrices") = false, goes_on();
+            Expect(narrows && near(sees(depth, u"ViewMatrix", { 50, 25, 30 }), { 20, 30, 50 }) && !yes(depth, u"bForceUpdate"), "one that sees far things smaller is not written; one that stays as it is");
+
+            at(tower, u"Location") = { 100, 0, 0 }, Field<Rotator>(machine, tower, u"Rotation") = {};
+            comes_in(look), put(tower, u"Components", &look); // which it left, since it had been there already
+            Expect(near(sees(look, u"ViewMatrix", { 150, 20, 30 }), { 20, 30, 50 }) && near(sees(look, u"ProjMatrix", { 9, 9, 110 }), { 9, 16, 110 }), "a camera whose picture is shown somewhere");
+            ScriptObject& canvas = make(u"Engine.Texture2D");
+            count(canvas, u"SizeX") = 200, count(canvas, u"SizeY") = 100, in(look, u"TextureTarget") = &canvas, size(look, u"FarPlane") = 0, yes(look, u"bNeedsUpdateTransform") = true;
+            goes_on();
+            Expect(near(sees(look, u"ProjMatrix", { 9, 9, 1000 }), { 9, 18, 989.01f }), "as wide as that picture, and as far as anything goes");
+            Field<Matrix>(machine, look, u"ProjMatrix") = {}, yes(look, u"bEnabled") = false, goes_on();
+            const bool nothing = near(sees(look, u"ProjMatrix", { 9, 9, 1000 }), {});
+            DetachComponent(machine, state, look), size(look, u"NearPlane") = -4, size(look, u"FarPlane") = 0.5f, size(look, u"FieldOfView") = 200, comes_in(look);
+            const bool least = size(look, u"NearPlane") == 1 && size(look, u"FarPlane") == 1 && size(look, u"FieldOfView") == 179;
+            DetachComponent(machine, state, look), size(look, u"FieldOfView") = -3, size(look, u"FarPlane") = std::numeric_limits<float>::infinity(), comes_in(look);
+            Expect(nothing && least && size(look, u"FieldOfView") == 1 && size(look, u"FarPlane") == std::numeric_limits<float>::max(), "within what a camera can do");
+            DetachComponent(machine, state, look), yes(look, u"bEnablePostProcess") = true, comes_in(look), DetachComponent(machine, state, look), in(look, u"PostProcess") = &canvas;
+            Expect(refused([&] { comes_in(look); }), "effects of its own are not written");
+            state.scene = scene;
+        }
+
+        // What scripts do with parts of actors
+        {
+            RegisterAttaching(machine, state);
+            const auto call = [&](ScriptObject& o, const char16_t* function, const auto&... values) {
+                const ScriptFunction& f = *machine.FindFunction(o, name(function));
+                std::byte block[64] = {};
+                size_t i = 0;
+                (std::memcpy(block + f.parameters[i++]->offset, &values, sizeof(values)), ...);
+                machine.Call(o, f, block, nullptr);
+            };
+            ScriptObject &shelf = make(u"Engine.Actor"), &other = make(u"Engine.Actor"), &ball = component(u"Engine.DrawSphereComponent");
+            for (ScriptObject* o : { &shelf, &other })
+                at(*o, u"DrawScale3D") = { 1, 1, 1 }, size(*o, u"DrawScale") = 1;
+            at(shelf, u"Location") = { 50, 0, 0 }, at(other, u"Location") = { 0, 70, 0 }, size(ball, u"SphereRadius") = 5;
+            ScriptObject* const none = nullptr;
+            ScriptObject* const it = &ball;
+            call(shelf, u"AttachComponent", it);
+            Expect(in(ball, u"Owner") == &shelf && yes(ball, u"bAttached") && list_in(shelf, u"Components").count == 1 && is(ball, { 50, 0, 0 }, { 5, 5, 5 }, 5), "a part joins an actor");
+            call(shelf, u"ReattachComponent", none), call(shelf, u"DetachComponent", none), call(other, u"DetachComponent", it);
+            const bool stays = yes(ball, u"bAttached") && list_in(shelf, u"Components").count == 1;
+            size(ball, u"SphereRadius") = 6, call(shelf, u"ReattachComponent", it);
+            Expect(stays && is(ball, { 50, 0, 0 }, { 6, 6, 6 }, 6) && list_in(shelf, u"Components").count == 1, "and joins it again");
+            size(ball, u"SphereRadius") = 7, call(ball, u"ForceUpdate", false);
+            const bool anew = is(ball, { 50, 0, 0 }, { 7, 7, 7 }, 7);
+            at(shelf, u"Location") = { 60, 0, 0 }, call(ball, u"ForceUpdate", true);
+            Expect(anew && is(ball, { 60, 0, 0 }, { 7, 7, 7 }, 7), "what changed is seen at once");
+            const ScriptArray kept = list_in(shelf, u"Components");
+            list_in(shelf, u"Components").count = 0, at(shelf, u"Location") = { 80, 0, 0 }, call(ball, u"ForceUpdate", true);
+            const bool not_listed = is(ball, { 60, 0, 0 }, { 7, 7, 7 }, 7);
+            list_in(shelf, u"Components") = kept;
+            const Vector larger{ 2, 2, 2 };
+            call(ball, u"SetScale3D", at(ball, u"Scale3D"));
+            const bool same_size = !yes(ball, u"bNeedsUpdateTransform");
+            call(ball, u"SetScale3D", larger);
+            Expect(not_listed && same_size && at(ball, u"Scale3D") == larger && yes(ball, u"bNeedsUpdateTransform"), "a size of its own, in the next turn");
+            call(ball, u"SetAbsolute", true, false, true), UpdateActorComponents(machine, state, shelf);
+            Expect(yes(ball, u"AbsoluteTranslation") && !yes(ball, u"AbsoluteRotation") && yes(ball, u"AbsoluteScale") && near(around(ball).box.centre, {}), "a place of its own");
+            call(ball, u"SetActorCollision", true, true, true), call(ball, u"SetTraceBlocking", true, false);
+            Expect(yes(ball, u"CollideActors") && yes(ball, u"BlockActors") && yes(ball, u"AlwaysCheckCollision") && yes(ball, u"BlockZeroExtent") && !yes(ball, u"BlockNonZeroExtent"), "what it meets");
+            call(ball, u"DetachFromAny");
+            Expect(!yes(ball, u"bAttached") && !in(ball, u"Owner") && list_in(shelf, u"Components").count == 0, "and it leaves whomever it belongs to");
+            call(ball, u"ForceUpdate", true), call(other, u"AttachComponent", it), call(other, u"DetachComponent", it);
+            Expect(!yes(ball, u"bAttached") && list_in(other, u"Components").count == 0, "or its actor lets it go");
         }
 
         // At rest

@@ -4,6 +4,7 @@
 
 #include "loading.h"
 #include "loading_game.h"
+#include "loading_hints.h"
 #include "platform.h"
 #include "player_settings.h"
 #include "radios.h"
@@ -127,7 +128,7 @@ namespace
         // Things, and what was saved about them
         const int32_t data = cls("SHGameSaveDataContainer", 0, "texts: RequiredPackages byte: LoadMode flag: AllowFind AllowCreate");
         cls("ThingData", data, "whole: Number text: Said"), loads("Thing", actor, "whole: Number one: World");
-        cls("SHPawnSaveData", data, "flag: PlayerPawn");
+        cls("SHPawnSaveData", data, "flag: PlayerPawn"), cls("SHPawn", m.Import("Engine", "Pawn"), "whole: Health"), cls("BookCase", 0, "things: Books"), cls("Book", 0, "one: Scenery");
         loads("SHTriggerVolume", actor, "flag: m_Enabled"), cls("SHTriggerVolumeSaveData", data, "flag: m_Enabled");
         loads("SHDamageVolume", actor, "flag: m_Enabled whole: m_DmgAccum"), cls("SHDamageVolumeSaveData", data, "flag: m_Enabled whole: m_DmgAccum");
         loads("SmashableActor", actor, "one: SaveDataTmp"), cls("SmashableActorSaveData", data, "");
@@ -324,7 +325,12 @@ namespace
             state.subsystems.push_back(&puzzles), more(of(puzzles), u"Store");
             Expect(load(found) && list(puzzles, u"Store").count == 0, "one that has another name now");
             Expect(load(things({ { u"NotesSaveData", u"x.y", { { u"AllowFind", u"True" } } }, { u"SHGameInfoSaveData", u"x.y", {} }, { u"ThingData", u"x.y", { { u"AllowFind", u"True" }, { u"AllowCreate", u"True" } } } })) && told.empty(), "or none");
-            Expect(fails<NotWritten>([&] { load(things({ { u"SHPawnSaveData", u"x.y", { { u"PlayerPawn", u"True" }, { u"AllowFind", u"True" } } } })); }), "the player's body is not written, and says so");
+            const auto player_is_saved = [&] { return load(things({ { u"SHPawnSaveData", u"x.y", { { u"PlayerPawn", u"True" }, { u"AllowFind", u"True" } } } })) && told.empty(); };
+            const bool nobody = player_is_saved();
+            ScriptObject &body = make(u"SHPawn"), &shelf = make(u"BookCase");
+            in(*player, u"Pawn") = &body, in(*game, u"BookCase") = &shelf, put(of(shelf), u"Books", &make(u"Book"));
+            Expect(nobody && player_is_saved() && in(*player, u"Pawn") == &body, "the body that the player has until then is not the one that was saved");
+            in(*player, u"Pawn") = in(*game, u"BookCase") = nullptr;
         }
 
         void Waiting()
@@ -741,6 +747,16 @@ namespace
             state.language = u"INT", state.pickups = nullptr;
             machine.Tell(*game, u"SetupOnProfileSettingsChangedDelegate", std::u16string(u"OnProfileSettingsChanged"));
             Expect(Field<ScriptDelegate>(machine, *profile, u"__OnSettingsChanged__Delegate").object == game, "the game hears when they change");
+
+            // Who kills the player again and again
+            set(*profile, u"ProfileSettings", 51, 4, 0);
+            const auto killer = [&](const char16_t* deaths) { return state.setting_texts[{ profile, 51 }] = deaths, Killer(machine, state); };
+            Expect(Killer(machine, state).empty() && killer(u"SHDoll#2").empty() && killer(u"SHDoll").empty() && killer(u"SHDoll#3") == u"shdoll" && killer(u"A#B#12") == u"a#b", "after three deaths one hears how to do better");
+            ScriptObject& body = make(u"SHPawn");
+            in(*player, u"Pawn") = &body;
+            const bool dead = Killer(machine, state) == u"a#b";
+            whole(body, u"Health") = 1;
+            Expect(dead && Killer(machine, state).empty(), "but not while the player lives"), in(*player, u"Pawn") = nullptr;
 
             // From the console
             std::vector<bool> told_done;

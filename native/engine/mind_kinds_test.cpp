@@ -411,6 +411,176 @@ namespace
         }
 
         // A camera of the level that takes the player's controls
+        void Judgements()
+        {
+            Real(*now, u"m_Time") = 20;
+            ScriptObject &enemy = Person(u"SHGame.SHPawn", { 100, 0, 0 }), &his = Agent(&enemy);
+            const auto hunts = [&](ScriptObject* whom) { In(*memory, u"m_PriorityEnemy") = whom; };
+            const auto time = [&](float t) { Real(*now, u"m_Time") = t; };
+
+            // A chance, which is drawn again and again
+            ScriptObject& chance = Judge(u"SHGameAI.SHAIStateRandom");
+            Inside(machine, chance, u"m_Randomness").Get<float>(u"m_ChanceOfTrue") = 1, Inside(machine, chance, u"m_RollAgainIn").Get<float>(u"m_Value") = 3;
+            Begin(chance);
+            const bool drawn = Holds(chance) && Real(chance, u"m_RollAgainTime") == 23;
+            Inside(machine, chance, u"m_Randomness").Get<float>(u"m_ChanceOfTrue") = -1, time(22), GoOn(chance);
+            const bool stays = Holds(chance);
+            time(24), GoOn(chance);
+            Expect(drawn && stays && !Holds(chance) && Real(chance, u"m_RollAgainTime") == 27, "a chance holds for some time, then it is drawn again");
+
+            // Only so many times
+            ScriptObject &twice = Judge(u"OurGameAICommon.AIStateLimitedValidity"), &often = Judge(u"OurGameAICommon.AIStateLimitedValidityInTime"), &calm = Judge(u"SHGameAI.SHAIStateCinematicMode");
+            for (ScriptObject* const one : { &twice, &often })
+                Put(*one, u"m_MyStates", { &calm }), Inside(machine, *one, u"m_Limit").Get<int32_t>(u"m_MinValue") = Inside(machine, *one, u"m_Limit").Get<int32_t>(u"m_MaxValue") = 2;
+            Inside(machine, often, u"m_TimeLimit").Get<float>(u"m_Value") = 10;
+            Whole(twice, u"m_Counter") = 9, Begin(twice), Begin(often);
+            const auto both = [&](bool on) { Yes(*now, u"m_CinematicMode") = on, GoOn(twice), GoOn(often); };
+            const auto once = [&](float t) { time(t), both(true), both(true), both(false); };
+            Expect(Whole(twice, u"m_ChosenLimit") == 2 && Whole(twice, u"m_Counter") == 0 && Real(often, u"m_ChosenTimeLimit") == 10 && Holds(twice) && Holds(often), "nothing has been counted when it begins");
+            once(30);
+            Expect(Holds(twice) && Holds(often) && Whole(twice, u"m_Counter") == 1 && Count(often, u"m_Activations") == 1, "once, however long it lasts");
+            once(35);
+            Expect(!Holds(twice) && !Holds(often), "twice is enough");
+            time(41), both(false);
+            Expect(!Holds(twice) && Holds(often) && Count(often, u"m_Activations") == 1, "but the first time is forgotten after a while");
+            once(42), once(43);
+            Inside(machine, often, u"m_TimeLimit").Get<float>(u"m_Value") = 7;
+            const bool too_often = Count(often, u"m_Activations") == 3 && !Holds(often);
+            time(46), both(false);
+            Expect(too_often && Count(often, u"m_Activations") == 2 && Real(often, u"m_ChosenTimeLimit") == 7, "who did it too often gets a new limit");
+
+            // How many things are kept
+            ScriptObject &number = Judge(u"SHGameAI.SHAIStateMemObjectNumber"), &several = Make(u"SHGameAI.UtilArrayOfAgents");
+            Of<ScriptName>(number, u"m_MemoryTag") = Name(u"Thing"), Byte(number, u"m_Operation") = 2;
+            const bool no_memory = !Holds(number);
+            Begin(number);
+            const bool nothing = Holds(number);
+            Put(several, u"m_Array", { &his, me, nullptr }), KeepInMind(machine, state, *memory, Name(u"Thing"), &several);
+            const auto is = [&](uint8_t how, int32_t many) { return Byte(number, u"m_Operation") = how, Whole(number, u"m_Number") = many, Holds(number); };
+            Expect(no_memory && nothing && is(2, 3) && !is(2, 2) && is(0, 4) && !is(0, 3) && is(1, 3) && !is(1, 2) && is(3, 3) && !is(3, 4) && is(4, 2) && !is(4, 3) && !is(5, 3), "how many things are kept");
+            KeepInMind(machine, state, *memory, Name(u"Thing"), &his);
+            Expect(is(2, 1), "one is one");
+
+            // Who is kept
+            ScriptObject &kept = Judge(u"SHGameAI.SHAIStateMemTypedAgentPresent"), &type = Kind(u"Direct");
+            Of<ScriptName>(kept, u"m_MemoryTag") = Name(u"Nobody"), In(kept, u"m_SupportedObject") = &type, Put(type, u"m_ActorType", { Class(u"SHGame.SHPlayerPawn") }), Begin(kept);
+            const bool nobody = !Holds(kept);
+            Of<ScriptName>(kept, u"m_MemoryTag") = Name(u"Thing");
+            const bool no_player = !Holds(kept);
+            KeepInMind(machine, state, *memory, Name(u"Thing"), me);
+            const bool a_player = Holds(kept);
+            Yes(kept, u"m_MeAsAgentTestRequired") = true;
+            const bool myself = Holds(kept);
+            KeepInMind(machine, state, *memory, Name(u"Thing"), &his);
+            Expect(nobody && no_player && a_player && myself && !Holds(kept), "somebody of a kind, or oneself");
+
+            // Areas that one is in
+            ScriptObject &inside = Judge(u"SHGameAI.SHAIStateIsInVolume"), &area = Make(u"Engine.Actor"), &areas = Kind(u"Direct");
+            In(inside, u"m_SupportedVolumes") = &areas, Put(areas, u"m_ActorType", { Class(u"SHGame.SHPawn") });
+            const bool in_none = !Holds(inside);
+            Put(*murphy, u"Touching", { &area });
+            const bool in_another = !Holds(inside);
+            Put(*murphy, u"Touching", { &area, &enemy });
+            Expect(in_none && in_another && Holds(inside), "an area of a kind"), Put(*murphy, u"Touching", {});
+
+            // A way to walk up and down
+            ScriptObject& walks = Judge(u"SHGameAI.SHAIStateIsPatrollingPossible");
+            Of<ScriptName>(walks, u"m_PatrolPointsMemTag") = Name(u"Points");
+            const bool unknown = !Holds(walks);
+            ScriptObject& points = Make(u"SHGameAI.UtilArrayOfAgents");
+            KeepInMind(machine, state, *memory, Name(u"Points"), &points);
+            const bool empty = !Holds(walks);
+            Put(points, u"m_Array", { &his });
+            Expect(unknown && empty && Holds(walks), "a way to walk up and down");
+
+            // An enemy at the foot of a wall
+            ScriptObject& below = Judge(u"SHGameAI.SHAIStateEnemyBelow");
+            Real(below, u"m_MaxVerticalDistance") = 500, Real(below, u"m_Distance") = 60, Way(*In(*body, u"m_Position"), u"m_Act") = { 0, 0, 300 };
+            Stand(Make(u"Engine.Actor"), { 0, 0, -10 }, 200, 10), Yes(*state.levels[0].actors.back(), u"bWorldGeometry") = true;
+            Begin(below);
+            const Vector ground = Way(below, u"m_LastCheckResult");
+            Expect(std::fabs(ground.z - 0.5f) < 0.01f && Way(below, u"m_MyLastPos") == Vector{ 0, 0, 300 } && !Holds(below), "the ground below; nobody is there");
+            hunts(&his);
+            const bool too_far = !Holds(below);
+            Way(enemy, u"Location") = { 50, 0, 0 };
+            const bool is_below = Holds(below);
+            Way(*In(*body, u"m_Position"), u"m_Act") = { 120, 0, 300 };
+            const bool moved_away = !Holds(below);
+            Expect(too_far && is_below && moved_away && Way(below, u"m_LastCheckResult").x == 120, "an enemy is, until one moves away");
+
+            // A place in a group
+            ScriptObject& placed = Judge(u"SHGameAI.SHAIStateCorrectGroupPosition");
+            Real(placed, u"m_DistFromEnemy") = 100, Real(placed, u"m_MaxDistanceFromCorrectPosition") = 20, Way(enemy, u"Location") = { 0, 2000, 0 }, Way(*now, u"m_DirectionFromEnemy") = { 100, 0, 0 };
+            const auto at = [&](const Vector& place) { return Way(*In(*body, u"m_Position"), u"m_Act") = place, Holds(placed); };
+            hunts(nullptr);
+            const bool without = at({ 999, 0, 0 });
+            hunts(&his); // it is to be 100 away
+            Expect(without && at({ 100, 2000, 0 }) && at({ 85, 2000, 0 }) && !at({ 130, 2000, 0 }), "a place around the enemy");
+            Way(*now, u"m_DirectionFromEnemy") = {};
+            Expect(at({ 0, 1900, 0 }) && !at({ 0, 1800, 0 }), "on any side, if there is no order");
+
+            // Whom it is worth running to
+            ScriptObject &runs = Judge(u"SHGameAI.SHAIStateNapierRunToAP"), &goal = Person(u"SHGame.SHPawn", { 0, 300, 0 }), &of_goal = Agent(&goal);
+            Of<ScriptName>(runs, u"m_ActorMemTag") = Name(u"Goal"), Real(runs, u"m_CoefMy") = 1, Real(runs, u"m_CoefEnemy") = -1, Byte(runs, u"m_Operation") = 0;
+            const bool to_nobody = !Holds(runs);
+            KeepInMind(machine, state, *memory, Name(u"Goal"), &of_goal), Way(*In(*body, u"m_PosBody"), u"m_Act") = {};
+            const bool first_there = Holds(runs);
+            Way(enemy, u"Location") = { 0, 200, 0 };
+            const bool second = !Holds(runs);
+            hunts(nullptr);
+            Expect(to_nobody && first_there && second && Holds(runs), "whether one is there before the enemy");
+
+            // An enemy that is reserved
+            ScriptObject& reserved = Judge(u"SHGameAI.SHAIStateReserveEnemy");
+            hunts(&his), Of<ScriptName>(reserved, u"m_Purpose") = Name(u"Fight"), Whole(reserved, u"m_AllowedLockNumber") = 3, Yes(reserved, u"m_StateChecked") = true;
+            Of<ScriptName>(Default(u"SHGameAI.SHAIServiceRequestExternal"), u"m_ServiceID") = Name(u"ExternalCommunication"), Byte(Default(u"SHGameAI.SHAIServiceRequestReserve"), u"m_Status") = 1;
+            Begin(reserved);
+            const bool unasked = !Yes(reserved, u"m_StateChecked");
+            const bool refused = !Holds(reserved);
+            ScriptObject *const request = In(reserved, u"m_ReservationRequest"), *const news = At(*others, u"m_NewRequests");
+            Expect(unasked && refused && request && In(*request, u"m_DesiredResource") == &his && In(*request, u"m_Requester") == me && Of<ScriptName>(*request, u"m_Purpose") == Name(u"Fight") && Whole(*request, u"m_AllowedLockNumber") == 3, "one asks for an enemy");
+            Expect(news && In(*news, u"m_RequestToPass") == request && !In(*news, u"m_Target") && Count(*others, u"m_NewRequests") == 1, "all others");
+            Byte(*request, u"m_Status") = 0;
+            Expect(Holds(reserved) && Count(*others, u"m_NewRequests") == 1, "and gets them");
+            GoOn(reserved);
+            const bool still = In(reserved, u"m_ReservationRequest") == request && !Yes(reserved, u"m_StateChecked");
+            GoOn(reserved);
+            Expect(still && !In(reserved, u"m_ReservationRequest") && Byte(*request, u"m_Status") == 2, "until nobody wants to know any more");
+
+            // What the enemy thinks. Here it is one's own mind
+            ScriptObject &asks = Judge(u"SHGameAI.SHAIStateEnemyState"), &wish = Judge(u"OurGameAI.AIDesireSimple");
+            In(asks, u"m_DesireToCheck") = &wish, In(wish, u"m_AssociatedBehaviour") = &Judge(u"OurGameAI.AIBehaviourEmpty"), Real(wish, u"m_BaseDesirability") = 1, Byte(*mind, u"m_Status") = 2, hunts(nullptr);
+            GoOn(asks);
+            const bool no_enemy = !Holds(asks) && !In(asks, u"m_ActualDesire");
+            hunts(&his), GoOn(asks);
+            const bool no_mind = !Holds(asks) && !In(asks, u"m_ActualPawn");
+            hunts(me), GoOn(asks);
+            ScriptObject* const copy = In(asks, u"m_ActualDesire");
+            Expect(no_enemy && no_mind && copy && copy != &wish && In(*copy, u"m_BrainWrapper") == mind && In(asks, u"m_ActualPawn") == me && Holds(asks), "what the enemy wants");
+            GoOn(asks);
+            const bool the_same = In(asks, u"m_ActualDesire") == copy;
+            Of<ScriptName>(asks, u"m_ActualPawnName") = Name(u"Somebody"), GoOn(asks);
+            const bool anew = In(asks, u"m_ActualDesire") && In(asks, u"m_ActualDesire") != copy;
+            hunts(nullptr), GoOn(asks);
+            Expect(the_same && anew && !In(asks, u"m_ActualDesire") && !In(asks, u"m_ActualPawn") && !Holds(asks), "for as long as it is the same");
+
+            // Parts of a place, and people who can still come
+            ScriptObject &part = Judge(u"SHGameAI.SHAIStateIsOnActionComponent"), &place = Make(u"SHGame.ActionPoint2"), &first = Make(u"Engine.Object");
+            const bool on_none = !Holds(part);
+            In(*now, u"m_ActionPoint") = &Agent(&place, u"SHGameAI.AIAgentActor"), Whole(place, u"m_ActiveCompIndex") = -1;
+            const bool any_part = Holds(part);
+            Put(place, u"m_CompList", { &first }), Whole(place, u"m_ActiveCompIndex") = 0, In(part, u"m_ActionComponent") = Class(u"SHGame.SHPawn");
+            const bool another = !Holds(part);
+            In(part, u"m_ActionComponent") = Class(u"Engine.Object");
+            Expect(on_none && any_part && another && Holds(part), "a part of a place where something is done");
+            ScriptObject &room = Judge(u"SHGameAI.SHAIStateCanSpawnPawn"), &loader = Make(u"SHGame.LoadingSubsystem");
+            const bool nobody_counts = Holds(room);
+            state.subsystems = { nullptr, &loader };
+            const bool full = !Holds(room);
+            Whole(loader, u"m_FrameSpawnedPawnsLimit") = 1;
+            Expect(nobody_counts && full && Holds(room), "whether one more person can come");
+        }
+
         void Cameras()
         {
             ScriptObject &op = Make(u"SHGame.SeqAct_StaticCamera"), &eye = Make(u"SHGame.SHCameraActor"), &hud = Make(u"SHGame.SHHudWorker"), &rules = Make(u"OurGameInput.InputLayer_Rules");
@@ -551,7 +721,7 @@ int main()
 {
     more_tasks = { { "SHPawn", "OnToggle", "one: Action" }, { "MaterialInstance", "SetParent", "one: To", false } };
     int failures = 0;
-    for (void (Test::*const part)() : { &Test::Kinds, &Test::Places, &Test::Things, &Test::Conditions, &Test::Wishes, &Test::Notes, &Test::Cameras, &Test::Materials })
+    for (void (Test::*const part)() : { &Test::Kinds, &Test::Places, &Test::Things, &Test::Conditions, &Test::Judgements, &Test::Wishes, &Test::Notes, &Test::Cameras, &Test::Materials })
         try
         {
             Test t; // each begins anew

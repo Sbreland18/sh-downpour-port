@@ -69,7 +69,7 @@ namespace Native
             {
                 const auto b = Take(size_t(-length) * 2);
                 for (size_t i = 0; i < b.size(); i += 2)
-                    text.push_back(char16_t(b[i] << 8 | b[i + 1]));
+                    text.push_back(char16_t(b[i] | b[i + 1] << 8)); // the lower byte first, unlike all else: 82357FC8 turns them
             }
             while (!text.empty() && text.back() == 0)
                 text.pop_back();

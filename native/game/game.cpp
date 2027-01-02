@@ -51,7 +51,7 @@ namespace Native
     }
 
     Game::Game(const std::filesystem::path& content, std::function<void(const std::string&)> said, Voices* voices)
-        : m_content(content), m_said(std::move(said)), m_settings(SettingsFiles::Parse(Contents(content / "Coalesced_INT.bin"))), m_world(m_program), m_machine(m_program, m_world)
+        : m_content(content), m_said(std::move(said)), m_settings(SettingsFiles::Parse(Contents(content / "Coalesced_INT.bin"))), m_world(m_program), m_machine(m_program, m_world), m_films(m_machine, m_state)
     {
         m_world.UseSettings(&m_settings);
         // A level that went away leaves its file open here, but nobody finds its objects any more.
@@ -172,8 +172,11 @@ namespace Native
         const std::u16string letters = FilmLetters(m_machine);
         if (!LoadPackage(letters.substr(0, letters.find(u'.')) + u"_SF")) // as cooked packages are called that are loaded by themselves
             m_said("no letters for the interface");
+        if (!LoadPackage(u"loader_default_SF"))
+            m_said("no film for what takes a while");
         StartEngine(m_machine, m_state);
         m_state.load_now(std::numeric_limits<float>::infinity());
+        m_films.Prepare(m_said);
         m_always = uint32_t(m_program.PackageCount()); // 829FF008
         for (const ScriptObject& o : m_world.Made())
             if (o.data)
@@ -188,6 +191,7 @@ namespace Native
     void Game::Turn(float seconds)
     {
         m_now += seconds, m_seconds = seconds, m_state.mixer.clock = m_now;
+        m_films.Tick(seconds);
         LoadNext();
         if (const std::optional<std::u16string> name = std::exchange(m_wanted_save, std::nullopt))
         {

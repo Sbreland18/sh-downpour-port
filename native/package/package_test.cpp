@@ -115,7 +115,7 @@ namespace
             w.Name(0);
         }
         w.U32(uint32_t(-2)); // one 16-bit character and the closing zero
-        w.bytes.insert(w.bytes.end(), { 0x20, 0xAC, 0, 0 });
+        w.bytes.insert(w.bytes.end(), { 0xAC, 0x20, 0, 0 }); // the lower byte first
         w.Name(0);
 
         w.Set(tables + 16, 2);

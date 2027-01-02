@@ -3,6 +3,7 @@
 
 #include "content.h"
 #include "fields.h"
+#include "full_screen_films.h"
 #include "heard_sounds.h"
 #include "map_address.h"
 #include "settings_files.h"
@@ -36,6 +37,7 @@ namespace Native
 
         ScriptMachine& Machine() { return m_machine; }
         EngineState& State() { return m_state; }
+        FullScreenFilms& Films() { return m_films; } // while something is loaded; whoever owns the game lets them go on
 
     private:
         struct Wanted
@@ -57,6 +59,7 @@ namespace Native
         ObjectWorld m_world;
         ScriptMachine m_machine;
         EngineState m_state;
+        FullScreenFilms m_films;
         Gamepads m_gamepads;
         std::optional<SoundPlayer> m_sounds;
         double m_now = 0.0;

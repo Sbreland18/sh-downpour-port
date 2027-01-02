@@ -53,7 +53,7 @@ add_library(DownpourNative STATIC
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/world_frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/crowds.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/film_steps.cpp engine/screen_texts.cpp engine/screen_steps.cpp engine/sign_in.cpp engine/level_areas.cpp engine/volumes.cpp engine/walls.cpp engine/interface_screens.cpp engine/interface_clients.cpp engine/book_clients.cpp engine/book_contents.cpp engine/books.cpp engine/puzzles.cpp engine/scenery.cpp engine/film_keys.cpp engine/film_values.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/lethal_lightning.cpp engine/wheelman.cpp engine/graded_sounds.cpp engine/radios.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/achievements.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_services.cpp engine/path_following.cpp engine/mind_body.cpp engine/aiming.cpp engine/mind_actions.cpp engine/mind_deeds.cpp engine/mind_deeds_others.cpp engine/mind_deeds_monsters.cpp engine/death_screen.cpp engine/monsters.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/behaviours.cpp engine/contests.cpp engine/player_buttons.cpp engine/scripted_input.cpp engine/mind_troubles.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/chapters.cpp engine/front_end.cpp engine/main_menu.cpp engine/main_menu_lists.cpp engine/main_menu_games.cpp engine/dialogs.cpp engine/player_change.cpp engine/player_pictures.cpp
+    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/world_frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/crowds.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/film_steps.cpp engine/screen_texts.cpp engine/screen_steps.cpp engine/sign_in.cpp engine/level_areas.cpp engine/volumes.cpp engine/walls.cpp engine/interface_screens.cpp engine/interface_clients.cpp engine/book_clients.cpp engine/book_contents.cpp engine/books.cpp engine/puzzles.cpp engine/scenery.cpp engine/film_keys.cpp engine/film_values.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/lethal_lightning.cpp engine/wheelman.cpp engine/graded_sounds.cpp engine/radios.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/achievements.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_services.cpp engine/path_following.cpp engine/mind_body.cpp engine/aiming.cpp engine/mind_actions.cpp engine/mind_deeds.cpp engine/mind_deeds_others.cpp engine/mind_deeds_monsters.cpp engine/death_screen.cpp engine/monsters.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/behaviours.cpp engine/contests.cpp engine/player_buttons.cpp engine/scripted_input.cpp engine/mind_troubles.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/loading_hints.cpp engine/full_screen_films.cpp engine/chapters.cpp engine/front_end.cpp engine/main_menu.cpp engine/main_menu_lists.cpp engine/main_menu_games.cpp engine/dialogs.cpp engine/player_change.cpp engine/player_pictures.cpp
     engine/engine_start.cpp engine/game_window.cpp engine/window_keys.cpp engine/platform.cpp engine/notices_film.cpp engine/actions.cpp engine/sight.cpp engine/controller_turn.cpp engine/player_figure.cpp
     engine/walkable.cpp engine/enemy_behaviours.cpp engine/ordered_commands.cpp engine/ways.cpp engine/things_used.cpp engine/foot_steps.cpp
     engine/smashed_things.cpp
@@ -230,6 +230,9 @@ add_executable(NativeCrowdsTest engine/crowds_test.cpp)
 target_link_libraries(NativeCrowdsTest PRIVATE DownpourNative)
 add_test(NAME native_crowds COMMAND NativeCrowdsTest)
 
+add_executable(NativeLoadingHintsTest engine/loading_hints_test.cpp)
+target_link_libraries(NativeLoadingHintsTest PRIVATE DownpourNative)
+add_test(NAME native_loading_hints COMMAND NativeLoadingHintsTest)
 add_executable(NativeRadiosTest engine/radios_test.cpp)
 target_link_libraries(NativeRadiosTest PRIVATE DownpourNative)
 add_test(NAME native_radios COMMAND NativeRadiosTest)
@@ -528,7 +531,7 @@ elseif(TARGET DownpourGpu)
     set(NATIVE_AUDIO DownpourAudio)
 endif()
 if(NATIVE_GPU)
-    add_library(DownpourNativeShow STATIC scene/box_counter.cpp scene/drawn_films.cpp scene/fine_ripples.cpp scene/scene_renderer.cpp scene/scene_shaders.cpp scene/screen_steps.cpp show/film_renderer.cpp)
+    add_library(DownpourNativeShow STATIC scene/box_counter.cpp scene/drawn_films.cpp scene/fine_ripples.cpp scene/scene_renderer.cpp scene/scene_shaders.cpp scene/screen_steps.cpp show/film_renderer.cpp show/loading_picture.cpp)
     target_include_directories(DownpourNativeShow PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/show" "${PROJECT_SOURCE_DIR}/runtime/gpu")
     target_link_libraries(DownpourNativeShow PUBLIC DownpourNative PRIVATE DOWNPOURXenosRecomp) # what xenos_shader.h speaks of
     if(MSVC) # clang-cl
@@ -585,6 +588,9 @@ if(NATIVE_GPU)
         configure_file("${CMAKE_CURRENT_BINARY_DIR}/native_icon.rc.in" "${CMAKE_CURRENT_BINARY_DIR}/native_icon.rc" COPYONLY)
         target_sources(NativePlay PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/native_icon.rc")
     endif()
+    add_executable(NativeHelperTest show/helper_test.cpp)
+    target_link_libraries(NativeHelperTest PRIVATE DownpourNativeShow ${NATIVE_GPU})
+    add_test(NAME native_helper COMMAND NativeHelperTest)
     add_executable(NativeWindowInputTest show/window_input_test.cpp show/window_input.cpp)
     target_link_libraries(NativeWindowInputTest PRIVATE DownpourNativeShow ${NATIVE_INPUT} SDL3::SDL3-static)
     add_test(NAME native_window_input COMMAND NativeWindowInputTest)

@@ -28,6 +28,7 @@
 #include "engine.h"
 #include "player_keys.h"
 #include "player_settings.h"
+#include "loading_hints.h"
 #include "array_growth.h"
 #include "animation_keys.h"
 #include "animation_nodes.h"
@@ -858,6 +859,21 @@ PPC_FUNC(sub_82A096C0)
 }
 PPC_FUNC(sub_82FE5058) { (void)base; ctx.r3.s64 = g_guest_random.Next(); }
 
+// Who kills the player again and again, for the advice while something is loaded
+namespace { std::optional<std::u16string> g_killer; }
+extern "C" void __imp__sub_82B63DB8(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_82B63DB8)
+{
+    if (!g_killer)
+        return __imp__sub_82B63DB8(ctx, base);
+    const uint32_t out = ctx.r3.u32, count = g_killer->empty() ? 0 : uint32_t(g_killer->size()) + 1, letters = count ? Allocate(count * 2) : 0;
+    for (uint32_t i = 0; i + 1 < count; i++)
+        PPC_STORE_U16(letters + i * 2, uint16_t((*g_killer)[i]));
+    PPC_STORE_U32(out, letters);
+    PPC_STORE_U32(out + 4, count);
+    PPC_STORE_U32(out + 8, count);
+}
+
 namespace
 {
     // What the original writes: pages are read-only until the first write, which keeps their old content.
@@ -1106,6 +1122,8 @@ namespace
                 RunClouds(functions, compared, untested, wrong, runs, abandoned, missing), RunTexts(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "sign-in") && mine())
                 RunSignIn(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "loading-hints") && mine())
+                RunLoadingHints(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "areas") && mine())
                 RunAreas(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "water")
@@ -7218,6 +7236,7 @@ namespace
 #include "puzzles_parity.inl"
 #include "clouds_parity.inl"
 #include "sign_in_parity.inl"
+#include "loading_hints_parity.inl"
 #include "frame_parity.inl"
 #include "meetings_parity.inl"
 #include "marks_parity.inl"

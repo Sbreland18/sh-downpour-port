@@ -463,11 +463,11 @@ namespace Native
         state.level_requests = before;
     }
 
-    void EndWorld(ScriptMachine& m, EngineState& state, const MapAddress& next)
+    bool EndWorld(ScriptMachine& m, EngineState& state, const MapAddress& next)
     {
         ScriptObject& engine = Needed(state.engine);
         if (!WorldInfo(state))
-            return; // the first map of all
+            return false; // the first map of all
         ForgetPlaces(m, state);
         TellBefore(m, state);
         ServicesBeforeMap(m, state);
@@ -481,7 +481,7 @@ namespace Native
             Field<std::u16string>(m, engine, u"TransitionGameType") = OptionOf(next, u"Game=").value_or(std::u16string());
             Field<uint8_t>(m, engine, u"TransitionType") = 0; // it says "loading" only while the screen is painted once more
         }
-        ShowLoadingScreen(m, state, next.map, OptionOf(next, u"chapter=").value_or(std::u16string()));
+        const bool shows = ShowLoadingScreen(m, state, next.map, OptionOf(next, u"chapter=").value_or(std::u16string()));
         FinishStreaming(m, state);
         EndAllBodies(m, state);
         // 827663B0
@@ -497,5 +497,6 @@ namespace Native
         EndSounds(m, state);
         state.levels.clear(), state.hidden_levels.clear(), state.spare_bodies.clear(), state.spare_joints.clear();
         state.world = state.lines = state.brief_lines = state.current = nullptr, state.scene = 0;
+        return shows;
     }
 }

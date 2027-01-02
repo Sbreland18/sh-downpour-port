@@ -13,7 +13,8 @@ namespace Native
     void FinishStreaming(ScriptMachine& m, EngineState& state, int32_t requests = 0, const std::function<void()>& wait = {});
 
     // The first half of 825C2EB8: everybody forgets the world, and the players leave it. Its objects stay until their packages are given back.
-    void EndWorld(ScriptMachine& m, EngineState& state, const MapAddress& next);
+    // Whether a film is over the screen from then on
+    bool EndWorld(ScriptMachine& m, EngineState& state, const MapAddress& next);
     // 82B66878: the object that was the game of a map goes for good, after nobody has referred to it any more. Who kept lists for it goes too.
     void GameGoes(ScriptMachine& m, EngineState& state, ScriptObject& game);
     // 82761978: the first level of a new world, which has been read. It is the only one now, and nobody plays in it yet.

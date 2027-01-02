@@ -1,5 +1,6 @@
 #include "loading.h"
 
+#include "books.h"
 #include "diary.h"
 #include "hands.h"
 #include "level_steps.h"
@@ -56,8 +57,10 @@ namespace Native
                                                    std::tuple(u"SHGame.ObjectivesSaveData", u"Objectives", u"SHGame.Objectives"), std::tuple(u"SHGame.TipsSaveData", u"Tips", u"SHGame.Tips") })
                 if (kind(cls))
                     return DiaryPart(m, state, name, part);
-            if (kind(u"SHGame.SHPawnSaveData")) // 82C23FC0
-                throw NotWritten("the player whom a saved game is about");
+            if (kind(u"SHGame.SHPawnSaveData") && Field<bool>(m, data, u"PlayerPawn")) // 82C23FC0: nobody; but the body until now goes, and the books that it has in its hands
+                if (ScriptObject* const person = PersonOfPlayer(m, state); person && Is(m, *person, u"SHGame.SHPawn"))
+                    if (ScriptObject* const shelf = ShelfOf(m, state))
+                        PutBooksAway(m, state, *shelf);
             return nullptr; // 82882AD0
         }
 
@@ -228,8 +231,8 @@ namespace Native
         std::u16string text;
         for (uint64_t i = 0; i < count; i++)
         {
-            const char16_t first = Byte();
-            text += wide ? char16_t(first << 8 | Byte()) : first;
+            const char16_t first = Byte(); // the lower one
+            text += wide ? char16_t(Byte() << 8 | first) : first;
         }
         return text.substr(0, text.find(u'\0'));
     }

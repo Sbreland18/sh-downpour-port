@@ -169,58 +169,13 @@ namespace Native
             return {};
         }
 
-        std::shared_ptr<const Flash::Movie> MovieOf(ScriptMachine& m, EngineState& state, ScriptObject* info)
-        {
-            if (!info || !m.Use(info)->type || !info->type->by_name.contains({ m.World().Names().Index(u"RawData"), 0 }))
-                return nullptr;
-            auto& known = FilmsOf(state).movies[info];
-            if (const ScriptArray& data = Field<ScriptArray>(m, *info, u"RawData"); !known && data.count)
-                known = Flash::ReadMovie({ reinterpret_cast<const uint8_t*>(data.data), size_t(data.count) });
-            return known;
-        }
-
-        // Another film by the name of its file, which one of them has in it: the one next to it, or any that is called so
-        std::shared_ptr<const Flash::Movie> OtherMovie(ScriptMachine& m, EngineState& state, const std::u16string& file, const std::shared_ptr<const Flash::Movie>& by)
-        {
-            std::u16string name = Folded(file.substr(0, file.find_last_of(u'.')));
-            name = name.substr(name.find_last_of(u'/') + 1);
-            for (const auto& [info, movie] : FilmsOf(state).movies)
-                if (movie == by)
-                {
-                    const std::u16string path = info->path.substr(0, info->path.find_last_of(u'.') + 1) + name;
-                    if (const auto one = MovieOf(m, state, m.World().Find(path)))
-                        return one;
-                    break;
-                }
-            const std::u16string end = u"." + name;
-            for (const ScriptObject& one : m.World().Objects())
-                if (one.path.size() > end.size() && Folded(one.path.substr(one.path.size() - end.size())) == end)
-                    if (const auto movie = MovieOf(m, state, const_cast<ScriptObject*>(&one)))
-                        return movie;
-            return nullptr;
-        }
-
         void Open(ScriptMachine& m, EngineState& state, const Film& film)
         {
-            const auto movie = MovieOf(m, state, film->info);
+            const auto movie = FilmFile(m, state, film->info);
             if (!movie)
                 throw ScriptError("a film without a file");
             InterfaceFilm* const one = film.get();
-            Flash::Host host;
-            host.load = [&m, &state](const std::u16string& file, const std::shared_ptr<const Flash::Movie>& by) { return OtherMovie(m, state, file, by); };
-            const auto texts = [&m](const char16_t* section) { return m.World().Settings() ? m.World().Settings()->Find(uR"(..\..\SHGame\Localization\INT\GFxUI.int)", section) : nullptr; };
-            // "$hydra" stands for the font that the texts name so: "hydra,Normal"
-            host.font = [fonts = texts(u"Fonts")](const std::u16string& name, bool, bool) {
-                if (name.size() < 2 || name[0] != u'$')
-                    return std::u16string();
-                const std::u16string* const font = fonts ? fonts->Find(name.substr(1)) : nullptr;
-                return font ? font->substr(0, font->find(u',')) : name.substr(1);
-            };
-            if (const auto letters = MovieOf(m, state, m.World().Find(FilmLetters(m))))
-                host.fonts.push_back(letters);
-            else if (FilmsOf(state).letters)
-                host.fonts.push_back(FilmsOf(state).letters);
-            host.random = [&random = FilmsOf(state).random] { return std::uniform_real_distribution<>()(random); }; // it has numbers of its own
+            Flash::Host host = HostOfFilms(m, state);
             host.call = [&m, one](Flash::Playback&, const std::u16string& name, std::span<const Flash::Value> values) { return CallScripts(m, *one, name, values); };
             host.command = [&m, one](const std::u16string& command, const std::u16string& values) { HearCommand(m, *one, command, values); };
             film->playback = std::make_unique<Flash::Playback>(movie, host, false);
@@ -236,7 +191,7 @@ namespace Native
             if (FilmsOf(state).Of(&player))
                 CloseMovie(m, state, player, true);
             ScriptObject* const info = Field<ScriptObject*>(m, player, u"MovieInfo");
-            if (!info || !MovieOf(m, state, info))
+            if (!info || !FilmFile(m, state, info))
                 return nullptr;
             const Film film = std::make_shared<InterfaceFilm>();
             film->owner = &player, film->info = info;
@@ -480,6 +435,61 @@ namespace Native
         using namespace std::chrono;
         const InterfaceFilms& all = FilmsOf(state);
         return all.clock ? all.clock() : duration<double>(steady_clock::now().time_since_epoch()).count();
+    }
+
+    std::shared_ptr<const Flash::Movie> FilmFile(ScriptMachine& m, EngineState& state, ScriptObject* info)
+    {
+        if (!info || !m.Use(info)->type || !info->type->by_name.contains({ m.World().Names().Index(u"RawData"), 0 }))
+            return nullptr;
+        auto& known = FilmsOf(state).movies[info];
+        if (const ScriptArray& data = Field<ScriptArray>(m, *info, u"RawData"); !known && data.count)
+            known = Flash::ReadMovie({ reinterpret_cast<const uint8_t*>(data.data), size_t(data.count) });
+        return known;
+    }
+
+    std::shared_ptr<const Flash::Movie> OtherFilmFile(ScriptMachine& m, EngineState& state, const std::u16string& file, const std::shared_ptr<const Flash::Movie>& by, ScriptObject** whose)
+    {
+        const auto found = [&](const ScriptObject* one) {
+            if (whose)
+                *whose = const_cast<ScriptObject*>(one);
+        };
+        std::u16string name = Folded(file.substr(0, file.find_last_of(u'.')));
+        name = name.substr(name.find_last_of(u'/') + 1);
+        for (const auto& [info, movie] : FilmsOf(state).movies)
+            if (movie == by)
+            {
+                const std::u16string path = info->path.substr(0, info->path.find_last_of(u'.') + 1) + name;
+                ScriptObject* const next = m.World().Find(path);
+                if (const auto one = FilmFile(m, state, next))
+                    return found(next), one;
+                break;
+            }
+        const std::u16string end = u"." + name;
+        for (const ScriptObject& one : m.World().Objects())
+            if (one.path.size() > end.size() && Folded(one.path.substr(one.path.size() - end.size())) == end)
+                if (const auto movie = FilmFile(m, state, const_cast<ScriptObject*>(&one)))
+                    return found(&one), movie;
+        return nullptr;
+    }
+
+    Flash::Host HostOfFilms(ScriptMachine& m, EngineState& state)
+    {
+        Flash::Host host;
+        host.load = [&m, &state](const std::u16string& file, const std::shared_ptr<const Flash::Movie>& by) { return OtherFilmFile(m, state, file, by); };
+        const auto texts = [&m](const char16_t* section) { return m.World().Settings() ? m.World().Settings()->Find(uR"(..\..\SHGame\Localization\INT\GFxUI.int)", section) : nullptr; };
+        // "$hydra" stands for the font that the texts name so: "hydra,Normal"
+        host.font = [fonts = texts(u"Fonts")](const std::u16string& name, bool, bool) {
+            if (name.size() < 2 || name[0] != u'$')
+                return std::u16string();
+            const std::u16string* const font = fonts ? fonts->Find(name.substr(1)) : nullptr;
+            return font ? font->substr(0, font->find(u',')) : name.substr(1);
+        };
+        if (const auto letters = FilmFile(m, state, m.World().Find(FilmLetters(m))))
+            host.fonts.push_back(letters);
+        else if (FilmsOf(state).letters)
+            host.fonts.push_back(FilmsOf(state).letters);
+        host.random = [&random = FilmsOf(state).random] { return std::uniform_real_distribution<>()(random); }; // it has numbers of its own
+        return host;
     }
 
     std::u16string FilmLetters(ScriptMachine& m)

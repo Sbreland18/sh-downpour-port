@@ -3,12 +3,14 @@
 
 #include "things_people.h"
 
+#include "doors.h"
 #include "fragments.h"
 #include "game_begins.h"
 #include "level_steps.h"
 #include "sequences.h"
 #include "settings_files.h"
 #include "world_loading.h"
+#include "animation_trees.h"
 
 #include <array>
 
@@ -292,7 +294,78 @@ namespace
             Expect(!in(*game, u"HUD") && !in(*game, u"GameStats") && !in(*game, u"m_PostAsyncTicker") && list(*around.saves, u"RegistredEntries").count == 0, "saved games know nothing of it either");
         }
 
-        void Run() { Whom(), Effects(), Places(), Ready(), Pieces(), Worlds(), Goes(); }
+        // A door begins with its level: closed, ajar or open to one side, and locked or not
+        void DoorsBegin()
+        {
+            struct Made
+            {
+                ScriptObject *door, *mesh, *squeak, *moves;
+                std::vector<ScriptObject*> films;
+            };
+            Holder h = holder();
+            Person& p = world_of(h);
+            const Around_ around = surroundings(p);
+            const auto door_of = [&](uint8_t wing, uint8_t lock) {
+                Made d{ &thing(p, u"SHGame.Door", { 100, 0, 40 }, 5, 40), &make(u"Engine.SkeletalMeshComponent"), &make(u"SHGame.SfxDoorSqueakEffect"), &make(u"Engine.AnimNodeBlendList"), {} };
+                ScriptObject &skin = *(in(*d.mesh, u"SkeletalMesh") = &make(u"Engine.SkeletalMesh")), &tree = *(in(*d.mesh, u"Animations") = &make(u"Engine.AnimTree"));
+                in(*d.door, u"SkeletalMeshComponent") = d.mesh, in(*d.mesh, u"Owner") = d.door, real(*d.mesh, u"Scale") = 1, vector(*d.mesh, u"Scale3D") = { 1, 1, 1 };
+                in(*d.door, u"SoundEffectDoorPeek") = d.squeak, byte(*d.squeak, u"CurrentState") = 3, real(*d.squeak, u"StopTimer") = 5;
+                in(*d.door, u"SoundPeek") = &make(u"Engine.SoundCue"), in(*d.door, u"SoundPeekLoop") = &make(u"Engine.SoundCue"), in(*d.door, u"AudioComponentClose") = &make(u"Engine.Object");
+                Skeleton& bones = p.state.skeletons[&skin];
+                bones.bones = { name(u"root"), name(u"Door") }, bones.parents = { 0, 0 }, bones.rest = { { { 0, 0, 0, 1 }, {} }, { { 0, 0, 0, 1 }, {} } }, bones.details = { { { 0, 1 }, {}, false } };
+                named(*d.moves, u"NodeName") = named(*d.door, u"NodeName") = name(u"DoorAnimNode"), named(*d.door, u"BoneName") = name(u"Door");
+                in(tree, u"SkelComponent") = in(*d.moves, u"SkelComponent") = d.mesh, more(tree, u"Children").Get<ScriptObject*>(u"Anim") = d.moves;
+                ResizeArray(ElementOf(machine, *d.moves, u"TargetWeight"), list(*d.moves, u"TargetWeight"), 14);
+                for (int i = 0; i < 14; i++)
+                {
+                    ScriptObject &swing = make(u"Engine.AnimNodeSequence"), &film = make(u"Engine.AnimSequence");
+                    real(film, u"SequenceLength") = float(2 + i), count(film, u"NumFrames") = 20, in(swing, u"SkelComponent") = d.mesh, more(*d.moves, u"Children").Get<ScriptObject*>(u"Anim") = &swing, d.films.push_back(&film);
+                }
+                StartTree(machine, p.state, *d.mesh, true);
+                for (int i = 0; i < 14; i++)
+                    in(*at(*d.moves, u"Children", i).Get<ScriptObject*>(u"Anim"), u"AnimSeq") = d.films[size_t(i)];
+                byte(*d.door, u"DefaultWingState") = wing, byte(*d.door, u"DefaultLockState") = lock, byte(*d.door, u"WingState") = byte(*d.door, u"LockState") = 7, yes(*d.door, u"IsPeeking") = true;
+                return d;
+            };
+            const auto exactly = [&](const ScriptObject* o, const char16_t* cls) { return o && o->type->id == program.Find(cls); };
+            const auto shown = [&](const Made& d) { return count(*d.moves, u"ActiveChildIndex"); };
+            const auto stands = [&](const Made& d) { return real(*at(*d.moves, u"Children", shown(d)).Get<ScriptObject*>(u"Anim"), u"CurrentTime"); };
+
+            const Made d = door_of(2, 1);
+            const auto note = [&](int32_t film, const char16_t* comment, float when, const char16_t* id = nullptr) {
+                const Members one = more(*d.films[size_t(film)], u"Notifies");
+                one.Get<ScriptName>(u"Comment") = name(comment), one.Get<float>(u"Time") = when;
+                if (id)
+                    named(*(one.Get<ScriptObject*>(u"Notify") = &make(u"SHGame.SHInteractionAnimNotify")), u"Id") = name(id);
+            };
+            note(0, u"latch", 0.25f), note(0, u"Nothing", 9), note(4, u"Slam", 1.5f, u"PLAYDOOROPEN"), note(13, u"PlayDoorClose", 2.5f);
+            InitDoor(machine, p.state, *d.door);
+            Expect(byte(*d.door, u"WingState") == 2 && byte(*d.door, u"LockState") == 1 && !yes(*d.door, u"IsPeeking") && shown(d) == 1 && stands(d) == 0, "a door that is closed begins");
+            Expect(in(*d.squeak, u"HighSpeedSoundCue") == in(*d.door, u"SoundPeek") && in(*d.squeak, u"LowSpeedSoundCue") == in(*d.door, u"SoundPeekLoop") && in(*d.squeak, u"Owner") == d.door && byte(*d.squeak, u"CurrentState") == 1 && byte(*d.squeak, u"DesiredState") == 1 && real(*d.squeak, u"StopTimer") == 0 && exactly(in(*d.door, u"AudioComponentClose"), u"SHGame.SHAudioComponent"),
+                "with what one hears of it");
+            Expect(real(*d.door, u"TimeNotifyPlayDoorLatch") == 0.25f && real(*d.door, u"TimeNotifyPlayDoorOpen") == 1.5f && real(*d.door, u"TimeNotifyPlayDoorClose") == 2.5f && real(*d.door, u"TimeNotifyPlayDoorSlam") == 0, "and when");
+            Expect(Near(vector(*d.door, u"DirCenter"), { 0, -1, 0 }) && Near(vector(*d.door, u"DirNormal"), { -1, 0, 0 }) && Near(vector(*d.door, u"DirOpenMin"), { -1, 0, 0 }) && Near(vector(*d.door, u"DirOpenMax"), { 1, 0, 0 }), "where its leaf goes");
+            Expect(count(*d.door, u"DoorBoneIndex") == 1 && list(*d.door, u"BonesToFix").count == 1 && *reinterpret_cast<ScriptName*>(list(*d.door, u"BonesToFix").data) == name(u"Door") && byte(*d.door, u"CollisionType") == 2 && byte(*d.door, u"Physics") == 0, "and the bone that is its leaf");
+            Expect(list(*around.lists, u"m_Interactions").count == 1 && list(*around.saves, u"RegistredEntries").count == 1 && at(*around.saves, u"RegistredEntries", 0).Get<ScriptObject*>(u"Container") == kind(u"SHGame.DoorSaveData"), "people can use it, and it belongs into saved games");
+
+            for (const uint8_t side : { 0, 1 })
+            {
+                const Made open = door_of(side, 1);
+                yes(*open.door, u"Autoclose") = side == 1, real(*open.door, u"AutocloseTimeout") = 4;
+                InitDoor(machine, p.state, *open.door);
+                Expect(byte(*open.door, u"WingState") == side && yes(*open.door, u"OpenToMin") == (side == 0) && yes(*open.door, u"UsedByPlayer") && shown(open) == 4 + side && stands(open) == float(6 + side) && real(*open.door, u"AutocloseTimer") == float(side * 4), "one that is open, to either side");
+            }
+            const Made both = door_of(1, 0), ajar = door_of(3, 2), locked = door_of(2, 0), odd = door_of(9, 9);
+            byte(*both.door, u"LockState") = 0, byte(*ajar.door, u"LockState") = 1;
+            for (const Made* one : { &both, &ajar, &locked, &odd })
+                InitDoor(machine, p.state, *one->door);
+            Expect(byte(*both.door, u"WingState") == 2 && byte(*both.door, u"LockState") == 0 && shown(both) == 5, "one that is locked already looks open, but counts as closed");
+            Expect(byte(*ajar.door, u"WingState") == 3 && byte(*ajar.door, u"LockState") == 2, "one that is ajar");
+            Expect(byte(*locked.door, u"LockState") == 0 && byte(*odd.door, u"WingState") == 7 && byte(*odd.door, u"LockState") == 7, "a locked one, and one that is nothing of that");
+            in(*odd.door, u"SoundEffectDoorPeek") = nullptr;
+            Expect(fails([&] { InitDoor(machine, p.state, *odd.door); }, "without a part"), "not without its parts");
+        }
+        void Run() { Whom(), Effects(), Places(), Ready(), Pieces(), Worlds(), Goes(), DoorsBegin(); }
     };
 }
 

@@ -374,7 +374,7 @@ namespace Native
             std::function<void()> halt, go_on;
             std::function<bool()> plays;
             std::function<void(bool)> under_menu; // the main menu lies over it, or does no more. 82A09170
-            std::function<void()> break_off;      // whatever plays ends now. Function 56, 82A08AD8
+            std::function<void()> break_off;      // it ends as soon as the game is ready. Function 56, 82A08AD8
             std::function<void()> game_is_ready;  // it is no longer needed if it only waits for that. Function 120, 82A09C20
             std::function<bool(ScriptName key, bool pressed)> key; // whether that ends the film. 82A0ACC0
         } loading_films{};
