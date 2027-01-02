@@ -4,7 +4,9 @@
 #include "film_renderer.h"
 #include "full_screen_films.h"
 
+#include <array>
 #include <condition_variable>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <map>
@@ -13,6 +15,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace Native::Show
 {
@@ -27,11 +30,18 @@ namespace Native::Show
         const std::string& Error() const { return m_error; }
 
     private:
+        bool PrepareVideos();
+        bool DrawVideo(const FilmVideo::Picture& picture, float power);
+
         Rhi::Device& m_device;
         FullScreenFilms& m_films;
         std::map<std::pair<const Flash::Movie*, std::u16string>, FilmRenderer::Found> m_found;
         FilmRenderer m_renderer;
         std::unique_ptr<Rhi::Texture> m_picture;
+        std::vector<uint8_t> m_corners, m_pixels; // shaders for videos
+        std::unique_ptr<Rhi::Pipeline> m_pipeline;
+        std::array<std::unique_ptr<Rhi::Texture>, 3> m_planes;
+        uint64_t m_number = 0; // of the picture that is in them
         std::string m_error;
     };
 

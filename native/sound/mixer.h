@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -45,6 +46,8 @@ namespace Native
 
         void Forget(const std::unordered_set<const ScriptObject*>& gone) override;
 
+        // Something that is heard beside the voices: `adds` gets the moments of a block for all speakers, and adds its own. Null: no more
+        void Beside(std::function<void(std::span<float> moments)> adds);
         // The next moments for the speakers, at 48,000 in a second; a multiple of kBlock
         void Render(float* moments, size_t count);
 
@@ -74,6 +77,7 @@ namespace Native
         std::unordered_map<const ScriptObject*, std::shared_ptr<const SoundData>> m_files; // empty: it cannot be read
         std::mutex m_busy;
         std::vector<Voice> m_voices;
+        std::function<void(std::span<float>)> m_beside;
         ToneBands m_bands;
         Room m_room;
         std::array<float, kBlock * kSpeakers> m_dry{}, m_equalised{};

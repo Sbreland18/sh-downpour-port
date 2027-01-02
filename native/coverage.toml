@@ -6086,7 +6086,7 @@ test = "native_loading_hints"
 functions = ["82B63DB8", "82B639E8", "82A3BE80", "82B64128", "82B63F28", "82B64258"]
 
 [[subsystem]]
-# Not compared with the original one by one. Videos ("mov://") are not played yet.
+# Not compared with the original one by one.
 name = "Films over the whole screen"
 state = "written"
 files = ["engine/full_screen_films.cpp", "engine/loading_hints.cpp", "show/loading_picture.cpp", "engine/loading.cpp"]
@@ -6095,3 +6095,11 @@ functions = [
     "82A08370", "82A08830", "82A08AD8", "82A08CE0", "82A08F20", "82A09480", "82A09C20", "82A0A038", "82A0ACC0", "82A3BA78", "82B638C0",
     "82C23FC0",
 ]
+
+[[subsystem]]
+# Not compared with the original one by one; both films play to their end.
+name = "Films from video files, with what is said written under them"
+state = "written"
+files = ["engine/full_screen_films.cpp", "engine/video_words.cpp", "show/video_player.cpp", "show/loading_picture.cpp"]
+test = "native_loading_hints"
+functions = ["82A09768", "82A0B128", "82A0B698", "82A0BC60", "82A0BCD0", "82A0BD10", "82A0BD50", "82A0BF18", "82A0D1C0", "82A0D4D0", "82A0E1F8", "827BD3D0"]

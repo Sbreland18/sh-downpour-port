@@ -5,6 +5,7 @@
 #include "fields.h"
 #include "loading_hints.h"
 #include "playback.h"
+#include "video_words.h"
 
 #include <array>
 #include <functional>
@@ -17,6 +18,25 @@
 
 namespace Native
 {
+    // A film that comes from a file of its own, with pictures and sound. Who shows the films also decodes them.
+    class FilmVideo
+    {
+    public:
+        struct Picture
+        {
+            uint32_t width = 0, height = 0; // the planes of color have half as many each way, rounded up
+            std::array<const uint8_t*, 3> planes{}; // brightness, blue, red
+            std::array<uint32_t, 3> strides{};
+            uint64_t number = 0; // from 1, of all pictures of the film
+            double seconds = 0;  // when it is shown
+        };
+        virtual ~FilmVideo() = default;
+        virtual void Go(float seconds) = 0;
+        virtual void Halt(bool halted) = 0;         // no sound meanwhile
+        virtual bool Over() const = 0;
+        virtual const Picture* Now() const = 0;     // none before the first
+    };
+
     // The engine asks for films during its turns. Showing one needs nothing of the game, so that it goes on while another thread is busy with a turn that takes long:
     // Go, Shows and Play may be called at any time, all else only between or in turns.
     class FullScreenFilms
@@ -38,12 +58,20 @@ namespace Native
 
         bool Shows() const;     // one covers the whole screen
         void Go(float seconds); // it goes on
+        // Opens the file, which is named from the folder above the one with the packages. Without it, or if it gives nothing (it says why), no video is shown.
+        std::function<std::unique_ptr<FilmVideo>(const std::u16string& file, std::string& why)> open_video;
+        // Whether a video is shown; `with` gets its picture, if it has one yet, the power that its colors are taken to,
+        // and the words over it, for a picture of VideoWords::kWidth x kHeight, if the player wants them
+        bool Video(const std::function<void(const FilmVideo::Picture& picture, float power, const std::vector<Flash::Command>& words)>& with);
         // What it shows now, with its size in `size`; nothing if none does
         std::vector<Flash::Command> Picture(std::array<float, 2>& size);
 
     private:
-        bool Start(const std::u16string& name, bool may_skip); // 82A08370
-        bool Stop(float after, bool at_once);                  // 82A08830
+        bool Start(const std::u16string& name, bool rounds, int32_t skipped, bool may_skip); // 82A08370
+        bool StartVideo(const std::u16string& resource, bool rounds, int32_t skipped);
+        bool Stop(float after, bool to_the_end, bool at_once); // 82A08830
+        bool Plays() const { return m_playback || m_video; }
+        void Begins(bool may_skip);
         bool Ends(ScriptName key, bool pressed);               // 82A0ACC0
         void LookUpWords();
         std::shared_ptr<const Flash::Movie> Keep(ScriptObject* info);
@@ -59,6 +87,13 @@ namespace Native
 
         mutable std::mutex m_busy; // what follows
         std::unique_ptr<Flash::Playback> m_playback;
+        std::unique_ptr<FilmVideo> m_video; // instead of it
+        std::u16string m_file;              // of the video
+        int32_t m_rounds = 0;               // that it still makes after this one; less than 0: it is at its end
+        uint64_t m_skipped = 0;             // so many pictures of it are not shown
+        float m_power = 1.0f;
+        bool m_subtitles = false;
+        VideoWords m_video_words;
         Flash::Drawer m_drawer;
         Flash::Box m_size;
         bool m_ended = false;    // it is gone with the next turn, until when it still counts

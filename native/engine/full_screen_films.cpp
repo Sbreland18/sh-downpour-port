@@ -2,7 +2,9 @@
 
 #include "engine.h"
 #include "interface_films.h"
+#include "notices.h"
 #include "loading_screens.h"
+#include "player_settings.h"
 #include "sequences.h"
 #include "settings_files.h"
 #include "text.h"
@@ -66,21 +68,28 @@ namespace Native
                 if (!(m_films[resource] = Keep(m_machine.World().Find(resource))))
                     m_said("there is no film " + Plain(resource));
         }
+        if (std::ranges::any_of(m_resources, [](const auto& one) { return std::ranges::any_of(one.second, [](const std::u16string& resource) { return resource.starts_with(u"mov://"); }); }))
+            if (m_video_words.Prepare(m_machine, m_state.language); m_video_words.Font().movie)
+                m_movies.push_back({ m_video_words.Font().movie, m_video_words.Pictures() });
         auto& films = m_state.loading_films;
-        films.show = [this](const std::u16string& name) { return Start(name, false); };
-        films.play = [this](const std::u16string& name, bool, int32_t, bool may_skip) { return Start(name, may_skip); }; // these films have no end, and no frames to begin at
-        films.stop = [this](float after, bool, bool at_once) { return Stop(after, at_once); };
+        films.show = [this](const std::u16string& name) { return Start(name, false, 0, false); };
+        films.play = [this](const std::u16string& name, bool rounds, int32_t skipped, bool may_skip) { return Start(name, rounds, skipped, may_skip); };
+        films.stop = [this](float after, bool to_the_end, bool at_once) { return Stop(after, to_the_end, at_once); };
         films.plays = [this] {
             const std::lock_guard lock(m_busy);
-            return m_playback != nullptr;
+            return Plays();
         };
         films.halt = [this] { // 82A08CE0
             const std::lock_guard lock(m_busy);
             m_halts++;
+            if (m_video)
+                m_video->Halt(true);
         };
         films.go_on = [this] { // 82A08F20
             const std::lock_guard lock(m_busy);
             m_halts = std::max(0, m_halts - 1);
+            if (m_video)
+                m_video->Halt(m_halts > 0);
         };
         films.under_menu = [](bool) {}; // VERIFIED_NOOP: 82A09170 only changes where films of pictures are shown, and these are none
         films.break_off = [this] { // 82A08AD8: it goes on until the game can begin
@@ -98,22 +107,47 @@ namespace Native
         films.key = [this](ScriptName key, bool pressed) { return Ends(key, pressed); };
     }
 
-    bool FullScreenFilms::Start(const std::u16string& name, bool may_skip)
+    void FullScreenFilms::Begins(bool may_skip)
+    {
+        m_ended = false, m_may_skip = may_skip, m_until_ready = false, m_ends_in = 0.0f, m_halts = 0;
+    }
+
+    // 82A0B128. A file is named as in mov://..\SHGame\Movies\X360\start_trailer.wmv
+    bool FullScreenFilms::StartVideo(const std::u16string& resource, bool rounds, int32_t skipped)
+    {
+        std::u16string file = resource.substr(resource.find(u"://") + 3);
+        if (file.starts_with(u"..\\"))
+            file.erase(0, 3);
+        m_video.reset(); // if one is there it is at its end, and its sound ends before that of the next begins
+        std::string why = "nobody here decodes videos";
+        std::unique_ptr<FilmVideo> video = open_video ? open_video(file, why) : nullptr;
+        if (!video)
+            return m_said("not shown: " + Plain(resource) + ": " + why), false;
+        m_playback.reset(), m_video = std::move(video), m_file = std::move(file);
+        m_rounds = rounds ? 0x7FFFFFFF : 0, m_skipped = uint64_t(std::max(0, skipped));
+        m_video_words.Take(m_machine, m_state.language, m_file);
+        return true;
+    }
+
+    bool FullScreenFilms::Start(const std::u16string& name, bool rounds, int32_t skipped, bool may_skip)
     {
         const auto known = m_resources.find(Folded(name));
         const std::lock_guard lock(m_busy);
         if (known == m_resources.end())
-            return m_playback != nullptr;
+            return Plays();
         const std::u16string& resource = known->second[size_t(m_machine.random.Next()) % known->second.size()];
         const auto film = m_films.find(resource);
         if (film == m_films.end())
         {
-            m_said("not shown yet: " + Plain(resource)); // videos
-            return m_playback != nullptr;
+            if (m_video && !m_ended)
+                return true;
+            if (StartVideo(resource, rounds, skipped))
+                Begins(may_skip);
+            return Plays();
         }
         if (!film->second)
-            return m_playback != nullptr;
-        if (m_playback && !m_ended) // it goes on; all films have the same player
+            return Plays();
+        if (m_playback && !m_ended) // it goes on; all films of this kind have the same player
             return true;
         LookUpWords();
         Flash::Host host = HostOfFilms(m_machine, m_state);
@@ -131,17 +165,25 @@ namespace Native
             return asked == u"%loading_text%" ? Flash::Value(m_word) : Flash::Value{};
         };
         m_drawer = {}, m_size = film->second->bounds;
+        m_video.reset(); // one of another kind ends
         m_playback = std::make_unique<Flash::Playback>(film->second, std::move(host));
-        m_ended = false, m_may_skip = may_skip, m_until_ready = false, m_ends_in = 0.0f, m_halts = 0;
+        Begins(may_skip);
         return true;
     }
 
-    bool FullScreenFilms::Stop(float after, bool at_once)
+    bool FullScreenFilms::Stop(float after, bool to_the_end, bool at_once)
     {
         const std::lock_guard lock(m_busy);
-        if (!m_playback)
+        if (!Plays())
             return false;
-        if (!at_once && after > 0.0f)
+        if (m_video && !at_once && (to_the_end || after > 0.0f)) // 82A0BCD0
+        {
+            if (to_the_end)
+                m_rounds = 1;
+            else
+                m_ends_in = after, m_rounds = 0; // and it still goes on to its end
+        }
+        else if (!at_once && after > 0.0f)
             m_ends_in = after;
         else
             m_ended = true;
@@ -152,7 +194,7 @@ namespace Native
     {
         {
             const std::lock_guard lock(m_busy);
-            if (!m_playback || !m_may_skip || !pressed || std::ranges::find(m_keys, key) == m_keys.end())
+            if (!Plays() || !m_may_skip || !pressed || std::ranges::find(m_keys, key) == m_keys.end())
                 return false;
         }
         EndFilm(m_machine, m_state, 0.0f, false, true);
@@ -168,10 +210,17 @@ namespace Native
     void FullScreenFilms::Tick(float seconds)
     {
         const std::lock_guard lock(m_busy);
-        if (!m_playback || m_halts > 0)
+        if (!Plays() || m_halts > 0)
             return;
+        m_power = 2.1f / m_state.gamma.value_or(2.2f); // 82A0D4D0: lfs f0,3144(r30) / fdivs f0,f0,f1, by the screen's gamma
+        m_subtitles = m_video && GameOf(m_machine, m_state) && PlayerSetting(m_machine, m_state, int32_t(Setting::Subtitles)) > 0; // 82A09768
         if (m_ended)
-            m_playback.reset(), m_ended = false;
+            m_playback.reset(), m_video.reset(), m_ended = false;
+        else if (m_video) // 82A0E1F8
+        {
+            m_ends_in = std::max(0.0f, m_ends_in - seconds);
+            m_ended = m_rounds < 0 && m_ends_in <= 0.0f;
+        }
         else if (LookUpWords(); m_ends_in > 0.0f && (m_ends_in -= seconds) <= 0.0f)
             m_ended = true;
     }
@@ -179,14 +228,39 @@ namespace Native
     bool FullScreenFilms::Shows() const
     {
         const std::lock_guard lock(m_busy);
-        return m_playback && !m_ended && m_halts == 0;
+        return Plays() && !m_ended && m_halts == 0;
     }
 
     void FullScreenFilms::Go(float seconds)
     {
         const std::lock_guard lock(m_busy);
-        if (m_playback && !m_ended && m_halts == 0)
-            m_playback->Advance(seconds);
+        if (!Plays() || m_ended || m_halts > 0)
+            return;
+        if (m_playback)
+            return m_playback->Advance(seconds);
+        if (m_rounds < 0 && m_ends_in <= 0.0f)
+            return; // the next turn of the game ends it
+        m_video->Go(seconds);
+        if (!m_video->Over())
+            return;
+        // It begins once more, and if it need not it is at its end
+        m_rounds = std::max(-1, m_rounds - 1);
+        if (std::string why; m_rounds >= 0 || m_ends_in > 0.0f)
+        {
+            m_video.reset(); // its sound ends first
+            if (!(m_video = open_video(m_file, why)))
+                m_said("not shown again: " + why), m_playback.reset();
+        }
+    }
+
+    bool FullScreenFilms::Video(const std::function<void(const FilmVideo::Picture&, float, const std::vector<Flash::Command>&)>& with)
+    {
+        const std::lock_guard lock(m_busy);
+        if (!m_video || m_ended || m_halts > 0)
+            return false;
+        if (const FilmVideo::Picture* const picture = m_video->Now(); picture && picture->number > m_skipped)
+            with(*picture, m_power, m_subtitles ? m_video_words.Draw(picture->seconds) : std::vector<Flash::Command>());
+        return true;
     }
 
     std::vector<Flash::Command> FullScreenFilms::Picture(std::array<float, 2>& size)

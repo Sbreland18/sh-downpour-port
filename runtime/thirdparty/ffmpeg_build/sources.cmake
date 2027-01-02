@@ -135,16 +135,48 @@ set(FFMPEG_LIBAVCODEC_SOURCES
     libavcodec/vlc.c
     libavcodec/vorbis_parser.c
     libavcodec/xiph.c
+    libavcodec/blockdsp.c
+    libavcodec/error_resilience.c
     libavcodec/faandct.c
     libavcodec/faanidct.c
     libavcodec/fdctdsp.c
     libavcodec/jfdctfst.c
     libavcodec/jfdctint.c
+    libavcodec/h264chroma.c
+    libavcodec/h264qpel.c
+    libavcodec/hpeldsp.c
     libavcodec/idctdsp.c
     libavcodec/simple_idct.c
     libavcodec/jrevdct.c
+    libavcodec/intrax8.c
+    libavcodec/intrax8dsp.c
+    libavcodec/msmpeg4_vc1_data.c
+    libavcodec/me_cmp.c
+    libavcodec/mpeg_er.c
+    libavcodec/mpegvideo.c
+    libavcodec/rl.c
+    libavcodec/mpegvideo_motion.c
+    libavcodec/mpegvideo_unquantize.c
+    libavcodec/mpegvideodata.c
+    libavcodec/mpegpicture.c
+    libavcodec/to_upper4.c
+    libavcodec/mpegvideo_dec.c
+    libavcodec/mpegutils.c
+    libavcodec/qpeldsp.c
     libavcodec/sinewin.c
+    libavcodec/startcode.c
+    libavcodec/vc1dsp.c
+    libavcodec/videodsp.c
     libavcodec/wma_freqs.c
+    libavcodec/wmv2dsp.c
+    libavcodec/vc1dec.c
+    libavcodec/vc1_block.c
+    libavcodec/vc1_loopfilter.c
+    libavcodec/vc1_mc.c
+    libavcodec/vc1_pred.c
+    libavcodec/vc1.c
+    libavcodec/vc1data.c
+    libavcodec/wmv2data.c
     libavcodec/wmaprodec.c
     libavcodec/wma.c
     libavcodec/wma_common.c
@@ -160,4 +192,5 @@ set(FFMPEG_LIBAVCODEC_SOURCES
     libavcodec/x86/constants.c
     libavcodec/x86/fdctdsp_init.c
     libavcodec/x86/fdct.c
+    libavcodec/x86/mpegvideo.c
 )

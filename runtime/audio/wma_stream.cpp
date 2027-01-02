@@ -20,7 +20,7 @@ namespace Audio
         AVPacket* packet = nullptr;
         AVFrame* frame = nullptr;
         size_t object = 0, offset = 0; // the next block: stream.objects[object] from offset
-        bool flushed = false, warned = false;
+        bool flushed = false, warned = false, grows = false;
         std::vector<uint8_t> block;
 
         ~State()
@@ -71,7 +71,7 @@ namespace Audio
         avcodec_free_context(&s.ctx);
         s.stream = std::move(stream);
         s.object = s.offset = 0;
-        s.flushed = false;
+        s.flushed = s.grows = false;
         AVCodecID id = AV_CODEC_ID_NONE;
         if (s.stream.format_tag == 0x0161)
             id = AV_CODEC_ID_WMAV2;
@@ -127,6 +127,15 @@ namespace Audio
         return true;
     }
 
+    void WmaStreamDecoder::Add(std::vector<uint8_t> object)
+    {
+        State& s = *m_state;
+        s.stream.objects.erase(s.stream.objects.begin(), s.stream.objects.begin() + std::ptrdiff_t(s.object));
+        s.object = 0;
+        s.stream.objects.push_back(std::move(object));
+        s.grows = true;
+    }
+
     bool WmaStreamDecoder::DecodeNext(std::vector<float>& out)
     {
         State& s = *m_state;
@@ -155,7 +164,7 @@ namespace Audio
             s.Drain(out);
             return true;
         }
-        if (!s.flushed)
+        if (!s.flushed && !s.grows)
         {
             s.flushed = true;
             avcodec_send_packet(s.ctx, nullptr);

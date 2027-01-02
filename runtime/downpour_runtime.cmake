@@ -73,6 +73,7 @@ add_library(${DOWNPOUR_T}Kernel STATIC
     audio/xma_codec.cpp
     audio/asf_reader.cpp
     audio/wma_stream.cpp
+    audio/film_stream.cpp
     kernel/xmp_music.cpp
     audio/ui_sound.cpp
     kernel/host_file.cpp

@@ -1,7 +1,7 @@
 # FFmpeg (LGPL 2.1+), submodule runtime/thirdparty/FFmpeg pinned to release n9.1.
 #
 # Only libavutil + libavcodec with the XMA1/XMA2/WMA Pro decoders are built, as Xenia does
-# for its XMA decoder. FFmpeg's own build is configure + make; instead, configure was run
+# for its XMA decoder, and WMA 2 and Windows Media Video 9 (WMV3) for films. FFmpeg's own build is configure + make; instead, configure was run
 # once (configure.cmd here) and its outputs are kept in config/: config.h,
 # config_components.h, libavutil/avconfig.h, libavcodec/{codec,parser,bsf}_list.c, plus
 # libavutil/ffversion.h. sources.cmake is the object list FFmpeg's Makefiles select for that

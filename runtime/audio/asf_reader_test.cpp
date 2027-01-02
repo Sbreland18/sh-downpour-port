@@ -1,9 +1,11 @@
 // asf_reader.h on small ASF files built here: a single-payload packet, an object split over
-// two packets, a multiple-payload packet, and audio spread undone.
+// two packets, a multiple-payload packet, and audio spread undone; a film with both streams, read from a file bit by bit.
 #include "asf_reader.h"
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 namespace
@@ -36,6 +38,7 @@ namespace
     const uint8_t kFileProps[16] = {0xA1, 0xDC, 0xAB, 0x8C, 0x47, 0xA9, 0xCF, 0x11, 0x8E, 0xE4, 0x00, 0xC0, 0x0C, 0x20, 0x53, 0x65};
     const uint8_t kStreamProps[16] = {0x91, 0x07, 0xDC, 0xB7, 0xB7, 0xA9, 0xCF, 0x11, 0x8E, 0xE6, 0x00, 0xC0, 0x0C, 0x20, 0x53, 0x65};
     const uint8_t kAudio[16] = {0x40, 0x9E, 0x69, 0xF8, 0x4D, 0x5B, 0xCF, 0x11, 0xA8, 0xFD, 0x00, 0x80, 0x5F, 0x5C, 0x44, 0x2B};
+    const uint8_t kVideo[16] = {0xC0, 0xEF, 0x19, 0xBC, 0x4D, 0x5B, 0xCF, 0x11, 0xA8, 0xFD, 0x00, 0x80, 0x5F, 0x5C, 0x44, 0x2B};
     const uint8_t kSpread[16] = {0x50, 0xCD, 0xC3, 0xBF, 0x8F, 0x61, 0xCF, 0x11, 0x8B, 0xB2, 0x00, 0xAA, 0x00, 0xB4, 0xE2, 0x20};
     const uint8_t kNoEc[16] = {};
     constexpr uint32_t kPacket = 64;
@@ -71,6 +74,39 @@ namespace
     }
 
     std::vector<uint8_t> Finish(Writer& w) { return w.b; }
+
+    // Pictures in stream 2, and if it is wanted sound in stream 1. The times in the file begin at 3000.
+    constexpr uint32_t kFilmPacket = 80;
+    Writer BeginFilm(bool sound, uint32_t packet = kFilmPacket)
+    {
+        Writer w;
+        w.Bytes(kHeader, 16), w.U64(0), w.U32(2), w.U8(1), w.U8(2);
+        w.Bytes(kFileProps, 16), w.U64(104), w.Zero(16 + 8 * 5), w.U64(3000), w.U32(0), w.U32(packet), w.U32(packet), w.U32(0);
+        if (sound)
+        {
+            w.Bytes(kStreamProps, 16), w.U64(78 + 18), w.Bytes(kAudio, 16), w.Bytes(kNoEc, 16);
+            w.U64(0), w.U32(18), w.U32(0), w.U16(1), w.U32(0);
+            w.U16(0x0161), w.U16(2), w.U32(44100), w.U32(16000), w.U16(8), w.U16(16), w.U16(0);
+        }
+        w.Bytes(kStreamProps, 16), w.U64(78 + 11 + 45), w.Bytes(kVideo, 16), w.Bytes(kNoEc, 16);
+        w.U64(0), w.U32(11 + 45), w.U32(0), w.U16(2), w.U32(0);
+        w.U32(320), w.U32(240), w.U8(2), w.U16(45);
+        w.U32(45), w.U32(320), w.U32(240), w.U16(1), w.U16(24), w.U32(0x33564D57), w.Zero(20), w.Bytes(reinterpret_cast<const uint8_t*>("codec"), 5);
+        w.At64(16, w.b.size());
+        w.Bytes(kData, 16), w.U64(0), w.Zero(16), w.U64(0), w.U16(0x0101);
+        return w;
+    }
+    // A packet with a part of a picture, of a sound, and two small pictures in one payload
+    void FilmPacket(Writer& w, const uint8_t* data, uint32_t number, uint32_t offset)
+    {
+        const size_t start = w.b.size();
+        w.U8(0x09), w.U8(0x5D), w.U8(0), w.U32(0), w.U16(0), w.U8(0x83);
+        w.U8(0x82), w.U8(number), w.U32(offset), w.U8(8), w.U32(8), w.U32(3040), w.U16(4), w.Bytes(data + offset, 4);
+        w.U8(0x01), w.U8(number), w.U32(0), w.U8(8), w.U32(2), w.U32(2000), w.U16(2), w.Bytes(data, 2);
+        w.U8(0x01), w.U8(number + 1), w.U32(3100), w.U8(1), w.U8(20), w.U16(5), w.U8(1), w.U8(7), w.U8(2), w.U8(8), w.U8(9);
+        w.b[start + 2] = uint8_t(kFilmPacket - (w.b.size() - start));
+        w.Zero(kFilmPacket - (w.b.size() - start));
+    }
 }
 
 int main()
@@ -119,6 +155,52 @@ int main()
     {
         AsfAudioStream s;
         Expect(!ReadAsfAudio(std::vector<uint8_t>(64, 0), s, error), "not ASF is refused");
+    }
+    {
+        const std::filesystem::path path = std::filesystem::temp_directory_path() / "downpour_asf_reader_test.wmv";
+        const auto write = [&](const std::vector<uint8_t>& bytes) { std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())); };
+        Writer w = BeginFilm(true);
+        FilmPacket(w, a, 5, 0), FilmPacket(w, a, 5, 4);
+        write(w.b);
+        {
+            AsfFile file;
+            const bool ok = file.Open(path, error);
+            Expect(ok, error.c_str());
+            Expect(ok && file.Video() && file.Video()->codec == 0x33564D57 && file.Video()->width == 320 && file.Video()->height == 240, "a film's pictures");
+            Expect(ok && file.Video()->extradata == std::vector<uint8_t>{'c', 'o', 'd', 'e', 'c'} && file.Audio() && file.Audio()->sample_rate == 44100, "what their decoder needs, and the sound beside them");
+            std::vector<AsfObject> all;
+            for (AsfObject one; ok && file.Next(one);)
+                all.push_back(one);
+            Expect(all.size() == 7, "all objects of both packets");
+            if (all.size() == 7)
+            {
+                Expect(all[0].stream == 1 && all[0].time == 0 && all[0].data.size() == 2 && !all[0].key, "one before the beginning counts as there");
+                Expect(all[1].time == 100 && all[1].data == std::vector<uint8_t>{7} && all[2].time == 120 && all[2].data == std::vector<uint8_t>{8, 9}, "small ones together in one payload");
+                Expect(all[3].stream == 2 && all[3].key && all[3].time == 40 && all[3].data == std::vector<uint8_t>(a, a + 8), "a picture out of two packets");
+            }
+            AsfObject none;
+            Expect(!file.Next(none), "the end stays the end");
+        }
+        w.b.resize(w.b.size() - 1), write(w.b);
+        {
+            AsfFile file;
+            int count = 0;
+            for (AsfObject one; (count || file.Open(path, error)) && file.Next(one);)
+                count++;
+            Expect(count == 4, "a packet that is cut off is left out, but not the half of a picture before it");
+            AsfAudioStream s;
+            Writer silent = BeginFilm(false);
+            Expect(!ReadAsfAudio(silent.b, s, error) && error == "no audio stream", "a film without sound");
+            silent.b.resize(40), write(silent.b);
+            Expect(!file.Open(path, error) && error == "the file ends in its header", "a file that ends in its header");
+            write({1, 2, 3});
+            Expect(!file.Open(path, error) && error == "the file cannot be read", "one that is too short");
+            write(std::vector<uint8_t>(40, 1));
+            Expect(!file.Open(path, error) && error == "not an ASF file", "one of another kind");
+            write(BeginFilm(true, 1u << 30).b);
+            Expect(!file.Open(path, error), "packets that are too large");
+        }
+        std::filesystem::remove(path);
     }
     std::printf("%s\n", g_failures == 0 ? "asf_reader: all passed" : "asf_reader: FAILED");
     return g_failures == 0 ? 0 : 1;

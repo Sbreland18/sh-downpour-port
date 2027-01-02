@@ -2,9 +2,10 @@
 #define _CRT_SECURE_NO_WARNINGS // sscanf
 #endif
 // The game in its window, without the recompiled code: NativePlay FOLDER [--map ADDRESS] [--saves FOLDER] [--bindings FILE] [--audio FILE] [--d3d12 | --vulkan] [--size WIDTHxHEIGHT] [--full] [--no-vsync] [--hidden] [--mute]
-//     [--turns N] [--press TURN:BUTTON]... [--stick FROM:TO:LEFT X:LEFT Y:RIGHT X:RIGHT Y]... [--picture FILE [--each N]] [--colors N] [--sound FILE] [--loud PART] [--times] [--validation]
+//     [--turns N] [--press TURN:BUTTON]... [--stick FROM:TO:LEFT X:LEFT Y:RIGHT X:RIGHT Y]... [--film TURN:NAME]... [--picture FILE [--each N]] [--colors N] [--sound FILE] [--loud PART] [--times] [--validation]
 // FOLDER is the one with the game's packages (CookedXenon). Alt and Return: the whole screen or a window.
 // With --turns the game goes on by turns of 1/30 s and ends after so many; then only --press presses anything, where BUTTON is the number that the gamepad has for it: 16 is Start, 4096 is A.
+// --film shows one of the films over the whole screen, by the name that the settings have for it ([FullScreenMovie] of the engine).
 // --picture writes what was shown last; --colors: at least so many different ones in it, or it fails. --times tells every few seconds how long a turn and a picture take.
 // Nothing comes from the speakers with --turns. --sound writes what they would get; --loud: how loud it has to be at least once, where 1 is as loud as it gets, or it fails.
 #include "game.h"
@@ -18,6 +19,7 @@
 #include "sound_output.h"
 #include "sound_record.h"
 #include "value_lines.h"
+#include "video_player.h"
 #include "window_device.h"
 #include "window_input.h"
 
@@ -56,6 +58,7 @@ namespace
         size_t least_colors = 0;
         int each = 0; // also a picture after every so many turns
         std::vector<std::pair<int, int>> presses;
+        std::vector<std::pair<int, std::u16string>> films;
         struct Stick { int from = 0, to = 0; std::array<float, 4> sticks{}; }; // the left one's sideways and forward, and the right one's
         std::vector<Stick> sticks;
     };
@@ -113,6 +116,13 @@ namespace
                     auto& [turn, button] = w.presses.emplace_back();
                     if (std::sscanf(next, "%d:%d", &turn, &button) != 2)
                         return std::nullopt;
+                }
+                else if (one == "--film")
+                {
+                    const char* const colon = std::strchr(next, ':');
+                    if (!colon)
+                        return std::nullopt;
+                    w.films.push_back({ std::atoi(next), { colon + 1, next + std::strlen(next) } });
                 }
                 else if (one == "--stick")
                 {
@@ -186,6 +196,7 @@ namespace
         SavedFiles kept;
         if (!w.saves.empty())
             game.saved_games = kept = ReadSavedFiles(w.saves);
+        game.Films().open_video = [&](const std::u16string& file, std::string& why) { return OpenVideo(w.folder, file, &mixer, why); };
         game.Start();
         ScriptMachine& m = game.Machine();
         Scene::WaitingRipples ripples;
@@ -304,6 +315,9 @@ namespace
                 game.pads = input->Held(window.window, float(start - before));
             }
             before = start;
+            for (const auto& [when, name] : w.films)
+                if (when == turn && !game.State().loading_films.play(name, false, 0, false))
+                    return std::puts("there is no such film"), 1;
             beside([&] { game.Turn(seconds); });
             film_goes_on();
             if (by_itself)

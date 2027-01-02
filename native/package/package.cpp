@@ -259,4 +259,27 @@ namespace Native
     {
         return Bytes().subspan(object.offset, object.size);
     }
+
+    size_t Package::EndOfValues(const PackageExport& object) const
+    {
+        ByteReader in(Data(object));
+        in.U32();
+        const auto name = [&] {
+            PackageName n;
+            n.index = in.U32(), n.number = in.U32();
+            if (n.index >= Names().size())
+                throw FormatError("a name that is not there");
+            return Text(n);
+        };
+        while (name() != u"None")
+        {
+            const std::u16string type = name();
+            const uint32_t size = in.U32();
+            in.U32(); // its place in a list
+            if (type == u"ByteProperty" || type == u"StructProperty")
+                name(); // of what
+            in.Skip(type == u"BoolProperty" ? 1 : size);
+        }
+        return in.At();
+    }
 }
