@@ -66,17 +66,17 @@ namespace Native
         // What the player can do meanwhile: as values of SHGame.GuiScreenSH.GuiAction
         struct ActionList
         {
-            explicit ActionList(const ObjectVariable& what) : element(what) {}
+            explicit ActionList(const ObjectVariable& what) : list(what), element(*what.element) {}
             ActionList(const ActionList&) = delete;
-            ~ActionList() { ResizeArray(element, all, 0); }
+            ~ActionList() { DestroyValue(list, reinterpret_cast<std::byte*>(&all)); }
             std::vector<Members> Each(ScriptMachine& m) const
             {
-                std::vector<Members> list;
+                std::vector<Members> each;
                 for (int32_t i = 0; i < all.count; i++)
-                    list.emplace_back(m, *element.structure, all.data + size_t(i) * element.element_size);
-                return list;
+                    each.emplace_back(m, *element.structure, all.data + size_t(i) * element.element_size);
+                return each;
             }
-            const ObjectVariable& element;
+            const ObjectVariable &list, &element;
             ScriptArray all{};
         };
 
@@ -156,7 +156,7 @@ namespace Native
                 const ObjectVariable& key = set.ElementOf(u"Bindings");
                 ResizeArray(key, keys, 0);
                 std::vector<ScriptObject*> rules;
-                ActionList actions(Inside(m, *hud, u"PendingActions").ElementOf(u"Actions"));
+                ActionList actions(VariableOf(m, Inside(m, *hud, u"PendingActions").Type(), u"Actions"));
                 CollectKeys(m, state, op, rules, actions);
                 const ScriptArray& more = Field<ScriptArray>(m, op, u"Bindings");
                 for (int32_t i = 0; i < more.count; i++)
