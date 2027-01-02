@@ -34,9 +34,12 @@ namespace Native::Flash
         {
             if (name.size() < 2 || name[0] != u'_')
                 return -1;
+            std::u16string small = name; // large letters are as good
+            for (char16_t& c : small)
+                c = c >= u'A' && c <= u'Z' ? char16_t(c + 32) : c;
             for (int32_t i = 0; const char16_t* one : kProperties)
             {
-                if (name == one)
+                if (small == one)
                     return i;
                 i++;
             }
@@ -200,7 +203,7 @@ namespace Native::Flash
         if (!what.empty() && what[0] == u'_')
         {
             if (const int32_t i = PropertyNamed(what); i >= 0)
-                return i != kFocusRect ? (out = play.GetProperty(this, i), true) : false;
+                return i != kFocusRect ? (out = play.GetProperty(this, i), true) : Own(what) ? false : (out = Value::Nothing(), true);
             if (what == u"_parent")
                 return out = within ? Value(within) : Value(), true;
             if (what == u"_root")
@@ -298,8 +301,8 @@ namespace Native::Flash
         case kName: return item->name;
         case kDropTarget: return u"";
         case kUrl: return u"";
-        case kHighQuality: return 1;
-        case kSoundTime: return 5;
+        case kHighQuality: return true;
+        case kSoundTime: return 0;
         case kQuality: return u"HIGH";
         case kMouseX: return MousePlace(*item).x;
         case kMouseY: return MousePlace(*item).y;
@@ -636,8 +639,11 @@ namespace Native::Flash
         if (clip->timeline)
             ShowFrame(*clip, 0);
         if (with)
-            for (const std::u16string& name : m_machine.Names(with))
-                m_machine.Set(clip, name, m_machine.Get(with, name));
+        {
+            const std::vector<std::u16string> names = m_machine.Names(with);
+            for (size_t i = names.size(); i-- > 0;) // as they lie
+                m_machine.Set(clip, names[i], m_machine.Get(with, names[i]));
+        }
         if (now)
             Tell(*clip, u"onInitialize"), construct();
     }
@@ -1291,6 +1297,39 @@ namespace Native::Flash
         }
         return at;
     }
+    Object* Playback::Child(Object* from, const std::u16string& path)
+    {
+        Item* at = dynamic_cast<Item*>(from);
+        size_t i = 0;
+        if (!path.empty() && path[0] == u'/')
+            at = m_root, i = 1;
+        while (i < path.size() && at)
+        {
+            size_t end = path.find_first_of(u"/.:", i);
+            if (path.compare(i, 2, u"..") == 0)
+                end = i + 2;
+            end = std::min(end, path.size());
+            const std::u16string part = path.substr(i, end - i);
+            i = end + 1;
+            if (part == u".." || part == u"_parent")
+                at = at->within;
+            else if (part == u"_root")
+                at = static_cast<Item*>(Root(at));
+            else if (part == u"_level0")
+                at = m_root;
+            else if (!part.empty() && part != u"this")
+            {
+                const Clip* const clip = dynamic_cast<Clip*>(at);
+                at = clip ? clip->Named(part) : nullptr;
+            }
+        }
+        return dynamic_cast<Drawing*>(at) ? nullptr : at;
+    }
+    Object* Playback::Present(Object* gone)
+    {
+        const Item* const item = dynamic_cast<Item*>(gone);
+        return item && item->within ? Child(m_root, PathOf(gone)) : nullptr;
+    }
     std::u16string Playback::PathOf(Object* object)
     {
         const Item* const item = dynamic_cast<Item*>(object);
@@ -1317,7 +1356,12 @@ namespace Native::Flash
     {
         const auto member = [this](const Value& of, const std::u16string& name) -> std::optional<Value> {
             if (Value out; of.AsObject() && m_machine.Find(of.AsObject(), name, out))
+            {
+                if (out.AsObject() && out.object->IsGone())
+                    if (Object* const now = Present(out.object))
+                        return now;
                 return out;
+            }
             if (of.IsText() && name == u"length")
                 return m_machine.Get(of, name);
             return std::nullopt;

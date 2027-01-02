@@ -270,3 +270,81 @@
                     bad ? wrong++ : compared++, std::printf("%s: %u the same%s\n", title.c_str(), same, bad ? ", others not" : "");
             }
         }
+
+        // The expressions of flash/language_words.h in the original's player, which opens the film that they make in place of one of the game's
+        void RunFilmWords(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, std::map<std::string, uint32_t>& missing)
+        {
+            namespace Flash = Native::Flash;
+            constexpr uint32_t kRaw = 60; // SwfMovie.RawData
+            uint32_t player = 0, info = 0;
+            for (const auto& [o, at] : m_to_guest)
+            {
+                if (!o || !o->type)
+                    continue;
+                const std::u16string path = Folded(o->path);
+                if (o->type->by_name.contains({ m_world.Names().Index(u"RawData"), 0 }) && Read32(at + kRaw) && Read32(at + kRaw + 4) > 100 && path.find(u"key_") != std::u16string::npos)
+                    info = at; // no screen has it
+                if (m_program.IsA(o->type->id, m_program.Find(u"GFxUI.GFxMoviePlayer")) && !m_world.IsClassDefault(*o) && !Read32(at + 60) && path.find(u"frontend_nopp") != std::u16string::npos)
+                    player = at;
+            }
+            if (!player || !info)
+                return std::printf("film-words: no film that is free\n"), void();
+            Flash::Host host;
+            host.random = [] { return 0.5; };
+            const TestFilm::Bytes film = TestFilm::FilmOfExpressions();
+            Flash::Playback play(Flash::ReadMovie(film), host);
+
+            g_arena = kArena, g_runs++, g_running = "film-words";
+            std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
+            g_films_calls.clear(), g_films_fake = true, g_watching = true;
+            std::vector<std::string> theirs;
+            const uint32_t code = [&]() -> uint32_t {
+                const uint32_t bytes = Allocate(uint32_t(film.size()));
+                std::memcpy(GuestMemory::Base() + bytes, film.data(), film.size());
+                Write32(info + kRaw, bytes), Write32(info + kRaw + 4, uint32_t(film.size())), Write32(info + kRaw + 8, uint32_t(film.size()));
+                Write32(player + 196, info), Write32(player + 60, 0);
+                {
+                    PPCContext& ctx = NewContext();
+                    ctx.r3.u64 = player, ctx.r4.u64 = 0;
+                    if (const uint32_t error = RunOriginal(ctx, __imp__sub_8298FB28))
+                        return error;
+                    if (!ctx.r3.u32)
+                        return 1;
+                }
+                const uint32_t view = Read32(Read32(player + 60) + 52);
+                PPCContext& ctx = NewContext();
+                ctx.r3.u64 = view, ctx.f1.f64 = 0.1, ctx.r5.u64 = 2;
+                if (const uint32_t error = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(view) + 148))))
+                    return error;
+                const uint32_t place = Allocate(12), text = Allocate(64), out = Allocate(12);
+                for (size_t i = 0; i < TestFilm::kExpressions.size(); i++)
+                {
+                    const std::string way = "_root.r" + std::to_string(i);
+                    for (size_t k = 0; k <= way.size(); k++)
+                        *(GuestMemory::Base() + text + 2 * k) = 0, *(GuestMemory::Base() + text + 2 * k + 1) = uint8_t(k < way.size() ? way[k] : 0);
+                    Write32(place, text), Write32(place + 4, uint32_t(way.size()) + 1), Write32(place + 8, uint32_t(way.size()) + 1);
+                    PPCContext& c = NewContext();
+                    Write32(out, 0), Write32(out + 4, 0);
+                    c.r3.u64 = out, c.r4.u64 = player, c.r5.u64 = place;
+                    theirs.push_back(RunOriginal(c, __imp__sub_82991318) ? "(stopped)" : Plain(GuestText(out)));
+                }
+                return 0;
+            }();
+            g_watching = false, g_films_fake = false;
+            PutBack();
+            functions++, runs++;
+            if (code)
+                return untested++, missing["the original does not open a film made here"]++, std::printf("film-words: the original stopped with %08X\n", code), void();
+            uint32_t bad = 0;
+            for (size_t i = 0; i < theirs.size(); i++)
+            {
+                std::u16string name = u"_root.r";
+                for (const char c : std::to_string(i))
+                    name.push_back(char16_t(c));
+                const std::string own = Plain(play.Scripts().ToText(play.GetVariable(name)));
+                if (own != theirs[i])
+                    bad++, std::printf("    expression %zu: '%s', original '%s'\n", i, own.c_str(), theirs[i].c_str());
+            }
+            bad ? wrong++ : compared++;
+            std::printf("film-words: %zu the same, %u others\n", theirs.size() - bad, bad);
+        }

@@ -30,9 +30,10 @@ namespace Native::Flash
     // Something on the stage
     struct Item : Object
     {
-        explicit Item(Playback& p) : play(p) {}
+        explicit Item(Playback& p) : play(p) { own.Hold({ u"__proto__" }); }
         void Mark(Marker& marker) override;
         bool IsGone() const override { return gone; }
+        bool AreSpecialFirst() const override { return true; }
         const char16_t* KindName() const override { return u"object"; }
         virtual Box Bounds() const { return {}; } // in its own coordinates, in twips
         virtual Box BoundsIn(const Placing& to) const; // in those that `to` leads to; as narrow as can be when that turns it
@@ -282,6 +283,8 @@ namespace Native::Flash
         Object* Level(int32_t number) override;
         Object* Target(Object* clip, const std::u16string& path) override;
         std::u16string PathOf(Object* clip) override;
+        Object* Present(Object* gone) override;
+        Object* Child(Object* from, const std::u16string& path) override;
         void GetUrl(const std::u16string& url, const std::u16string& target) override;
 
         // ---- The stage ----

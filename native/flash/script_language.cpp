@@ -25,10 +25,14 @@ namespace Native::Flash
         }
         double Whole(Call& c, size_t i, double otherwise)
         {
-            if (c[i].IsUndefined())
+            if (i >= c.Count())
                 return otherwise;
             const double v = c.machine.ToNumber(c[i]);
             return std::isnan(v) ? 0 : std::trunc(v);
+        }
+        std::u16string InBase(double v, int32_t base)
+        {
+            return base == 2 || base == 8 || base == 10 || base == 16 ? Machine::NumberText(v, base) : Machine::NumberText(std::trunc(std::clamp(v, -2147483648.0, 2147483647.0))); // there are no others
         }
         char16_t Lower(char16_t c) { return (c >= u'A' && c <= u'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7) ? char16_t(c + 32) : c; }
         char16_t Upper(char16_t c) { return (c >= u'a' && c <= u'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7) ? char16_t(c - 32) : c; }
@@ -36,16 +40,16 @@ namespace Native::Flash
         void MakeObjects(Machine& m, Object* prototype)
         {
             m.Method(prototype, u"hasOwnProperty", [](Call& c) -> Value {
-                Object* const self = c.self.AsObject();
+                Object* const self = c.machine.ToObject(c.self);
                 const std::u16string name = c.machine.ToText(c[0]);
-                Value ignored;
-                return self && (self->Own(name) || self->GetSpecial(c.machine, name, ignored));
+                Value there;
+                return self && (self->Own(name) || (self->GetSpecial(c.machine, name, there) && !there.IsUndefined()));
             });
             m.Method(prototype, u"addProperty", [](Call& c) -> Value {
                 Object* const self = c.self.AsObject();
                 const std::u16string name = c.machine.ToText(c[0]);
                 Function *const getter = dynamic_cast<Function*>(c[1].AsObject()), *const setter = dynamic_cast<Function*>(c[2].AsObject());
-                if (!self || name.empty() || !getter)
+                if (!self || !getter)
                     return false;
                 const Property* const before = self->Own(name);
                 self->Put(name, {}, before ? before->flags : uint8_t(0));
@@ -163,8 +167,9 @@ namespace Native::Flash
                     out += (i ? between : u"") + machine.ToText(all[i]);
                 return out;
             };
-            method(u"join", [join](Call& c, Values& all) -> Value { const Values now = all; return join(c.machine, now, c[0].IsUndefined() ? u"," : c.machine.ToText(c[0])); });
-            method(u"toString", [join](Call& c, Values& all) -> Value { const Values now = all; return join(c.machine, now, u","); });
+            method(u"join", [join](Call& c, Values& all) -> Value { const Values now = all; return join(c.machine, now, !c.Count() ? u"," : c.machine.ToText(c[0])); });
+            for (const char16_t* const name : { u"toString", u"valueOf" })
+                method(name, [join](Call& c, Values& all) -> Value { const Values now = all; return join(c.machine, now, u","); });
             method(u"sort", [](Call& c, Values& all) -> Value {
                 Values sorted = all; // what compares may change the list
                 const bool own = dynamic_cast<Function*>(c[0].AsObject());
@@ -174,6 +179,10 @@ namespace Native::Flash
                     return own ? c.machine.ToNumber(c.machine.Run(c[0], {}, both)) * (by & kDescending ? -1 : 1) : Compare(c.machine, a, b, by);
                 };
                 Sort(sorted, compare);
+                if (by & kUnique)
+                    for (size_t i = 1; i < sorted.size(); i++)
+                        if (compare(sorted[i - 1], sorted[i]) == 0)
+                            return {}; // and nothing is sorted
                 return dynamic_cast<List*>(c.self.AsObject())->values = std::move(sorted), c.self;
             });
             method(u"sortOn", [](Call& c, Values& all) -> Value {
@@ -211,35 +220,38 @@ namespace Native::Flash
             });
             method(u"toString", [](Call&, const Text& s) -> Value { return s; });
             method(u"valueOf", [](Call&, const Text& s) -> Value { return s; });
-            method(u"charAt", [](Call& c, const Text& s) -> Value { const double i = Whole(c, 0, 0); return i >= 0 && i < double(s.size()) ? s.substr(size_t(i), 1) : Text(); });
-            method(u"charCodeAt", [](Call& c, const Text& s) -> Value { const double i = Whole(c, 0, 0); return i >= 0 && i < double(s.size()) ? double(s[size_t(i)]) : kNoNumber; });
+            method(u"charAt", [](Call& c, const Text& s) -> Value { const double i = std::trunc(c.machine.ToNumber(c[0])); return i >= 0 && i < double(s.size()) ? s.substr(size_t(i), 1) : Text(); });
+            method(u"charCodeAt", [](Call& c, const Text& s) -> Value { const double i = std::trunc(c.machine.ToNumber(c[0])); return i >= 0 && i < double(s.size()) ? double(s[size_t(i)]) : kNoNumber; });
             method(u"concat", [](Call& c, Text s) -> Value {
                 for (const Value& v : c.values)
                     s += c.machine.ToText(v);
                 return s;
             });
             method(u"indexOf", [](Call& c, const Text& s) -> Value {
-                const size_t at = s.find(c.machine.ToText(c[0]), size_t(std::clamp(Whole(c, 1, 0), 0.0, double(s.size()))));
+                const Text what = c.machine.ToText(c[0]);
+                const size_t at = what.empty() ? 0 : s.find(what, size_t(std::clamp(Whole(c, 1, 0), 0.0, double(s.size()))));
                 return at == Text::npos ? -1.0 : double(at);
             });
             method(u"lastIndexOf", [](Call& c, const Text& s) -> Value {
                 const double from = Whole(c, 1, double(s.size()));
-                const size_t at = from < 0 ? Text::npos : s.rfind(c.machine.ToText(c[0]), size_t(std::min(from, double(s.size()))));
+                const Text what = c.machine.ToText(c[0]);
+                const size_t at = what.empty() ? s.size() : from < 0 ? Text::npos : s.rfind(what, size_t(std::min(from, double(s.size()))));
                 return at == Text::npos ? -1.0 : double(at);
             });
             method(u"slice", [](Call& c, const Text& s) -> Value {
-                const size_t from = Place(Whole(c, 0, 0), s.size()), to = Place(Whole(c, 1, double(s.size())), s.size());
-                return from < to ? s.substr(from, to - from) : Text();
+                // The original begins at the first letter if the place lies before it, but takes as many as there are from that place
+                const double size = double(s.size()), to = Whole(c, 1, size), number = c.machine.ToNumber(c[0]), place = !c.Count() ? 0 : std::isnan(number) ? -2.0e9 : std::trunc(number);
+                const double from = place < 0 ? place + size : place, count = (to < 0 ? to + size : std::min(to, size)) - from;
+                return from < size && count > 0 ? s.substr(size_t(std::max(from, 0.0)), size_t(count)) : Text();
             });
             method(u"substr", [](Call& c, const Text& s) -> Value {
                 const size_t from = Place(Whole(c, 0, 0), s.size());
-                double count = Whole(c, 1, double(s.size()));
-                if (count < 0)
-                    count = std::max(0.0, count + double(s.size()));
-                return s.substr(from, size_t(std::min(count, double(s.size()))));
+                return s.substr(from, size_t(std::clamp(Whole(c, 1, double(s.size())), 0.0, double(s.size()))));
             });
             method(u"substring", [](Call& c, const Text& s) -> Value {
                 size_t from = size_t(std::clamp(Whole(c, 0, 0), 0.0, double(s.size()))), to = size_t(std::clamp(Whole(c, 1, double(s.size())), 0.0, double(s.size())));
+                if (from >= s.size())
+                    return Text();
                 if (from > to)
                     std::swap(from, to);
                 return s.substr(from, to - from);
@@ -262,7 +274,7 @@ namespace Native::Flash
                             break;
                         from = at + by.size();
                     }
-                if (out.size() > most)
+                if (out.size() > most && !by.empty())
                     out.resize(most);
                 return c.machine.MakeList(std::move(out));
             });
@@ -272,46 +284,46 @@ namespace Native::Flash
 
         void MakeMath(Machine& m)
         {
-            Object* const math = m.MakeObject();
+            Object* const math = m.MakeFunction({}); // `typeof Math` says so
             m.global->Put(u"Math", math, Property::Hidden);
             const std::pair<const char16_t*, double> kValues[] = { { u"PI", std::numbers::pi }, { u"E", std::numbers::e }, { u"LN2", std::numbers::ln2 }, { u"LN10", std::numbers::ln10 }, { u"LOG2E", std::numbers::log2e },
                 { u"LOG10E", std::numbers::log10e }, { u"SQRT2", std::numbers::sqrt2 }, { u"SQRT1_2", std::numbers::sqrt2 / 2 } };
             for (const auto& [name, value] : kValues)
-                math->Put(name, value, Property::Hidden | Property::Kept | Property::Fixed);
+                math->Put(name, value); // they can be changed and deleted
             const std::pair<const char16_t*, double (*)(double)> kOne[] = { { u"abs", [](double v) { return std::fabs(v); } }, { u"ceil", [](double v) { return std::ceil(v); } }, { u"floor", [](double v) { return std::floor(v); } },
                 { u"round", [](double v) { return std::floor(v + 0.5); } }, { u"sqrt", [](double v) { return std::sqrt(v); } }, { u"sin", [](double v) { return std::sin(v); } }, { u"cos", [](double v) { return std::cos(v); } },
                 { u"tan", [](double v) { return std::tan(v); } }, { u"asin", [](double v) { return std::asin(v); } }, { u"acos", [](double v) { return std::acos(v); } }, { u"atan", [](double v) { return std::atan(v); } },
                 { u"exp", [](double v) { return std::exp(v); } }, { u"log", [](double v) { return std::log(v); } } };
             for (const auto& [name, code] : kOne)
-                m.Method(math, name, [code](Call& c) -> Value { return code(c.machine.ToNumber(c[0])); });
+                m.Method(math, name, [code](Call& c) -> Value { return code(c.machine.ToNumber(c[0])); }), math->Own(name)->flags |= Property::Kept;
             m.Method(math, u"atan2", [](Call& c) -> Value { return std::atan2(c.machine.ToNumber(c[0]), c.machine.ToNumber(c[1])); });
             m.Method(math, u"pow", [](Call& c) -> Value { return std::pow(c.machine.ToNumber(c[0]), c.machine.ToNumber(c[1])); });
             m.Method(math, u"random", [](Call& c) -> Value { return c.machine.random ? c.machine.random() : 0.0; });
             for (const bool most : { false, true })
                 m.Method(math, most ? u"max" : u"min", [most](Call& c) -> Value {
-                    const double end = std::numeric_limits<double>::infinity();
-                    if (!c.Count())
-                        return most ? -end : end;
-                    const double a = c.machine.ToNumber(c[0]), b = c.Count() > 1 ? c.machine.ToNumber(c[1]) : a;
-                    return std::isnan(a) || std::isnan(b) ? kNoNumber : most ? std::max(a, b) : std::min(a, b);
+                    if (c.Count() < 2)
+                        return kNoNumber;
+                    const double a = c.machine.ToNumber(c[0]), b = c.machine.ToNumber(c[1]);
+                    return (most ? a > b : a < b) ? a : b; // the second one if the first is no number
                 });
         }
 
-        // parseInt: a number at the beginning of a text
-        double WholeAtBegin(const std::u16string& text, int32_t base)
+        // parseInt: a number at the beginning of a text. Without a base, 0x and 0 at the very beginning say one
+        double WholeAtBegin(const std::u16string& text, int32_t base, bool has_base)
         {
-            size_t i = text.find_first_not_of(u" \t\r\n");
-            if (i == std::u16string::npos)
-                return kNoNumber;
-            const bool minus = text[i] == u'-';
-            if (minus || text[i] == u'+')
-                i++;
-            if (i + 1 < text.size() && text[i] == u'0' && Lower(text[i + 1]) == u'x' && (base == 0 || base == 16))
-                i += 2, base = 16;
-            if (!base)
-                base = 10;
+            size_t i = 0;
+            const auto is_hex = [&] { return i + 1 < text.size() && text[i] == u'0' && Lower(text[i + 1]) == u'x'; };
+            if (!has_base)
+                base = is_hex() ? 16 : !text.empty() && text[0] == u'0' ? 8 : 10;
             if (base < 2 || base > 36)
                 return kNoNumber;
+            while (i < text.size() && (text[i] == u' ' || (text[i] >= u'\t' && text[i] <= u'\r')))
+                i++;
+            const bool minus = i < text.size() && text[i] == u'-';
+            if (minus || (i < text.size() && text[i] == u'+'))
+                i++;
+            if (base == 16 && is_hex())
+                i += 2;
             double v = 0;
             bool any = false;
             for (; i < text.size(); i++, any = true)
@@ -320,36 +332,15 @@ namespace Native::Flash
                 const int32_t digit = c >= u'0' && c <= u'9' ? c - u'0' : c >= u'a' && c <= u'z' ? c - u'a' + 10 : 99;
                 if (digit >= base)
                     break;
-                v = v * base + digit;
+                v = std::min(v * base + digit, 2147483648.0);
             }
-            return any ? minus ? -v : v : kNoNumber;
+            return !any ? kNoNumber : minus ? -v : std::min(v, 2147483647.0);
         }
         double NumberAtBegin(const std::u16string& text)
         {
-            const size_t from = text.find_first_not_of(u" \t\r\n");
-            if (from == std::u16string::npos)
-                return kNoNumber;
-            size_t i = from;
-            const auto digits = [&] { const size_t before = i; while (i < text.size() && text[i] >= u'0' && text[i] <= u'9') i++; return i > before; };
-            if (text[i] == u'-' || text[i] == u'+')
-                i++;
-            bool any = digits();
-            if (i < text.size() && text[i] == u'.')
-                i++, any |= digits();
-            if (!any)
-                return kNoNumber;
-            if (const size_t before = i; i < text.size() && Lower(text[i]) == u'e')
-            {
-                i++;
-                if (i < text.size() && (text[i] == u'-' || text[i] == u'+'))
-                    i++;
-                if (!digits())
-                    i = before;
-            }
-            std::u16string part = text.substr(from, i - from);
-            if (part.back() == u'.')
-                part.pop_back();
-            return Machine::ParseNumber(part);
+            size_t at = 0;
+            const double v = Machine::ReadDecimal(text, at);
+            return at ? v : kNoNumber;
         }
     }
 
@@ -364,7 +355,7 @@ namespace Native::Flash
             Function* const cls = MakeClass(global, name, std::move(code), object_prototype);
             return prototype = Get(cls, u"prototype").AsObject(), cls;
         };
-        Function* const object = MakeFunction([](Call& c) -> Value { return !c[0].IsEmpty() ? Value(c.machine.ToObject(c[0])) : c.making ? c.self : Value(c.machine.MakeObject()); });
+        Function* const object = MakeFunction([](Call& c) -> Value { return !c[0].IsEmpty() ? c.making ? Value(c.machine.ToObject(c[0])) : c[0] : c.making ? c.self : Value(c.machine.MakeObject()); });
         object->Put(u"prototype", object_prototype, Property::Hidden), object_prototype->Put(u"constructor", object, Property::Hidden), global->Put(u"Object", object, Property::Hidden);
         Function* const function = MakeFunction([](Call&) -> Value { return {}; });
         function->Put(u"prototype", function_prototype, Property::Hidden), function_prototype->Put(u"constructor", function, Property::Hidden), global->Put(u"Function", function, Property::Hidden);
@@ -392,8 +383,8 @@ namespace Native::Flash
             return cls;
         };
         Function* const text = boxed(u"String", text_prototype, [](Call& c) -> Value { return c.Count() ? c.machine.ToText(c[0]) : std::u16string(); });
-        Function* const number = boxed(u"Number", number_prototype, [](Call& c) -> Value { return c.Count() ? c.machine.ToNumber(c[0]) : 0.0; });
-        boxed(u"Boolean", bool_prototype, [](Call& c) -> Value { return c.Count() ? Value(c.machine.ToBool(c[0])) : c.making ? Value(false) : Value(); });
+        Function* const number = boxed(u"Number", number_prototype, [](Call& c) -> Value { return c.Count() ? c.machine.ToNumber(c[0]) : c.making ? kNoNumber : 0.0; });
+        boxed(u"Boolean", bool_prototype, [](Call& c) -> Value { return c.machine.ToBool(c[0]); });
 
         MakeObjects(*this, object_prototype), MakeFunctions(*this, function_prototype), MakeLists(*this, list_prototype), MakeTexts(*this, text, text_prototype), MakeMath(*this);
         for (Object* const prototype : { text_prototype, number_prototype, bool_prototype })
@@ -402,19 +393,18 @@ namespace Native::Flash
             Method(prototype, u"valueOf", [](Call& c) -> Value { return c.self.AsObject() ? c.self.object->Simple() : c.self; });
             Method(prototype, u"toString", [of_text](Call& c) -> Value {
                 const Value v = c.self.AsObject() ? c.self.object->Simple() : c.self;
-                return !of_text && v.IsNumber() && c.Count() ? NumberText(v.number, std::clamp(c.machine.ToInt(c[0]), 2, 36)) : v.kind == Value::Thing ? std::u16string() : c.machine.ToText(v);
+                return !of_text && v.IsNumber() && c.Count() ? InBase(v.number, c.machine.ToInt(c[0])) : v.kind == Value::Thing ? std::u16string() : c.machine.ToText(v);
             });
         }
-        for (const auto& [name, value] : { std::pair{ u"MAX_VALUE", std::numeric_limits<double>::max() }, { u"MIN_VALUE", std::numeric_limits<double>::denorm_min() }, { u"NaN", kNoNumber },
+        for (const auto& [name, value] : { std::pair{ u"MAX_VALUE", std::numeric_limits<double>::max() }, { u"MIN_VALUE", std::numeric_limits<double>::min() }, { u"NaN", kNoNumber },
                  { u"POSITIVE_INFINITY", std::numeric_limits<double>::infinity() }, { u"NEGATIVE_INFINITY", -std::numeric_limits<double>::infinity() } })
-            number->Put(name, value, Property::Hidden | Property::Fixed);
+            number->Put(name, value, Property::Hidden | Property::Kept | Property::Fixed);
 
         global->Put(u"NaN", kNoNumber, Property::Hidden), global->Put(u"Infinity", std::numeric_limits<double>::infinity(), Property::Hidden);
         Method(global, u"isNaN", [](Call& c) -> Value { return bool(std::isnan(c.machine.ToNumber(c[0]))); });
         Method(global, u"isFinite", [](Call& c) -> Value { return bool(std::isfinite(c.machine.ToNumber(c[0]))); });
-        Method(global, u"parseInt", [](Call& c) -> Value { return WholeAtBegin(c.machine.ToText(c[0]), c.machine.ToInt(c[1])); });
-        Method(global, u"parseFloat", [](Call& c) -> Value { return NumberAtBegin(c.machine.ToText(c[0])); });
-        Method(global, u"getTimer", [](Call& c) -> Value { return std::floor(c.machine.now ? c.machine.now() : 0.0); });
+        Method(global, u"parseInt", [](Call& c) -> Value { return c.Count() ? Value(WholeAtBegin(c.machine.ToText(c[0]), c.machine.ToInt(c[1]), c.Count() > 1)) : Value(); });
+        Method(global, u"parseFloat", [](Call& c) -> Value { return c.Count() ? Value(NumberAtBegin(c.machine.ToText(c[0]))) : Value(); });
         // What `for … in` finds, what can be deleted, what can be changed
         Method(global, u"ASSetPropFlags", [](Call& c) -> Value {
             Object* const of = c[0].AsObject();
@@ -425,9 +415,7 @@ namespace Native::Flash
             std::vector<std::u16string> names;
             if (c[1].IsEmpty())
             {
-                for (auto& [name, one] : of->own)
-                    change(one);
-                return {};
+                return of->own.Each([&](Members::Member& one) { change(one.property); }), Value();
             }
             if (const List* const list = dynamic_cast<List*>(c[1].AsObject()))
                 for (const Value& v : list->values)
