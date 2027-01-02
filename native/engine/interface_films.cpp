@@ -443,7 +443,11 @@ namespace Native
             return nullptr;
         auto& known = FilmsOf(state).movies[info];
         if (const ScriptArray& data = Field<ScriptArray>(m, *info, u"RawData"); !known && data.count)
-            known = Flash::ReadMovie({ reinterpret_cast<const uint8_t*>(data.data), size_t(data.count) });
+        {
+            const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(data.data), size_t(data.count));
+            const auto other = FilmsOf(state).change ? FilmsOf(state).change(bytes) : std::nullopt;
+            known = Flash::ReadMovie(other ? std::span<const uint8_t>(*other) : bytes);
+        }
         return known;
     }
 

@@ -306,7 +306,8 @@ namespace
         Expect(CommandForPlayer(t.m, t.state, t.player, u"Nothing\nFire") == u"Command not recognized\n" && t.now() == "Fire", "one that nobody knows does not keep the others away");
         ScriptObject &window = t.make(u"Engine.GameViewportClient"), &console = t.make(u"Engine.Console");
         t.in<ScriptObject*>(*t.state.engine, u"GameViewport") = &window, t.in<ScriptObject*>(window, u"ViewportConsole") = &console;
-        Expect(!CommandForPlayer(t.m, t.state, t.player, u"Nothing").empty() && t.now() == "OutputText Command not recognized", "which the console says"), t.in<ScriptObject*>(*t.state.engine, u"GameViewport") = nullptr;
+        Expect(!CommandForPlayer(t.m, t.state, t.player, u"Nothing").empty() && t.now() == "OutputText Command not recognized", "which the console says");
+        Expect(CommandForPlayer(t.m, t.state, t.player, u"quit") == u"Closing by request\n" && t.now() == "OutputText Closing by request" && std::exchange(t.state.quits, false), "the game ends"), t.in<ScriptObject*>(*t.state.engine, u"GameViewport") = nullptr;
         t.run(u"Button bRun");
         Expect(button(u"bRun") == 1, "a button is held"), t.run(u"Button bRun", KeyEvent::Released);
         Expect(button(u"bRun") == 0, "and let go"), t.run(u"Pulse bRun"), t.run(u"Pulse bRun", KeyEvent::Released), t.run(u"Toggle bAim");

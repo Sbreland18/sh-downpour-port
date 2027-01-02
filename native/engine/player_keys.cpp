@@ -571,8 +571,17 @@ namespace Native
             return false;
         }
 
+        constexpr const char16_t* kClosing = u"Closing by request";
+
+        void SayInConsole(ScriptMachine& m, EngineState& state, const std::u16string& what) // 8269FD88
+        {
+            ScriptObject* const window = m.Use(Field<ScriptObject*>(m, *m.Use(state.engine), u"GameViewport"));
+            if (ScriptObject* const console = window ? Field<ScriptObject*>(m, *window, u"ViewportConsole") : nullptr)
+                m.Tell(*m.Use(console), u"OutputText", what);
+        }
+
         // 8269EF78 and 8269CA38: a command that the input does not know is for one of those around the player. What the engine's developers had is left out.
-        bool PlayersCommand(ScriptMachine& m, EngineState& state, ScriptObject& controller, const std::u16string& command)
+        bool PlayersCommand(ScriptMachine& m, EngineState& state, ScriptObject& controller, const std::u16string& command, std::u16string& said)
         {
             if (Line line(command); line.Takes(u"CancelMatinee"))
                 return Steps::LeaveOutFilms(m, state, controller, ParseFloat(line.Rest())), true;
@@ -584,6 +593,8 @@ namespace Native
                 state.gamma = amount.empty() ? std::nullopt : std::optional(std::clamp(ParseFloat(amount), 0.5f, 5.0f)); // without a number as at first
                 return true;
             }
+            if (Line line(command); line.Takes(u"EXIT") || line.Takes(u"QUIT")) // 825C1A80
+                return said = kClosing, state.quits = true;
             if (Line line(command); line.Takes(u"DISCONNECT"))
             {
                 const Members last = Inside(m, *m.Use(state.engine), u"LastURL");
@@ -632,8 +643,8 @@ namespace Native
                 const std::u16string command = line.Rest();
                 if (now)
                 {
-                    if (!CallByText(m, input, command) && !OwnCommand(m, input, command) && controller && Field<ScriptObject*>(m, *controller, u"Player"))
-                        PlayersCommand(m, state, *controller, command); // it may be one for the engine's developers, or for nobody
+                    if (std::u16string answer; !CallByText(m, input, command) && !OwnCommand(m, input, command) && controller && Field<ScriptObject*>(m, *controller, u"Player"))
+                        PlayersCommand(m, state, *controller, command, answer); // it may be one for the engine's developers, or for nobody
                 }
                 else if (!lets_go)
                     OwnCommand(m, input, command);
@@ -688,21 +699,24 @@ namespace Native
         return true;
     }
 
+    void CloseGame(ScriptMachine& m, EngineState& state)
+    {
+        SayInConsole(m, state, kClosing);
+        state.quits = true;
+    }
+
     std::u16string CommandForPlayer(ScriptMachine& m, EngineState& state, ScriptObject& controller, const std::u16string& text)
     {
         std::u16string said;
         if (!Field<ScriptObject*>(m, controller, u"Player"))
             return said;
-        ScriptObject* const window = m.Use(Field<ScriptObject*>(m, *m.Use(state.engine), u"GameViewport"));
-        ScriptObject* const console = window ? Field<ScriptObject*>(m, *window, u"ViewportConsole") : nullptr;
         for (const std::u16string& one : CommandsOf(text))
-            if (Field<ScriptObject*>(m, controller, u"Player") && !PlayersCommand(m, state, controller, one)) // a command before may have ended the player
+            if (std::u16string answer; Field<ScriptObject*>(m, controller, u"Player")) // a command before may have ended the player
             {
-                const std::u16string unknown = u"Command not recognized";
-                m.Warn("a command that nobody knows");
-                said += unknown + u"\n";
-                if (console) // 8269FD88
-                    m.Tell(*m.Use(console), u"OutputText", unknown);
+                if (!PlayersCommand(m, state, controller, one, answer))
+                    m.Warn("a command that nobody knows"), answer = u"Command not recognized";
+                if (!answer.empty())
+                    said += answer + u"\n", SayInConsole(m, state, answer);
             }
         return said;
     }

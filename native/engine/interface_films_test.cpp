@@ -257,6 +257,12 @@ int main()
         InterfaceFilms& all = FilmsOf(state);
         double wall = 100;
         all.clock = [&] { return wall; };
+        {
+            all.change = [](std::span<const uint8_t> bytes) { return bytes.size() == 3 ? std::optional(TheFilm()) : std::nullopt; };
+            ScriptObject& changed = film_file({ 1, 2, 3 });
+            Expect(FilmFile(machine, state, &changed) && FilmFile(machine, state, &changed) == FilmFile(machine, state, &changed), "whoever shows the game puts another film in a film's place");
+            all.change = nullptr, all.movies.clear();
+        }
         const auto film = [&](ScriptObject& one) { return all.Of(&one); };
         const auto variable = [&](ScriptObject& one, const char16_t* way) { return PlaybackOf(machine, state, film(one)).GetVariable(way); };
 

@@ -47,6 +47,8 @@ namespace Native::Scene
         float times_as_far = 1; // that effects are, when they choose how much detail they have (Engine.PlayerController.LODDistanceFactor)
     };
 
+    // What is seen on a picture of that shape, its width for its height: more at the sides if it is wider than 16:9, more above and below if it is higher
+    void ShowMore(View& view, float shape);
     // What the first player sees now, through the camera of the game; nothing when there is no player or no camera yet
     std::optional<View> ViewOfPlayer(ScriptMachine& m, const EngineState& state);
 
@@ -69,9 +71,19 @@ namespace Native::Scene
         const Count& Counted() const { return m_count; }
         Show::FilmRenderer::Found PictureNamed(const std::u16string& path); // an Engine.Texture2D of the game, for what is drawn beside the scene
         bool DrawFilms(); // over Picture(), after Draw: the films of the interface that are open, and the picture that the others are painted on
+        // Where a place on Picture(), from 0 to 1 to the right and down, lies on a picture that films are painted on: on the thing in the scene that showed it in the last one,
+        // or over the whole screen (DrawFilms). Nothing where it isn't
+        std::optional<std::array<float, 2>> OnPainted(const ScriptObject& picture, const std::array<float, 2>& at) const;
+        // What the player doesn't want to see is left out, though the game asks for it
+        struct Wanted
+        {
+            bool depth_of_field = true, bloom = true, light_shafts = true, lens_flares = true;
+        };
+        void Want(const Wanted& wanted) { m_wanted = wanted; }
         void Ripples(WaitingRipples& waiting) { m_waiting = &waiting; } // water has none without it
 
     private:
+        Wanted m_wanted;
         struct Stream
         {
             std::unique_ptr<Rhi::Buffer> buffer;
@@ -285,6 +297,15 @@ namespace Native::Scene
             auto operator<=>(const Kind&) const = default;
         };
         std::map<Kind, std::unique_ptr<Rhi::Pipeline>> m_pipelines;
+        struct Showing // a painted picture, on a part of a mesh
+        {
+            const ScriptObject* picture;
+            const Level* level;
+            const DrawnPart* part;
+            Matrix world;
+        };
+        std::vector<Showing> m_showing; // in the last picture of the scene
+        std::vector<const ScriptObject*> m_put_painted; // by the last PutPictures
         Canvas m_canvas, m_other; // the second: while a picture that is in the scene is drawn, that of the scene, and otherwise that of the last such picture
         std::unique_ptr<Rhi::Texture> m_between, m_picture;
         std::unordered_map<const ScriptObject*, float> m_captured; // when each of those pictures was last drawn

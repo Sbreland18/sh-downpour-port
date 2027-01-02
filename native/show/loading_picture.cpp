@@ -86,9 +86,9 @@ float4 main(V i) : SV_Target
         if (!PrepareVideos())
             return false;
         // 82A0D4D0: as wide as the screen, as high as its shape wants, in the middle
-        const float width = float(m_picture->Width()), height = float(m_picture->Height()), high = width * float(picture.height) / float(picture.width);
+        const float width = float(m_picture->Width()), height = float(m_picture->Height()), wide = std::min(width, height * 16 / 9), high = wide * float(picture.height) / float(picture.width);
         m_device.SetRenderTarget(*m_picture, nullptr);
-        m_device.SetViewport(0, (height - high) * 0.5f, width, high);
+        m_device.SetViewport((width - wide) * 0.5f, (height - high) * 0.5f, wide, high);
         m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
         m_device.SetPipeline(*m_pipeline);
         for (const Rhi::ConstantBlock block : { Rhi::ConstantBlock::Vertex, Rhi::ConstantBlock::Pixel, Rhi::ConstantBlock::Shared })
@@ -134,15 +134,18 @@ float4 main(V i) : SV_Target
         constexpr float kBlack[4] = { 0, 0, 0, 1 };
         m_device.ClearTexture(*m_picture, kBlack);
         bool drawn = true;
+        // The original's pictures are for a screen of 16:9, which lies in the middle of any other
+        const int32_t wide = int32_t(std::min(width, height * 16 / 9)), high = int32_t(std::min(height, width * 9 / 16)), left = (int32_t(width) - wide) / 2, top = (int32_t(height) - high) / 2;
+        const Rhi::Rect middle{ left, top, left + wide, top + high };
         if (m_films.Video([&](const FilmVideo::Picture& picture, float power, const std::vector<Flash::Command>& words) {
                 drawn = DrawVideo(picture, power);
-                if (drawn && !words.empty() && !m_renderer.Draw(*m_picture, { 0, 0, int32_t(width), int32_t(height) }, words, VideoWords::kWidth, VideoWords::kHeight))
+                if (drawn && !words.empty() && !m_renderer.Draw(*m_picture, middle, words, VideoWords::kWidth, VideoWords::kHeight))
                     m_error = m_renderer.Error(), drawn = false;
             }))
             return drawn ? m_picture.get() : nullptr;
         std::array<float, 2> size{};
         const std::vector<Flash::Command> commands = m_films.Picture(size);
-        if (size[0] > 0 && size[1] > 0 && !m_renderer.Draw(*m_picture, { 0, 0, int32_t(width), int32_t(height) }, commands, size[0], size[1], true))
+        if (size[0] > 0 && size[1] > 0 && !m_renderer.Draw(*m_picture, middle, commands, size[0], size[1], true))
             return m_error = m_renderer.Error(), nullptr;
         return m_picture.get();
     }

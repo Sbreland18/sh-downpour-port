@@ -34,6 +34,8 @@ namespace Port::PcSettings
         Clear,    // a binding row: unbind the selected slot
     };
 
+    // Once at start: what may not be interrupted by the page (Photo Mode), and what stops the world while it is open.
+    void SetWorld(bool (*busy)(), void (*stop)(bool));
     // Any thread: open the page at the next main-thread update (TakeOpenRequest).
     void RequestOpen();
     // Main thread: true once for each request.
@@ -76,7 +78,7 @@ namespace Port::PcSettings
     };
     // GPU thread.
     View Snapshot();
-    // The renderer, once its device is made: why a graphics.ini setting cannot be used on this
-    // GPU or backend ("" if it can). Such rows are shown greyed out with the reason.
+    // The renderer, once its device is made: why a setting cannot be used on this GPU or backend
+    // ("" if it can), by its name in graphics.ini, bindings.ini or audio.ini. Such rows are shown greyed out with the reason.
     void SetCapsReason(std::function<std::string(const char* key)> reason);
 }

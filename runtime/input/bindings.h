@@ -79,3 +79,9 @@ Bindings LoadBindings(const std::string& path);
 const char* ControlName(Control control);
 std::string InputName(const Binding& binding);
 std::string BindingText(const Bindings& bindings, Control control);
+
+// The options and controls of bindings.ini set from PC Settings: one as the file writes it ("none" for a
+// control without inputs, "" if there is none of that name), and a change of one, in the file `path`
+// and in `bindings`. False if it was refused.
+std::string OptionText(const Bindings& bindings, const char* name);
+bool SetOption(Bindings& bindings, const std::string& path, const char* name, const std::string& value);

@@ -2,6 +2,7 @@
 // The mixer (sound/mixer.h) with the decoder for the game's sound files, and the way from there to the speakers through the port's own output (runtime/audio).
 
 #include "mixer.h"
+#include "port_config.h"
 
 #include <filesystem>
 #include <memory>
@@ -19,6 +20,8 @@ namespace Native
         ~SoundOutput();
         bool Works() const;
         void SetFocused(bool focused);
+        Port::SettingsOwner& Settings(); // of audio.ini
+        void Rest(bool rests); // silence, and nothing goes on
 
     private:
         struct Parts;

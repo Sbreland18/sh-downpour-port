@@ -100,6 +100,7 @@ namespace
             const auto gamma = [&](const char16_t* text) { return CommandForPlayer(machine, leaves, *player, text), leaves.gamma; };
             Expect(gamma(u"gamma 1") == 1.0f && gamma(u"Gamma 0.1") == 0.5f && gamma(u"GAMMA 9") == 5.0f && !gamma(u"gamma"), "how bright the picture is");
             CommandForPlayer(machine, leaves, *player, u"disconnect local");
+            Expect(!std::exchange(leaves.quits, false) && (CommandForPlayer(machine, leaves, *player, u"Quit"), std::exchange(leaves.quits, false)) && (CommandForPlayer(machine, leaves, *player, u"exit"), std::exchange(leaves.quits, false)), "the player leaves the game");
             Expect(text(*engine, u"TravelURL").empty() && last() == u"Town?causeevent=start", "nobody else is asked to the game any more");
             CommandForPlayer(machine, leaves, *player, u"Disconnect");
             Expect(text(*engine, u"TravelURL") == u"?closed" && byte(*engine, u"TravelType") == uint8_t(Travel::Absolute), "and the player leaves it");

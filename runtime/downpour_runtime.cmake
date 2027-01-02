@@ -63,6 +63,7 @@ add_library(${DOWNPOUR_T}Kernel STATIC
     kernel/pc_settings.cpp
     kernel/menu_pointer.cpp
     kernel/menu_mouse.cpp
+    kernel/menu_films.cpp
     kernel/kernel_xam_user.cpp
     kernel/kernel_xma.cpp
     kernel/port_config.cpp

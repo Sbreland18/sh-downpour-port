@@ -210,7 +210,7 @@
 "class FogVolumeLinearHalfspaceDensityComponent Engine.FogVolumeDensityComponent | Plane!: HalfspacePlane",
 "class FogVolumeSphericalDensityComponent Engine.FogVolumeDensityComponent | Vector!: SphereCenter real: SphereRadius one: PreviewSphereRadius",
 "class FoliageComponent Engine.PrimitiveComponent | StoredFoliageInstance!*: LitInstances real: DirectionalStaticLightingScale[3] SimpleStaticLightingScale[3] MaxDrawRadius one: InstanceStaticMesh Material Vector!: MinScale MaxScale flag: bDontUseFoliageLCI",
-"class ForceFeedbackManager Engine.Object | flag: bIsPaused one: FFWaveform WaveformInstigator whole: CurrentSample real: ElapsedTime",
+"class ForceFeedbackManager Engine.Object | flag: bIsPaused one: FFWaveform WaveformInstigator whole: CurrentSample real: ElapsedTime ScaleAllWaveformsBy",
 "class ForceFeedbackWaveform Engine.Object | flag: bIsLooping WaveformSample!*: Samples real: WaveformFalloffStartDistance MaxWaveformDistance",
 "class FractureManager Engine.Actor | whole: FSMPartPoolSize flag: bEnableAntiVibration bEnableSpawnChunkEffectForRadialDamage real: DestroyVibrationLevel DestroyMinAngVel ExplosionVelScale one*: PartPool ActorsWithDeferredPartsToSpawn whole*: FreeParts",
 "class StaticMeshComponent Engine.MeshComponent | whole: ForcedLodModel one: StaticMesh flag: bForceStaticDecals bNeverBecomeDynamic StaticMeshComponentLODInfo!*: LODData",

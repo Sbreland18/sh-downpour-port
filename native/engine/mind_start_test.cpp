@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -278,6 +279,62 @@ namespace
             Expect(ends && !key(u"XboxTypeS_Start"), "a film that ends with a key");
         }
 
+        void Shaking() // of a gamepad, and the view that something else than a stick turns
+        {
+            ScriptObject &screen = Make(u"OurGameFramework.OurGameViewportClient"), &first = Make(u"Engine.LocalPlayer"), &controller = Make(u"Engine.PlayerController"), &manager = Make(u"Engine.ForceFeedbackManager"),
+                         &wave = Make(u"Engine.ForceFeedbackWaveform"), &body = Make(u"Engine.Pawn"), &source = Make(u"Engine.Pawn");
+            In(*engine, u"GameViewport") = &screen, Put(*engine, u"GamePlayers", { &first });
+            std::map<std::u16string, float> sticks;
+            machine.Register(u"Engine.GameViewportClient.HearsStick", [&](NativeCall& call) { sticks[machine.World().Names().Text(call.Get<ScriptName>(1))] = call.Get<float>(2), call.Return(true); });
+            Of<ScriptDelegate>(screen, u"__HandleInputAxis__Delegate") = { &screen, Name(u"HearsStick") };
+            Gamepads pads;
+            std::array<Gamepad, Gamepads::kCount> now;
+            now[0].there = true;
+            const auto shakes = [&](float seconds, const std::array<float, 2>& turned = {}) { return pads.Tell(machine, state, now, seconds, 0, turned), pads.Shakes()[0]; };
+            using Motors = Gamepads::Shaking;
+            const bool nobody = shakes(0.1f) == Motors{};
+            In(first, u"ViewportClient") = &screen;
+            const bool nowhere = shakes(0.1f) == Motors{};
+            In(first, u"Actor") = &controller;
+            Expect(nobody && nowhere && shakes(0.1f) == Motors{}, "nobody whose gamepad could shake");
+            In(controller, u"ForceFeedbackManager") = &manager, In(manager, u"Outer") = &controller, Real(manager, u"ScaleAllWaveformsBy") = 1;
+            Expect(shakes(0.1f) == Motors{}, "nothing shakes");
+
+            ScriptArray& steps = Of<ScriptArray>(wave, u"Samples");
+            ResizeArray(ElementOf(machine, wave, u"Samples"), steps, 1);
+            const auto step = [&](uint8_t left, uint8_t how_left, uint8_t right, uint8_t how_right) { // for a second, from its begin
+                const Members one = InList(machine, wave, u"Samples", steps, 0);
+                one.Get<uint8_t>(u"LeftAmplitude") = left, one.Get<uint8_t>(u"LeftFunction") = how_left, one.Get<uint8_t>(u"RightAmplitude") = right, one.Get<uint8_t>(u"RightFunction") = how_right;
+                one.Get<float>(u"Duration") = 1, In(manager, u"FFWaveform") = &wave, Whole(manager, u"CurrentSample") = 0, Real(manager, u"ElapsedTime") = 0;
+            };
+            step(100, 0, 50, 1);
+            const Motors half = shakes(0.5f);
+            Yes(manager, u"bIsPaused") = true;
+            const bool rests = shakes(0.1f) == Motors{};
+            Yes(manager, u"bIsPaused") = false;
+            Expect(half == Motors{ 65500, 16375 } && rests && Real(manager, u"ElapsedTime") == 0.5f, "all of it, and more and more");
+            Expect(shakes(0.75f) == Motors{} && !In(manager, u"FFWaveform"), "it ends");
+            Yes(wave, u"bIsLooping") = true, step(100, 2, 100, 3);
+            const Motors falls = shakes(0.25f), anew = shakes(0.75f);
+            Expect(falls[0] == 49125 && falls[1] == uint16_t(std::sin(0.25 * 1.5707963) * 65500) && anew[0] == 65500, "less and less, along a wave, and from its begin again");
+            step(100, 4, 100, 5);
+            const Motors waves = shakes(0.5f);
+            step(100, 6, 100, 7);
+            const Motors others = shakes(0.5f);
+            Expect(std::abs(int(waves[0]) - 46315) <= 1 && waves[1] == 65500 && others[0] <= 65500 && others[1] == 0, "the other ways, and one that there is not");
+
+            step(100, 0, 100, 0), In(manager, u"WaveformInstigator") = &source, In(controller, u"Pawn") = &body, Real(wave, u"MaxWaveformDistance") = 200, Real(wave, u"WaveformFalloffStartDistance") = 100;
+            const auto from = [&](float x) { return Of<Vector>(source, u"Location") = { x, 0, 0 }, shakes(0.01f)[0]; };
+            const uint16_t near_it = from(50), between = from(150), far_away = from(300);
+            Real(manager, u"ScaleAllWaveformsBy") = 0;
+            Expect(near_it == 65500 && std::abs(int(between) - 38208) <= 1 && far_away == 0 && from(50) == 0, "less from afar");
+
+            sticks.clear(), shakes(0.1f, { 10.0f, 4.0f });
+            const float right = sticks[u"XboxTypeS_RightX"], up = sticks[u"XboxTypeS_RightY"];
+            shakes(0.0f, { 10.0f, 4.0f });
+            Expect(std::fabs(right - (10.0054932f / 20.5f + 0.2f)) < 1e-5f && std::fabs(up + 4.0054932f / 17.4f + 0.2f) < 1e-5f, "the view turns by so many degrees");
+        }
+
         void Assigning() // whose gamepad is it?
         {
             ScriptObject &screen = Make(u"OurGameFramework.OurGameViewportClient"), &first = Make(u"Engine.LocalPlayer"), &layer = Make(u"OurGameInput.OurInputGFxInteraction");
@@ -337,7 +394,7 @@ namespace
 int main()
 {
     int failures = 0;
-    for (void (Test::*const part)() : { &Test::Texts, &Test::Presence, &Test::Starting, &Test::Configured, &Test::Stores, &Test::Keys, &Test::Assigning, &Test::Window })
+    for (void (Test::*const part)() : { &Test::Texts, &Test::Presence, &Test::Starting, &Test::Configured, &Test::Stores, &Test::Keys, &Test::Shaking, &Test::Assigning, &Test::Window })
         try
         {
             Test t; // each begins anew

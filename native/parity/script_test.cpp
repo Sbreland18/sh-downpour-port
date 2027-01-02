@@ -29,6 +29,7 @@
 #include "player_keys.h"
 #include "player_settings.h"
 #include "loading_hints.h"
+#include "window_keys.h"
 #include "array_growth.h"
 #include "animation_keys.h"
 #include "animation_nodes.h"
@@ -1122,6 +1123,8 @@ namespace
                 RunClouds(functions, compared, untested, wrong, runs, abandoned, missing), RunTexts(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "sign-in") && mine())
                 RunSignIn(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "shakes") && mine())
+                RunShakes(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "loading-hints") && mine())
                 RunLoadingHints(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "areas") && mine())
@@ -7237,6 +7240,7 @@ namespace
 #include "clouds_parity.inl"
 #include "sign_in_parity.inl"
 #include "loading_hints_parity.inl"
+#include "shakes_parity.inl"
 #include "frame_parity.inl"
 #include "meetings_parity.inl"
 #include "marks_parity.inl"

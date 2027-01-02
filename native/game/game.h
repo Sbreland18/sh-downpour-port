@@ -28,6 +28,8 @@ namespace Native
         // `said` hears what goes on. Without `voices` the game has no sounds
         Game(const std::filesystem::path& content, std::function<void(const std::string&)> said, Voices* voices = nullptr);
 
+        static constexpr float kShape = 16.0f / 9; // of the original's picture, its width for its height
+        void SetShape(float shape); // of what is seen: the interface lies on a screen of that shape, which is never smaller than the original's. Before Start
         void Start(); // the packages that it always needs, and the engine
         bool GoToMap(const std::u16string& address, std::u16string& error); // an empty one: the first
         void Turn(float seconds);
@@ -35,6 +37,8 @@ namespace Native
         std::map<int32_t, uint64_t> earned; // achievements by the platform's number, and when, in 100 ns since 1601; kept likewise
         static constexpr const char16_t* kSettings = u"player's settings"; // among them, what the player chose; no saved game has such a name
         std::array<Gamepad, Gamepads::kCount> pads{}; // what the players hold during the next turn
+        std::array<float, 2> turned{};                // degrees to the right and up that the first one turns the view then, by something that isn't a stick
+        const auto& Shakes() const { return m_gamepads.Shakes(); } // what the motors of the gamepads are to do
 
         ScriptMachine& Machine() { return m_machine; }
         EngineState& State() { return m_state; }

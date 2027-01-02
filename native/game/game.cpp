@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -124,7 +125,7 @@ namespace Native
         m_state.store_settings = [this](ScriptObject& settings) { StoreSettings(settings); };
         m_state.load_settings = [this](ScriptObject& settings) { LoadSettings(settings); };
         m_state.tick_services = [this](float) { GivePlatformItsTurn(m_machine, m_state); };
-        m_state.turn.keys = [this](float seconds) { m_gamepads.Tell(m_machine, m_state, pads, seconds, m_now); };
+        m_state.turn.keys = [this](float seconds) { m_gamepads.Tell(m_machine, m_state, pads, seconds, m_now, std::exchange(turned, {})); };
         m_state.turn.draw = [this] { SeeWorld(m_machine, m_state); };
         m_state.show_notices = [this](ScriptObject& screen, float seconds) { TellNotices(m_machine, m_state, screen, seconds); };
         m_state.ripple = [](ScriptObject&, Water&) {}; // VERIFIED_NOOP: there is no picture here, and nothing else shows them
@@ -181,9 +182,16 @@ namespace Native
         }
     }
 
+    void Game::SetShape(float shape)
+    {
+        constexpr float kWidth = 1280, kHeight = 720; // the original's
+        FilmsOf(m_state).screen = { shape > kShape ? std::round(kHeight * shape) : kWidth, shape < kShape ? std::round(kWidth / shape) : kHeight };
+    }
+
     void Game::Start()
     {
-        FilmsOf(m_state).screen = { 1280.0f, 720.0f }; // the size of the original's picture
+        if (!FilmsOf(m_state).screen)
+            SetShape(kShape);
         std::vector<uint32_t> first;
         for (const char16_t* const name : kFirst)
             first.push_back(Add(name).value_or(~0u));

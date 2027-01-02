@@ -169,6 +169,9 @@ int main()
         key(u"RightMouseButton", KeyEvent::Again), key(u"LeftMouseButton", KeyEvent::Released);
         Expect(heard(top) == as_mouse(Flash::MouseEvent::Up), "a button is let go"), key(u"MouseScrollUp"), key(u"MouseScrollDown", KeyEvent::Released);
         Expect(heard(top) == as_mouse(Flash::MouseEvent::Wheel, -3), "the wheel only turns");
+        heard(other), PointInFilm(m, state, top, Flash::MouseEvent::Up, 12, 34);
+        const std::vector<Input> pointed = heard(top);
+        Expect(pointed == std::vector<Input>{ { .kind = Input::Mouse, .event = Flash::MouseEvent::Up, .x = 12, .y = 34 } } && heard(other).empty(), "a place in one film");
         other->shown = false, heard(other);
         const auto mouse_in = [&](const std::shared_ptr<InterfaceFilm>& one) {
             Flash::Playback& play = PlaybackOf(m, state, one);

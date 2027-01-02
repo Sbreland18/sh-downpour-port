@@ -260,6 +260,7 @@ namespace Native
     struct EngineState
     {
         ScriptObject* engine = nullptr;
+        bool quits = false; // the player leaves the game, and its window goes away
         std::optional<float> gamma; // of the screen, once the player has changed it. Client + 68
         std::vector<Level> levels; // the first is the persistent one
         // 828F67C0: the fine ripples of a surface in one frame, which only the picture shows; the water has what pushed them, and for how long

@@ -35,6 +35,7 @@ namespace Native
     // 82A45770: a command as the settings have it, or one of the names that they give to commands
     void RunCommand(ScriptMachine& m, EngineState& state, ScriptObject& input, const std::u16string& command);
     // 825421D8: commands that do not come from a key, one in each line; whether somebody knew all of them
+    void CloseGame(ScriptMachine& m, EngineState& state); // what EXIT and QUIT do in 825C0078
     std::u16string CommandForPlayer(ScriptMachine& m, EngineState& state, ScriptObject& controller, const std::u16string& text);
     // 8236C4B8: a function by a line of text, with its parameters; whether there is one that may be called so
     bool CallByText(ScriptMachine& m, ScriptObject& object, const std::u16string& line);

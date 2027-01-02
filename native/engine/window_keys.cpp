@@ -8,6 +8,7 @@
 #include "sign_in.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <iterator>
 #include <utility>
@@ -55,6 +56,19 @@ namespace Native
                 }
             };
             return CallNamed(m, owner, Field<ScriptDelegate>(m, owner, variable), fill, {}, &answer) && !answer.empty() && answer[0] != std::byte{};
+        }
+
+        ScriptObject* ShakerOf(ScriptMachine& m, EngineState& state, int32_t controller) // 82698068
+        {
+            const ScriptObject* const window = m.Use(Field<ScriptObject*>(m, *state.engine, u"GameViewport"));
+            const ScriptArray& players = Field<ScriptArray>(m, *state.engine, u"GamePlayers");
+            for (int32_t i = 0; window && i < players.count; i++)
+                if (ScriptObject& player = Needed(m.Use(At(players, i))); Field<ScriptObject*>(m, player, u"ViewportClient") == window && Field<int32_t>(m, player, u"ControllerId") == controller)
+                {
+                    ScriptObject* const mind = m.Use(Field<ScriptObject*>(m, player, u"Actor"));
+                    return mind ? m.Use(Field<ScriptObject*>(m, *mind, u"ForceFeedbackManager")) : nullptr;
+                }
+            return nullptr;
         }
 
         bool IsIn(const ScriptArray& list, ScriptName key) // 82323B70, 82A47AD0
@@ -190,7 +204,74 @@ namespace Native
             again = now + (event == KeyEvent::Pressed ? kFirstAgain : kNextAgain);
     }
 
-    void Gamepads::Tell(ScriptMachine& m, EngineState& state, const std::array<Gamepad, kCount>& pads, float seconds, double now)
+    Gamepads::Shaking ShakingOf(ScriptMachine& m, ScriptObject& manager, float seconds)
+    {
+        ScriptObject* const wave = m.Use(Field<ScriptObject*>(m, manager, u"FFWaveform"));
+        if (!wave || Field<bool>(m, manager, u"bIsPaused"))
+            return {};
+        // 825B2C30: how far it is
+        const ScriptArray& samples = Field<ScriptArray>(m, *wave, u"Samples");
+        int32_t& at = Field<int32_t>(m, manager, u"CurrentSample");
+        float& elapsed = Field<float>(m, manager, u"ElapsedTime");
+        const auto sample = [&] { return at >= 0 && at < samples.count ? InList(m, *wave, u"Samples", samples, at) : throw ScriptError("a way to shake without that step"); };
+        elapsed = seconds + elapsed;
+        if (const float lasts = sample().Get<float>(u"Duration"); !(elapsed < lasts))
+        {
+            elapsed -= lasts;
+            if (++at == samples.count)
+            {
+                if (!Field<bool>(m, *wave, u"bIsLooping"))
+                    return Field<ScriptObject*>(m, manager, u"FFWaveform") = nullptr, Gamepads::Shaking{};
+                at = 0, elapsed = 0.0f;
+            }
+        }
+
+        float much = Field<float>(m, manager, u"ScaleAllWaveformsBy");
+        ScriptObject* const source = m.Use(Field<ScriptObject*>(m, manager, u"WaveformInstigator"));
+        if (const float most = Field<float>(m, *wave, u"MaxWaveformDistance"); source && most > 0.0f)
+        {
+            if (!(much > 0.0f))
+                return {};
+            if (ScriptObject* const mind = As(m, Field<ScriptObject*>(m, manager, u"Outer"), u"Engine.PlayerController"))
+            {
+                ScriptObject* const body = m.Use(Field<ScriptObject*>(m, *mind, u"Pawn"));
+                const Vector &here = Field<Vector>(m, body ? *body : *mind, u"Location"), &there = Field<Vector>(m, *source, u"Location");
+                const float start = Field<float>(m, *wave, u"WaveformFalloffStartDistance"), full = start * start;
+                const float x = there.x - here.x, y = there.y - here.y, z = there.z - here.z;
+                if (const float far = MulAdd(x, x, MulAdd(z, z, y * y)); far > full)
+                    much = std::clamp(1.0f - (far - full) / MulAdd(most, most, -full), 0.0f, 1.0f) * much;
+            }
+        }
+        if (!(much > 0.0f))
+            return {};
+
+        // 829D8690. The three that follow a wave go by this turn's length, where the time that has passed was certainly meant
+        const Members now = sample();
+        const float part = elapsed / now.Get<float>(u"Duration"), step = seconds / now.Get<float>(u"Duration");
+        constexpr double kPi = 3.141592653589793;
+        const auto speed = [&](uint8_t strength, uint8_t way) -> uint16_t {
+            constexpr int32_t kFull = 655;
+            const auto whole = [](float amount) { return uint16_t(int64_t(amount)); };
+            const auto by = [&](float amount) { return whole(amount * float(strength) * float(kFull)); };
+            const auto wave_at = [](double turn) { return float(std::sin(double(float(turn)))); };
+            switch (way)
+            {
+            case 0: return uint16_t(strength * kFull);
+            case 1: return by(part);
+            case 2: return by(1.0f - part);
+            case 3: return by(wave_at(double(step) * (kPi / 2)));
+            case 4: return by(wave_at((double(step) + 1.0) * (kPi / 2)));
+            case 5: return by(wave_at(double(step) * kPi));
+            case 6: return whole(float(m.random.Next()) * 0x1.0002p-15f * float(strength * kFull)); // 8230EFF8
+            default: return 0;
+            }
+        };
+        const auto left = speed(now.Get<uint8_t>(u"LeftAmplitude"), now.Get<uint8_t>(u"LeftFunction")), right = speed(now.Get<uint8_t>(u"RightAmplitude"), now.Get<uint8_t>(u"RightFunction"));
+        const auto scaled = [&](uint16_t motor) { return uint16_t(int64_t(float(motor) * much)); };
+        return { scaled(left), scaled(right) };
+    }
+
+    void Gamepads::Tell(ScriptMachine& m, EngineState& state, const std::array<Gamepad, kCount>& pads, float seconds, double now, const std::array<float, 2>& turned)
     {
         struct Key
         {
@@ -220,6 +301,18 @@ namespace Native
             stick(u"XboxTypeS_LeftX", float(one.left[0]) * kStick), stick(u"XboxTypeS_LeftY", float(one.left[1]) * kStick);
             stick(u"XboxTypeS_RightX", float(one.right[0]) * kStick), stick(u"XboxTypeS_RightY", float(-int32_t(one.right[1])) * kStick);
             stick(u"XboxTypeS_LeftTriggerAxis", float(one.triggers[0]) * kTrigger), stick(u"XboxTypeS_RightTriggerAxis", float(one.triggers[1]) * kTrigger);
+            if (pad == 0)
+            {
+                // As the playable port does (patches/downpour/mouse_aim.cpp): so far out that the camera turns by that much in this time, beyond the part of a stick that does
+                // nothing, and by the one unit of an angle that is lost when it is rounded
+                const auto turn = [&](const char16_t* name, float degrees, float each_second) {
+                    if (degrees != 0 && seconds > 0)
+                        stick(name, std::copysign((std::fabs(degrees) + 360.0f / 65536) / (each_second * seconds) + 0.2f, degrees));
+                };
+                turn(u"XboxTypeS_RightX", turned[0], 205.0f), turn(u"XboxTypeS_RightY", -turned[1], 174.0f);
+            }
+            if (ScriptObject* const manager = ShakerOf(m, state, int32_t(pad)))
+                m_shakes[pad] = ShakingOf(m, *manager, seconds); // 829D8408
         }
     }
 }

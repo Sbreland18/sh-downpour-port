@@ -579,7 +579,7 @@ if(NATIVE_GPU)
     set_tests_properties(native_film_renderer_vulkan PROPERTIES SKIP_RETURN_CODE 77)
 
     # The game itself, in its window
-    add_executable(NativePlay show/play.cpp show/kept_achievements.cpp show/sound_output.cpp show/video_player.cpp show/window_input.cpp)
+    add_executable(NativePlay show/play.cpp show/kept_achievements.cpp show/film_pointer.cpp show/port_pages.cpp show/sound_output.cpp show/video_player.cpp show/window_input.cpp)
     target_link_libraries(NativePlay PRIVATE DownpourNativeShow ${NATIVE_GPU} ${NATIVE_INPUT} ${NATIVE_AUDIO} SDL3::SDL3-static)
     target_compile_definitions(NativePlay PRIVATE NATIVE_WINDOW_ICON="window_icon_downpour.inc")
     set_target_properties(NativePlay PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/runtime")
@@ -597,13 +597,17 @@ if(NATIVE_GPU)
     add_executable(NativeWindowInputTest show/window_input_test.cpp show/window_input.cpp)
     target_link_libraries(NativeWindowInputTest PRIVATE DownpourNativeShow ${NATIVE_INPUT} SDL3::SDL3-static)
     add_test(NAME native_window_input COMMAND NativeWindowInputTest)
+    add_executable(NativePortPagesTest show/port_pages_test.cpp show/film_pointer.cpp show/port_pages.cpp show/window_input.cpp)
+    target_link_libraries(NativePortPagesTest PRIVATE DownpourNativeShow ${NATIVE_GPU} ${NATIVE_INPUT} SDL3::SDL3-static)
+    add_test(NAME native_port_pages COMMAND NativePortPagesTest)
     foreach(backend IN ITEMS d3d12 vulkan)
         if(WIN32 OR backend STREQUAL "vulkan")
+            file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/play_${backend}") # the settings of the game in the test
             # From the logos past Start and New Game into the first prison, some steps along its corridor
-            add_test(NAME native_play_${backend} COMMAND NativePlay "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --hidden --validation --turns 3900 --earn 3000:1 --press 800:16 --press 1100:4096 --press 1400:4096
-                     --press 1700:4096 --press 2000:4096 --press 2300:4096 --press 2600:4096 --stick 3700:3900:0:1:0:0 --size 640x360 --colors 3000 --loud 0.02 --${backend})
-            # The video of the prison corridor over the main menu
-            add_test(NAME native_video_${backend} COMMAND NativePlay "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --hidden --validation --turns 1500 --press 800:16 --film 900:cs06 --size 640x360 --colors 5000 --loud 0.1 --${backend})
+            add_test(NAME native_play_${backend} COMMAND NativePlay "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --hidden --validation --config "${CMAKE_CURRENT_BINARY_DIR}/play_${backend}" --turns 3900 --earn 3000:1 --key 1050:67 --key 1060:78 --key 1070:41 --press 800:16 --click 1100:0.72:0.54 --press 1400:4096
+                     --press 1700:4096 --press 2000:4096 --press 2300:4096 --press 2600:4096 --stick 3700:3900:0:1:0:0 --look 3800:3830:1:0 --size 640x360 --colors 3000 --loud 0.02 --${backend})
+            # The video of the prison corridor over the main menu, on a wide screen
+            add_test(NAME native_video_${backend} COMMAND NativePlay "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --hidden --validation --turns 1500 --press 800:16 --film 900:cs06 --size 840x360 --colors 5000 --loud 0.1 --${backend})
             set_tests_properties(native_play_${backend} native_video_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
         endif()
     endforeach()

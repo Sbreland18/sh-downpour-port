@@ -16,7 +16,7 @@
 
 namespace Native
 {
-    namespace Flash { class Playback; struct Host; struct Movie; struct Value; }
+    namespace Flash { class Playback; struct Host; struct Movie; struct Value; enum class MouseEvent : uint8_t; }
 
     // One that is loaded, as the original's engine keeps it beside the player
     struct InterfaceFilm
@@ -66,6 +66,9 @@ namespace Native
         std::optional<std::array<float, 2>> screen; // its size; 1280 x 720 until there is one
         std::mt19937 random{ std::random_device()() };
         std::function<void(const std::u16string& function, std::span<const Flash::Value> values)> overhear; // what the clients of screens tell films, for tests
+        // Of whoever shows the game: another film in place of one's bytes, if it wants one, and what is said for words that the game doesn't have
+        std::function<std::optional<std::vector<uint8_t>>(std::span<const uint8_t>)> change;
+        std::function<std::optional<std::u16string>(const std::u16string& word)> own_words;
         std::function<double()> clock;              // seconds on the wall; without it, the computer's
 
         std::shared_ptr<InterfaceFilm> Of(const ScriptObject* player) const;
@@ -102,6 +105,9 @@ namespace Native
     bool KeyInFilms(ScriptMachine& m, EngineState& state, int32_t controller, ScriptName key, KeyEvent event);                  // 82987758; whether nobody else gets it
     bool KeyInInterface(ScriptMachine& m, EngineState& state, ScriptObject& interaction, int32_t controller, ScriptName key, KeyEvent event); // 82A37ED0: of OurGFxInteraction
     bool StickInFilms(ScriptMachine& m, EngineState& state, int32_t controller, ScriptName axis, float amount, bool gamepad);   // 82987BE0
+
+    // A place on a film, in what its own `place` counts in, for the mouse of whoever shows the game: the left button, or just a move
+    void PointInFilm(ScriptMachine& m, EngineState& state, const std::shared_ptr<InterfaceFilm>& film, Flash::MouseEvent event, float x, float y);
 
     // ---- What scripts and films say to each other: film_values.cpp ----
     // A GFxUI.GFxObject, or one of a class of these, for something in a film. 82990A98

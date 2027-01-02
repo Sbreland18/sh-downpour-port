@@ -268,6 +268,11 @@ namespace Native
         return KeyInFilms(m, state, controller, key, event);
     }
 
+    void PointInFilm(ScriptMachine& m, EngineState& state, const std::shared_ptr<InterfaceFilm>& film, Flash::MouseEvent event, float x, float y)
+    {
+        PlaybackOf(m, state, film).Enter({ .kind = Flash::Playback::Input::Mouse, .event = event, .x = x, .y = y });
+    }
+
     bool StickInFilms(ScriptMachine& m, EngineState& state, int32_t controller, ScriptName axis, float amount, bool gamepad)
     {
         InterfaceFilms& all = FilmsOf(state);

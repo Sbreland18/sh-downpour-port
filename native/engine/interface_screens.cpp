@@ -678,7 +678,16 @@ namespace Native
                 ScriptObject* const one = its_screen(call);
                 call.Return(one ? Inside(call.machine, *one, u"RealSize").Get<int32_t>(side) : 0);
             });
+        ours(u"Quit", [&state, its_screen](NativeCall& call) { // 82AB7228
+            ScriptObject* const one = its_screen(call);
+            ScriptObject* const all = one ? OuterOf(call.machine, *one) : nullptr;
+            if (all && As(call.machine, OuterOf(call.machine, *all), u"Engine.GameViewportClient")) // which hands the command "quit" on to the engine
+                CloseGame(call.machine, state);
+        });
         client(u"Translate", [&state](NativeCall& call) { // 82A38340, 82AB6968
+            if (const auto& own = FilmsOf(state).own_words)
+                if (const auto said = own(call.Get<std::u16string>(0)))
+                    return call.Return(*said);
             const ScriptName word = call.machine.NameFrom(call.Get<std::u16string>(0));
             call.Return(Is(call.machine, *call.self, u"SHGame.GuiClientSH") ? TextOf(call.machine, state, word) : call.machine.World().Names().Text(word));
         });

@@ -5,6 +5,7 @@
 #include "host_audio.h"
 #include "xma_codec.h"
 
+#include <algorithm>
 #include <atomic>
 #include <string>
 #include <thread>
@@ -46,7 +47,7 @@ namespace Native
     {
         Audio::HostAudio out;
         bool works = false;
-        std::atomic<bool> ends{ false };
+        std::atomic<bool> ends{ false }, rests{ false };
         std::thread fetches;
     };
 
@@ -63,7 +64,10 @@ namespace Native
             while (!p.ends)
                 if (p.out.WaitForSpace(kWaiting, 50) < kWaiting)
                 {
-                    from.Render(block.data(), Mixer::kBlock);
+                    if (p.rests)
+                        std::fill(block.begin(), block.end(), 0.0f);
+                    else
+                        from.Render(block.data(), Mixer::kBlock);
                     p.out.Submit(block.data());
                 }
         });
@@ -76,6 +80,8 @@ namespace Native
             m_parts->fetches.join();
     }
 
+    void SoundOutput::Rest(bool rests) { m_parts->rests = rests; }
+    Port::SettingsOwner& SoundOutput::Settings() { return m_parts->out; }
     bool SoundOutput::Works() const { return m_parts->works; }
     void SoundOutput::SetFocused(bool focused) { m_parts->out.SetFocused(focused); }
 }

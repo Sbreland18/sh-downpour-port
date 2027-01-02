@@ -37,10 +37,16 @@ namespace
     }
 }
 
-Native::Gamepad PadOfKeys(const Bindings& bindings, const bool* keys, int key_count, SDL_MouseButtonFlags buttons, float mouse_x, float mouse_y)
+Native::Gamepad PadOfKeys(const Bindings& bindings, const bool* keys, int key_count, SDL_MouseButtonFlags buttons, float mouse_x, float mouse_y, bool menu)
 {
+    const auto goes_back = [&](const Binding& b) { return std::ranges::any_of(bindings.list, [&](const Binding& c) { return c.control == Control::MenuBack && c.mouse == b.mouse && c.code == b.code; }); };
+    const bool alt = key_count > SDL_SCANCODE_RALT && (keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT]); // with Enter it is for the window
     const auto held = [&](Control control) {
         return std::ranges::any_of(bindings.list, [&](const Binding& b) {
+            if (!b.mouse && alt && (b.code == SDL_SCANCODE_RETURN || b.code == SDL_SCANCODE_KP_ENTER))
+                return false;
+            if (menu ? control != Control::MenuBack && goes_back(b) : control == Control::MenuBack)
+                return false;
             return b.control == control && (b.mouse ? (buttons & SDL_BUTTON_MASK(b.code)) != 0 : b.code < uint32_t(key_count) && keys[b.code]);
         });
     };
@@ -50,6 +56,8 @@ Native::Gamepad PadOfKeys(const Bindings& bindings, const bool* keys, int key_co
     for (const auto& [control, button] : kButtons)
         if (held(control))
             pad.buttons |= button;
+    if (held(Control::MenuBack))
+        pad.buttons |= Native::Gamepad::B;
     pad.triggers = { uint8_t(held(Control::LeftTrigger) ? 255 : 0), uint8_t(held(Control::RightTrigger) ? 255 : 0) };
     float x = both(Control::MoveLeft, Control::MoveRight), y = both(Control::MoveBack, Control::MoveForward);
     if (x != 0 && y != 0) // no farther out than a stick goes
@@ -71,7 +79,24 @@ Native::Gamepad Together(const Native::Gamepad& a, const Native::Gamepad& b)
     return both;
 }
 
-WindowInput::WindowInput(Bindings bindings) : m_bindings(std::move(bindings))
+void PressesThatStay::Go(const Bindings& bindings, Native::Gamepad& pad, bool plays, float seconds)
+{
+    using Native::Gamepad;
+    constexpr int kMoves = 8000, kPulled = 30; // of a stick and a trigger
+    constexpr float kStands = 0.3f;
+    const bool run = pad.buttons & Gamepad::RightShoulder, aim = pad.triggers[0] > kPulled;
+    const bool run_now = run && !std::exchange(m_run_held, run), aim_now = aim && !std::exchange(m_aim_held, aim);
+    m_run_held = run, m_aim_held = aim;
+    m_stands = std::abs(int(pad.left[0])) > kMoves || std::abs(int(pad.left[1])) > kMoves ? 0 : m_stands + seconds;
+    m_run = plays && bindings.run_toggle && m_stands <= kStands && m_run != run_now;
+    m_aim = plays && bindings.aim_toggle && m_aim != aim_now;
+    if (plays && bindings.run_toggle)
+        pad.buttons = uint16_t(m_run ? pad.buttons | Gamepad::RightShoulder : pad.buttons & ~Gamepad::RightShoulder);
+    if (plays && bindings.aim_toggle)
+        pad.triggers[0] = m_aim ? 255 : 0;
+}
+
+WindowInput::WindowInput(std::string file) : m_file(std::move(file)), m_bindings(LoadBindings(m_file))
 {
     SDL_InitSubSystem(SDL_INIT_GAMEPAD); // the keyboard is enough without it
 }
@@ -82,6 +107,9 @@ WindowInput::~WindowInput()
         SDL_CloseGamepad(pad);
     SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
 }
+
+std::string WindowInput::GetSetting(const char* name) const { return OptionText(m_bindings, name); }
+bool WindowInput::SetSetting(const char* name, const std::string& value) { return SetOption(m_bindings, m_file, name, value); }
 
 void WindowInput::Hear(const SDL_Event& event)
 {
@@ -100,6 +128,25 @@ void WindowInput::Hear(const SDL_Event& event)
     }
 }
 
+Native::Gamepad WindowInput::OfKeys(const bool* keys, int key_count, SDL_MouseButtonFlags buttons)
+{
+    std::vector<uint8_t> now(keys, keys + key_count); // no vector of bool, which has no array of them
+    const auto down = [&](const Binding& b) { return b.mouse ? (buttons & SDL_BUTTON_MASK(b.code)) != 0 : b.code < now.size() && now[b.code]; };
+    if (std::exchange(m_changed, false))
+        for (const Binding& b : m_bindings.list)
+            if (b.control == Control::MenuBack && down(b))
+                m_still.push_back(b);
+    std::erase_if(m_still, [&](const Binding& b) { return !down(b); });
+    for (const Binding& b : m_still)
+        if (b.mouse)
+            buttons &= ~SDL_BUTTON_MASK(b.code);
+        else
+            now[b.code] = false;
+    static_assert(sizeof(bool) == sizeof(uint8_t));
+    const bool points = m_menu && m_bindings.menu_mouse;
+    return PadOfKeys(m_bindings, reinterpret_cast<const bool*>(now.data()), key_count, buttons, points ? 0 : m_speed_x, points ? 0 : m_speed_y, m_menu);
+}
+
 std::array<Native::Gamepad, Native::Gamepads::kCount> WindowInput::Held(SDL_Window* window, float seconds)
 {
     std::array<Native::Gamepad, Native::Gamepads::kCount> held{};
@@ -107,10 +154,18 @@ std::array<Native::Gamepad, Native::Gamepads::kCount> WindowInput::Held(SDL_Wind
     const float x = std::exchange(m_moved_x, 0.0f), y = std::exchange(m_moved_y, 0.0f);
     if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS))
     {
-        m_speed_x = m_speed_y = 0;
+        m_speed_x = m_speed_y = 0, m_turned = {};
         return held;
     }
-    if (seconds > 0) // evened out over a few hundredths of a second, as the mouse tells its moves in jumps
+    const bool direct = m_bindings.mouse_camera && m_bindings.mouse_aim_direct;
+    if (direct && !m_menu)
+    {
+        constexpr float kDegrees = 0.066f; // for each step of the mouse
+        m_turned[0] += x * kDegrees * m_bindings.mouse_sensitivity, m_turned[1] += (m_bindings.invert_y ? y : -y) * kDegrees * m_bindings.mouse_sensitivity;
+    }
+    if (direct)
+        m_speed_x = m_speed_y = 0;
+    else if (seconds > 0) // evened out over a few hundredths of a second, as the mouse tells its moves in jumps
     {
         const float part = 1 - std::exp(-seconds / 0.02f);
         m_speed_x += (x / seconds - m_speed_x) * part, m_speed_y += (y / seconds - m_speed_y) * part;
@@ -119,6 +174,16 @@ std::array<Native::Gamepad, Native::Gamepads::kCount> WindowInput::Held(SDL_Wind
         held[i] = PadOf(m_pads[i]);
     int count = 0;
     const bool* const keys = SDL_GetKeyboardState(&count);
-    held[0] = Together(held[0], PadOfKeys(m_bindings, keys, count, SDL_GetMouseState(nullptr, nullptr), m_speed_x, m_speed_y));
+    const bool points = m_menu && m_bindings.menu_mouse;
+    held[0] = Together(held[0], OfKeys(keys, count, points ? 0 : SDL_GetMouseState(nullptr, nullptr)));
+    m_stay.Go(m_bindings, held[0], !m_menu, seconds);
     return held;
+}
+
+void WindowInput::Shake(const std::array<Native::Gamepads::Shaking, Native::Gamepads::kCount>& how, double now)
+{
+    constexpr double kLasts = 10, kAgain = 5; // seconds: one that goes on is told anew before it ends
+    for (size_t i = 0; i < std::min(m_pads.size(), how.size()); i++)
+        if (how[i] != m_shakes[i] || (how[i] != Native::Gamepads::Shaking{} && now - m_shaken[i] > kAgain))
+            SDL_RumbleGamepad(m_pads[i], how[i][0], how[i][1], Uint32(kLasts * 1000)), m_shakes[i] = how[i], m_shaken[i] = now;
 }

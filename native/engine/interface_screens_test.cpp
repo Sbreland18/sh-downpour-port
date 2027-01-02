@@ -68,7 +68,7 @@ namespace
         const int32_t actor = cls("Actor", root, "Vector: Location flag: bDeleteMe");
         cls("WorldInfo", actor, "one: Game ControllerList real: TimeSeconds RealTimeSeconds"), cls("GameInfo", actor, ""), cls("Pawn", actor, "whole: Health HealthMax");
         With(m, build, words, "PlayerController", cls("Controller", actor, "one: Pawn NextController"), "one: Player PlayerInput", { { "Kismet_ClientStopSound", "one: ASound SourceActor real: FadeOutTime", "" } });
-        cls("LocalPlayer", root, "one: Actor ViewportClient Two: Origin Size"), cls("GameEngine", root, "one: GameViewport things: GamePlayers"), cls("GameViewportClient", root, ""), cls("SoundCue", root, "");
+        cls("LocalPlayer", root, "one: Actor ViewportClient Two: Origin Size"), cls("GameEngine", root, "one: GameViewport things: GamePlayers"), cls("GameViewportClient", root, "one: ViewportConsole"), cls("SoundCue", root, "");
         cls("TextureRenderTarget2D", cls("Texture", root, ""), "whole: SizeX SizeY"), cls("MaterialInstanceConstant", root, "one: Parent");
         return m.Finish();
     }
@@ -145,7 +145,7 @@ namespace
         t.Class("GuiScreen_Inventory", screen, words("list-GuiInventoryItem: Items one: PawnAction")), t.Class("GuiScreen_InteractiveDialogue", screen, words("whole: Decision")), t.Class("GuiScreen_Frontend", screen, words("flag: bPauseBackgroundMusic"));
         t.Class("GuiScreen_Book", screen, words("flag: bLoaded"));
         const int32_t client = With(m, build, words, "GuiClientSH", m.Import("OurGameGFx", "GuiClient"), "name: CloudName one: MaterialInstance",
-                                    { { "CreateCloud", "real: Left Top Right Bottom", "" }, { "UpdateCloud", "real: Left Top Right Bottom Strength Time", "" }, { "SetCloudVisible", "flag: V", "" }, { "GetPlatform", "", "text: ReturnValue" },
+                                    { { "CreateCloud", "real: Left Top Right Bottom", "" }, { "UpdateCloud", "real: Left Top Right Bottom Strength Time", "" }, { "SetCloudVisible", "flag: V", "" }, { "GetPlatform", "", "text: ReturnValue" }, { "Quit", "", "" },
                                       { "IsKeywordDefined", "text: Word", "whole: ReturnValue" }, { "GetActionsInfo", "whole: Question", "" }, { "GetActionInfo", "text: Name", "text: ReturnValue" }, { "PlaySound", "text: Name", "" }, { "StopSound", "text: Name", "" },
                                       { "PlayLoopedSound", "text: Name", "" }, { "StopLoopedSound", "text: Name", "" }, { "SetMaterialParameter", "text: Name real: V", "" }, { "ActivateRemoteEvent", "text: Name", "" } });
         With(m, build, words, "GuiClient_Inventory", client, "",
@@ -293,6 +293,11 @@ int main()
                "what one can do there, with the keys as films know them");
         Expect(Ask<Text>(m, client, u"GetActionInfo", Text(u"Back")) == u"id=Back|text=?INT?general.back?|visible=false|" && Ask<Text>(m, client, u"GetActionInfo", Text(u"Nothing")).empty(), "one of them alone");
         Expect(Ask<Text>(m, client, u"GetPlatform") == u"Xenon" && Ask<Text>(m, client, u"Translate", Text(u"a.word")) == u"?INT?a.word?" && !Ask<int32_t, Text>(m, client, u"IsKeywordDefined", Text(u"DEMO")), "small questions");
+        FilmsOf(state).own_words = [](const Text& word) { return word == u"own.word" ? std::optional(Text(u"My word")) : std::nullopt; };
+        Expect(Ask<Text>(m, client, u"Translate", Text(u"own.word")) == u"My word" && Ask<Text>(m, client, u"Translate", Text(u"a.word")) == u"?INT?a.word?", "words of whoever shows the game");
+        FilmsOf(state).own_words = nullptr;
+        Ask<int>(m, client, u"Quit");
+        Expect(std::exchange(state.quits, false), "the player leaves the game");
         {
             SettingsFiles settings;
             settings.Make(SettingsFiles::FileFor(u"Game"), u"SHGame.SeqAct_AreKeywordsDefined").Add(u"Keywords", u"Demo");

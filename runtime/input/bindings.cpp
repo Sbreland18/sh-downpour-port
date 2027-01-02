@@ -1,10 +1,13 @@
 #include "bindings.h"
 #include "log.h"
+#include "port_config.h"
 
 #include <SDL3/SDL.h>
 
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -200,4 +203,56 @@ std::string BindingText(const Bindings& bindings, Control control)
         if (b.control == control)
             text += (text.empty() ? "" : ", ") + InputName(b);
     return text;
+}
+
+std::string OptionText(const Bindings& b, const char* name)
+{
+    char s[32] = "";
+    if (_stricmp(name, "MouseSensitivity") == 0)
+        snprintf(s, sizeof(s), "%g", double(b.mouse_sensitivity));
+    else if (_stricmp(name, "GyroSensitivity") == 0)
+        snprintf(s, sizeof(s), "%g", double(b.gyro_sensitivity));
+    else if (_stricmp(name, "InvertY") == 0)
+        return b.invert_y ? "on" : "off";
+    else if (_stricmp(name, "GyroAim") == 0)
+        return b.gyro_aim ? "on" : "off";
+    else if (_stricmp(name, "AdaptiveTriggers") == 0)
+        return b.adaptive_triggers ? "on" : "off";
+    else if (_stricmp(name, "MenuMouse") == 0)
+        return b.menu_mouse ? "on" : "off";
+    else if (_stricmp(name, "RunMode") == 0)
+        return b.run_toggle ? "toggle" : "hold";
+    else if (_stricmp(name, "AimMode") == 0)
+        return b.aim_toggle ? "toggle" : "hold";
+    else if (_stricmp(name, "MouseCamera") == 0)
+        return b.mouse_camera ? "on" : "off";
+    else if (_stricmp(name, "KeyboardSeparate") == 0)
+        return b.keyboard_separate ? "on" : "off";
+    else if (_stricmp(name, "ButtonPrompts") == 0)
+        return b.prompts == Bindings::Prompts::Auto ? "auto" : b.prompts == Bindings::Prompts::Xbox ? "xbox"
+               : b.prompts == Bindings::Prompts::PlayStation ? "playstation" : "keyboard";
+    else if (_stricmp(name, "MouseAim") == 0)
+        return b.mouse_aim_direct ? "direct" : "stick";
+    else
+        // A control's inputs, as its line lists them; "none" when unbound (never "", which
+        // means "not kept here").
+        for (size_t c = 0; c < size_t(Control::Count); c++)
+            if (_stricmp(name, ControlName(Control(c))) == 0)
+            {
+                const std::string text = BindingText(b, Control(c));
+                return text.empty() ? "none" : text;
+            }
+    return s;
+}
+
+bool SetOption(Bindings& bindings, const std::string& path, const char* name, const std::string& value)
+{
+    const std::string before = OptionText(bindings, name);
+    if (before.empty() || path.empty())
+        return false;
+    // Written to the file and the whole file read again, so the value is checked as at start-up.
+    if (!Port::WriteIniValue(path, name, _stricmp(value.c_str(), "none") == 0 ? std::string() : value))
+        return false;
+    bindings = LoadBindings(path);
+    return OptionText(bindings, name) != before || value == before;
 }

@@ -50,6 +50,13 @@ namespace Native::Scene
         Rhi::AddressMode Repeat(uint8_t way) { return way == 1 ? Rhi::AddressMode::Clamp : way == 2 ? Rhi::AddressMode::Mirror : Rhi::AddressMode::Wrap; }
     }
 
+    void ShowMore(View& view, float shape)
+    {
+        constexpr float kShape = 16.0f / 9, kHalf = std::numbers::pi_v<float> / 360;
+        if (shape > kShape)
+            view.width_angle = std::atan(std::tan(view.width_angle * kHalf) * (shape / kShape)) / kHalf;
+    }
+
     std::optional<View> ViewOfPlayer(ScriptMachine& m, const EngineState& state)
     {
         const ScriptArray* const players = state.engine ? &Field<ScriptArray>(m, *state.engine, u"GamePlayers") : nullptr;
@@ -649,10 +656,13 @@ namespace Native::Scene
     // Those of a material, where its shader looks for them
     void SceneRenderer::PutPictures(const Material::Found& pixels, const Material& material, Shared& shared)
     {
+        m_put_painted.clear();
         for (uint32_t i = 0; i < 16; i++)
             shared.flat[i] = m_white.index, shared.cube[i] = m_white_cube.index, shared.samplers[i] = m_white.sampler;
         const auto put = [&](uint32_t place, ScriptObject* picture) {
             const Loaded* const one = PictureOf(picture);
+            if (one && one->painted)
+                m_put_painted.push_back(picture);
             if (place < 16 && one)
                 (one->cube ? shared.cube : shared.flat)[place] = one->index, shared.samplers[place] = one->sampler;
         };
@@ -1064,6 +1074,9 @@ namespace Native::Scene
         Shared shared;
         shared.choices = added.shadow || added.darkens || (added.haze && !added.over_scene) || piece.finished ? 0 : kIntoSmallFloats;
         PutPictures(pixels, material, shared);
+        if (!added && m_shown.effects && piece.component && !flock && !with_bones)
+            for (const ScriptObject* const picture : m_put_painted)
+                m_showing.push_back({ picture, &level, &part, world });
         if (material.blend > Material::Masked && !added.shadow)
             LookBehind(p, shared);
         if (Rhi::Texture* const steepness = piece.sea ? m_ripples.Steepness(*piece.component) : nullptr) // 828FA0F0
@@ -1932,7 +1945,7 @@ namespace Native::Scene
         Rhi::Texture* half = nullptr;
         for (ScriptObject* const light : lights)
         {
-            if (!light || !Field<bool>(m_machine, *light, u"bEnabled") || !IsInPicture(m_machine, *light))
+            if (!m_wanted.light_shafts || !light || !Field<bool>(m_machine, *light, u"bEnabled") || !IsInPicture(m_machine, *light))
                 continue;
             const std::optional<LightShafts> shafts = ShaftsOf(m_machine, *light, view.eye, onto_screen, width, height);
             if (!shafts)
@@ -2022,6 +2035,54 @@ namespace Native::Scene
         // As high as it is wide, whatever the window's shape: the films have square stages that are squeezed into the picture, and are drawn for what then stays at the middle
         PaintOn(*m_picture, *way, { 0, (height - width) * 0.5f, width, width });
         return true;
+    }
+
+    std::optional<std::array<float, 2>> SceneRenderer::OnPainted(const ScriptObject& picture, const std::array<float, 2>& at) const
+    {
+        if (!m_picture || !(at[0] >= 0 && at[0] <= 1 && at[1] >= 0 && at[1] <= 1))
+            return {};
+        // From the eye through that place: two points of the line, one near and one farther away
+        const auto onto = [](const Matrix& a, const Color& p) {
+            Color r{};
+            for (size_t k = 0; k < 4; k++)
+                r[k] = p[0] * a.m[0][k] + p[1] * a.m[1][k] + p[2] * a.m[2][k] + p[3] * a.m[3][k];
+            return Vector{ r[0] / r[3], r[1] / r[3], r[2] / r[3] };
+        };
+        const float x = at[0] * 2 - 1, y = 1 - at[1] * 2;
+        const auto less = [](const Vector& a, const Vector& b) { return Vector{ a.x - b.x, a.y - b.y, a.z - b.z }; };
+        const auto cross = [](const Vector& a, const Vector& b) { return Vector{ a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; };
+        const auto dot = [](const Vector& a, const Vector& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+        std::optional<std::array<float, 2>> found;
+        float nearest = std::numeric_limits<float>::infinity();
+        bool in_scene = false;
+        for (const Showing& one : m_showing)
+        {
+            const DrawnLevel& data = one.level->data;
+            if (one.picture != &picture || !data.picture_sets)
+                continue;
+            in_scene = true;
+            const Matrix back = m_back * one.world.Inverse();
+            const Vector from = onto(back, { x, y, 1, 1 }), ray = less(onto(back, { x, y, 0.5f, 1 }), from);
+            for (uint32_t i = 0; i < one.part->triangles; i++)
+            {
+                const uint16_t* const corner = &data.order[one.part->first + i * 3];
+                const Vector &a = data.places[corner[0]], along = less(data.places[corner[1]], a), beside = less(data.places[corner[2]], a);
+                const Vector p = cross(ray, beside), start = less(from, a), q = cross(start, along);
+                const float size = dot(along, p);
+                if (size == 0)
+                    continue;
+                const float u = dot(start, p) / size, v = dot(ray, q) / size, far = dot(beside, q) / size;
+                if (!(u >= 0 && v >= 0 && u + v <= 1 && far >= 0 && far < nearest))
+                    continue;
+                const auto &ta = data.picture_places[corner[0] * data.picture_sets], &tb = data.picture_places[corner[1] * data.picture_sets], &tc = data.picture_places[corner[2] * data.picture_sets];
+                nearest = far;
+                found = { ta[0] + (tb[0] - ta[0]) * u + (tc[0] - ta[0]) * v, ta[1] + (tb[1] - ta[1]) * u + (tc[1] - ta[1]) * v };
+            }
+        }
+        if (in_scene)
+            return found;
+        const float width = float(m_picture->Width()), height = float(m_picture->Height()); // as DrawFilms lays it
+        return std::array{ at[0], (at[1] * height - (height - width) * 0.5f) / width };
     }
 
     // 827B9790
@@ -2181,7 +2242,11 @@ namespace Native::Scene
         Look();
         if (!Captures(view, from) || !Scene_(view, from, { true, true, true, true }))
             return false;
-        const Finish last = finish ? *finish : FinishOf(m, [this](const std::string& what) { Trouble(what); });
+        Finish last = finish ? *finish : FinishOf(m, [this](const std::string& what) { Trouble(what); });
+        if (!m_wanted.depth_of_field) // as the original does where a level has none (823D6260)
+            last.soft.near_most = last.soft.far_most = 0;
+        if (!m_wanted.bloom)
+            last.soft.bloom_scale = 0;
         if (!LayOver(last.over_scene, view))
             return false;
         const Seen seen{ m_canvas.depth.get(), m_depth_range, view.eye, m_ahead };
@@ -2278,7 +2343,7 @@ namespace Native::Scene
         ScriptMachine& m = m_machine;
         const uint32_t width = m_canvas.color->Width(), height = m_canvas.color->Height();
         m_color_is_seen = m_depth_is_seen = false;
-        m_seeing = from, m_shown = shown;
+        m_seeing = from, m_shown = shown, m_showing.clear();
         m_left = nullptr;
         const float flat = 1 - from.lens.m[2][2];
         m_depth_range = { from.lens.m[2][3], flat / -from.lens.m[3][2], -from.lens.m[3][2], flat };
@@ -2307,7 +2372,7 @@ namespace Native::Scene
             }
             if (what == What::Flare)
             {
-                if (IsSeen(c) && IsInView(c, view))
+                if (m_wanted.lens_flares && IsSeen(c) && IsInView(c, view))
                     Remember(c), flares.push_back(&c), Flare_(c, view, view_projection, clear);
                 return;
             }

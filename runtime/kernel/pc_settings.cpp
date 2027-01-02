@@ -2,9 +2,7 @@
 #include "pc_settings.h"
 
 #include "achievement_list.h"
-#include "game_pause.h"
 #include "log.h"
-#include "photo_mode.h"
 #include "port_config.h"
 
 #include <algorithm>
@@ -318,6 +316,8 @@ namespace
         return pages;
     }
 
+    bool (*g_busy)() = nullptr;     // SetWorld
+    void (*g_stop)(bool) = nullptr;
     std::mutex g_mutex; // everything below
     std::function<std::string(const char*)> g_caps_reason; // SetCapsReason
 
@@ -340,14 +340,14 @@ namespace
     // renderer, SetCapsReason), or a parent setting that is off.
     std::string Unavailable(const RowDef& row)
     {
-        if (row.store != Store::Graphics)
-            return "";
-        if (g_caps_reason)
+        if (g_caps_reason && row.key)
         {
             std::string why = g_caps_reason(row.key);
             if (!why.empty())
                 return why;
         }
+        if (row.store != Store::Graphics)
+            return "";
         const std::string k = row.key;
         const bool gi = On("RtGi"), pt = On("RtPathTracing");
         const std::string upscaler = Port::GetConfigValue("Upscaler");
@@ -518,6 +518,12 @@ namespace
 
 namespace Port::PcSettings
 {
+    void SetWorld(bool (*busy)(), void (*stop)(bool))
+    {
+        g_busy = busy;
+        g_stop = stop;
+    }
+
     void SetCapsReason(std::function<std::string(const char* key)> reason)
     {
         std::lock_guard lock(g_mutex);
@@ -536,14 +542,15 @@ namespace Port::PcSettings
 
     void Open()
     {
-        if (g_open || Port::Photo::Active() || Port::AchievementList::IsOpen())
+        if (g_open || (g_busy && g_busy()) || Port::AchievementList::IsOpen())
             return;
         std::lock_guard lock(g_mutex);
         g_row = Selectable(g_page, std::min(g_row, RowCount(g_page) - 1), 1);
         g_slot = 0;
         g_status.clear();
         g_open = true;
-        Kernel::SetClocksStopped(true);
+        if (g_stop)
+            g_stop(true);
         LOG_PATCH(INFO, "PC Settings: open (world frozen)");
     }
 
@@ -554,7 +561,8 @@ namespace Port::PcSettings
         g_capturing = false;
         g_open = false;
         Port::SetHdrCalibrating(false);
-        Kernel::SetClocksStopped(false);
+        if (g_stop)
+            g_stop(false);
         LOG_PATCH(INFO, "PC Settings: closed");
     }
 
