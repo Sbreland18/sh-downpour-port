@@ -686,7 +686,8 @@ namespace Rhi
         virtual void SetRenderTarget(Texture& target, Texture* depth = nullptr) = 0;
         // Two colour targets of the same size (pipelines with a second_format).
         virtual void SetRenderTargets(Texture& target, Texture& second, Texture* depth) = 0;
-        virtual void SetViewport(float x, float y, float width, float height) = 0;
+        // The depth of what is nearest and farthest: 1 and 0 turn the depth around
+        virtual void SetViewport(float x, float y, float width, float height, float nearest = 0.0f, float farthest = 1.0f) = 0;
         virtual void SetScissor(int32_t left, int32_t top, int32_t right, int32_t bottom) = 0;
         virtual void SetPipeline(Pipeline& pipeline) = 0;
         virtual void SetStencilRef(uint8_t ref) = 0;

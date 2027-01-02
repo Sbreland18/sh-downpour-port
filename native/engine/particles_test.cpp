@@ -4,6 +4,7 @@
 #include "bone_meshes.h"
 #include "components.h"
 #include "drawn_beams.h"
+#include "drawn_copies.h"
 #include "drawn_flares.h"
 #include "haze.h"
 #include "light_shafts.h"
@@ -116,6 +117,10 @@ namespace
                                      "RawVector: Color RawFloat: Alpha RawVector: Offset DistMap_Scale DistMap_Color RawFloat: DistMap_Alpha");
         cls("LensFlare", root, "FlarePart: SourceElement byte: SourceDPG ReflectionsDPG list-FlarePart: Reflections RawFloat: ScreenPercentageMap");
         cls("LensFlareComponent", shape, "one: Template flag: bIsActive real: OuterCone InnerCone ConeFudgeFactor Radius Linear: SourceColor list-FlareNumbers: Materials");
+
+        // Many copies of one mesh
+        words.Structure("CopyOfMesh", "Vector: Location XAxis YAxis ZAxis Scale CustomShaderParameter real: DistanceFactorSquared flag: bUseInstancedMeshAsBillboard bUseZRotationOnly");
+        cls("FoliageComponent", shape, "list-CopyOfMesh: LitInstances real: MaxDrawRadius MinTransitionRadius SwayScale Vector: MaxScale");
 
         // Fog that fills a shape
         words.Structure("Flat", "real: X Y Z W");
@@ -2447,6 +2452,70 @@ namespace
     }
 
     // Fog that fills a shape, as its shaders hear of it from an eye at 10, 20, 30
+    void Copies(Stage& s)
+    {
+        using namespace Scene;
+        ScriptObject& many = s.component(u"FoliageComponent");
+        s.real(many, u"MaxDrawRadius") = 100, s.real(many, u"MinTransitionRadius") = 50, s.at(many, u"MaxScale") = { 1, 3, 2 };
+        const auto add = [&](const Vector& at) {
+            const Members one = s.more(many, u"LitInstances");
+            one.Get<Vector>(u"Location") = at, one.Get<Vector>(u"Scale") = { 2, 3, 4 }, one.Get<Vector>(u"CustomShaderParameter") = { at.x, 0, 0 }, one.Get<float>(u"DistanceFactorSquared") = 1;
+            one.Get<Vector>(u"XAxis") = { 1, 0, 0 }, one.Get<Vector>(u"YAxis") = { 0, 2, 0 }, one.Get<Vector>(u"ZAxis") = { 0, 0, 3 };
+            return one;
+        };
+        const auto of = [&](int32_t i) { return InList(s.machine, many, u"LitInstances", s.list(many, u"LitInstances"), i); };
+        std::vector<float> asked;
+        const auto read = [&] {
+            asked.clear();
+            return ReadCopies(s.machine, many, { 3, 0, 4 }, 5, { 10, 0, 0 }, [&](const Vector& at, float radius) { return asked.push_back(radius), at.y < 90; });
+        };
+        add({ 40, 0, 0 });
+        Expect(read().empty() && asked == std::vector{ 30.0f }, "one copy alone is not drawn; a copy counts as large as the largest may be");
+        add({ 85, 0, 0 }), add({ 110, 0, 0 }), add({ 10, 95, 0 });
+        auto all = read();
+        Expect(all.size() == 2 && asked.size() == 3, "neither what is too far away nor what is not in view");
+        if (all.size() != 2)
+            return;
+        Expect(all[0].at == Vector{ 30, 0, 0 } && all[0].own.x == 40 && all[0].x == Vector{ 1, 0, 0 } && all[0].y == Vector{ 0, 2, 0 } && all[0].z == Vector{ 0, 0, 3 }, "near by, a copy is as large as it was made");
+        Expect(Same(all[1].x.x, 0.5f) && Same(all[1].y.y, 1) && Same(all[1].z.z, 1.5f), "and gets smaller towards the end");
+        of(1).Get<float>(u"DistanceFactorSquared") = 4;
+        Expect(read().empty(), "some go sooner than others");
+        of(1).Get<float>(u"DistanceFactorSquared") = 1;
+
+        // Those that turn to the eye
+        of(0).Get<bool>(u"bUseInstancedMeshAsBillboard") = of(1).Get<bool>(u"bUseInstancedMeshAsBillboard") = of(1).Get<bool>(u"bUseZRotationOnly") = true;
+        of(0).Get<Vector>(u"Location") = { 40, 0, 30 }, of(1).Get<Vector>(u"Location") = { 10, 60, 30 };
+        all = read();
+        const float slope = std::sqrt(0.5f);
+        Expect(all.size() == 2 && Near(all[0].x, Vector{ 2 * slope, 0, 2 * slope }) && Near(all[0].y, Vector{ 0, 3, 0 }) && Near(all[0].z, Vector{ -4 * slope, 0, 4 * slope }), "one turns to the eye");
+        Expect(all.size() == 2 && Near(all[1].x, Vector{ 0, 2, 0 }) && Near(all[1].y, Vector{ -3, 0, 0 }) && Near(all[1].z, Vector{ 0, 0, 4 }), "one stays upright");
+
+        // Their corners
+        DrawnLevel mesh;
+        mesh.corners = 30000, mesh.places.resize(30000), mesh.along.resize(30000), mesh.away.resize(30000), mesh.picture_sets = 2, mesh.picture_places.resize(60000);
+        mesh.places[1] = { 1, 2, 3 }, mesh.along[1] = { 1, 2, 3, 4 }, mesh.away[1] = { 5, 6, 7, 8 }, mesh.picture_places[2] = { 0.25f, 0.5f }, mesh.picture_places[3] = { 0.75f, 1 }, mesh.order = { 0, 1, 2 };
+        all.push_back(all[0]);
+        const DrawnCopies first = CornersOfCopies(mesh, all, 0), rest = CornersOfCopies(mesh, all, first.next);
+        Expect(first.next == 2 && first.corners.size() == 60000 && first.order == std::vector<uint16_t>{ 0, 1, 2, 30000, 30001, 30002 }, "as many at once as 16 bits can count");
+        Expect(rest.next == 3 && rest.corners.size() == 30000 && rest.order == mesh.order, "then the others");
+        const CopyCorner& corner = first.corners[30001];
+        Expect(corner.place == Vector{ 1, 2, 3 } && corner.along == Color{ 1, 2, 3, 4 } && corner.away == Color{ 5, 6, 7, 8 } && corner.at == all[1].at && corner.z == all[1].z, "a corner knows its copy");
+        Expect(corner.on_picture[0][1] == 0.5f && corner.on_picture[1][0] == 0.75f && corner.on_picture[3][0] == 0.75f, "and its places on pictures, the last one for all that are missing");
+        Expect(CornersOfCopies({}, all, 0).next == 3, "a mesh without corners is done at once");
+
+        s.real(many, u"SwayScale") = 1;
+        bool refused = false;
+        try
+        {
+            read();
+        }
+        catch (const NotWritten&)
+        {
+            refused = true;
+        }
+        Expect(refused, "no level has any that sway");
+    }
+
     void Hazes(Stage& s)
     {
         using namespace Scene;
@@ -3124,7 +3193,7 @@ int main()
             return 1;
         }
     }
-    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "flares", Flares }, { "hazes", Hazes }, { "mirrors", Mirrors }, { "shafts", Shafts }, { "beams", Beams }, { "trails", Trails }, { "strips", AsStrips } })
+    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "flares", Flares }, { "copies", Copies }, { "hazes", Hazes }, { "mirrors", Mirrors }, { "shafts", Shafts }, { "beams", Beams }, { "trails", Trails }, { "strips", AsStrips } })
     {
         std::printf("-- %s\n", name);
         try

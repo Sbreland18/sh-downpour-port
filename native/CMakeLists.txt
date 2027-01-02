@@ -71,7 +71,7 @@ add_library(DownpourNative STATIC
     package/pictures.cpp package/shader_code.cpp package/shader_files.cpp package/shader_parameters.cpp
     package/settings_files.cpp package/sound_files.cpp
     sound/mixer.cpp sound/sound_effects.cpp sound/sound_record.cpp
-    scene/drawn_beams.cpp scene/drawn_flares.cpp scene/haze.cpp scene/mirrors.cpp scene/drawn_ground.cpp scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/drawn_particles.cpp scene/drawn_water.cpp scene/falling_light.cpp scene/light_shafts.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/ripple_steps.cpp scene/thrown_shadow.cpp
+    scene/drawn_beams.cpp scene/drawn_copies.cpp scene/drawn_flares.cpp scene/haze.cpp scene/mirrors.cpp scene/drawn_ground.cpp scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/drawn_particles.cpp scene/drawn_water.cpp scene/falling_light.cpp scene/light_shafts.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/ripple_steps.cpp scene/thrown_shadow.cpp
     script/definitions.cpp
     script/machine.cpp
     script/object_functions.cpp
@@ -561,7 +561,10 @@ if(NATIVE_GPU)
             # A pond with leaves on it that something falls into, so that it has still strips and waves
             add_test(NAME native_scene_water_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map 01_din_bus --turns 40 --splash 15,60
                      --from 5667,4300,1500,-12000,16384,80 --tones 0.2,1.6,0 --parts 417 --colors 50000 --${backend})
-            set_tests_properties(native_scene_${backend} native_scene_lightning_${backend} native_scene_ground_${backend} native_scene_water_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+            # Rain: its curtains, the splashes, and the picture from above of what keeps it off. The drops on the lens are not written yet
+            add_test(NAME native_scene_rain_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map SHMenu --turns 300 --step 30:SeqAct_ToggleWeatherSystem_3
+                     --known OurEngine.WetLensPostProcessEffect --known "drops on the lens" --parts 197 --colors 12000 --${backend})
+            set_tests_properties(native_scene_${backend} native_scene_lightning_${backend} native_scene_ground_${backend} native_scene_water_${backend} native_scene_rain_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
         endif()
     endforeach()
     add_test(NAME native_film_renderer_vulkan COMMAND NativeFilmRendererTest vulkan)

@@ -15,7 +15,7 @@ namespace Native::Scene
             desc.elements = { { 0, Rhi::Format::R32G32B32A32_FLOAT, 0, 0 } };
             desc.color_format = color, desc.depth_format = depth, desc.write_mask = 0;
             desc.cull = Rhi::CullMode::Back;
-            desc.depth_test = true, desc.depth_func = Rhi::CompareFunc::LessEqual;
+            desc.depth_test = true, desc.depth_func = Rhi::CompareFunc::GreaterEqual;
             m_pipeline = m_device.CreatePipeline(desc);
             if (!m_pipeline)
                 return error = "a pipeline to count pixels could not be made", false;

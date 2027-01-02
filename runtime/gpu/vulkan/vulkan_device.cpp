@@ -1674,7 +1674,10 @@ namespace
             m_rt2 = s.attachment != VK_NULL_HANDLE && s.desc.render_target ? &s : nullptr;
         }
 
-        void SetViewport(float x, float y, float width, float height) override { m_viewport = {x, y, width, height}; }
+        void SetViewport(float x, float y, float width, float height, float nearest, float farthest) override
+        {
+            m_viewport = {x, y, width, height, nearest, farthest};
+        }
 
         void SetScissor(int32_t left, int32_t top, int32_t right, int32_t bottom) override { m_scissor = {left, top, right, bottom}; }
 
@@ -5280,7 +5283,7 @@ namespace
                 m_bound_pipeline = m_pipeline->pipeline;
             }
             // D3D's viewport, flipped: y up in clip space is up in the image, as on D3D12.
-            const VkViewport viewport{m_viewport[0], m_viewport[1] + m_viewport[3], m_viewport[2], -m_viewport[3], 0.0f, 1.0f};
+            const VkViewport viewport{m_viewport[0], m_viewport[1] + m_viewport[3], m_viewport[2], -m_viewport[3], m_viewport[4], m_viewport[5]};
             vkCmdSetViewport(cb, 0, 1, &viewport);
             const int32_t left = std::max(0, m_scissor.left), top = std::max(0, m_scissor.top);
             const int32_t right = std::min(m_scissor.right, int32_t(m_render_area.width));
@@ -5695,7 +5698,7 @@ namespace
         VulkanTexture *m_rt = nullptr, *m_rt2 = nullptr, *m_depth = nullptr;
         VulkanPipeline* m_pipeline = nullptr;
         VkPipeline m_bound_pipeline = VK_NULL_HANDLE;
-        std::array<float, 4> m_viewport = {};
+        std::array<float, 6> m_viewport = {}; // x, y, width, height, depth of what is nearest and farthest
         Rhi::Rect m_scissor;
         uint8_t m_stencil_ref = 0;
         Block m_blocks[kBlockSlots];

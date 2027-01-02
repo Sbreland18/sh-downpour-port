@@ -55,7 +55,7 @@ namespace
 namespace XenosShader
 {
     bool Translate(const uint32_t* microcode, uint32_t dwords, bool pixel, uint32_t interpolator_count,
-                   uint32_t sv_pos_register, Translation& out, std::string& error)
+                   uint32_t sv_pos_register, Translation& out, std::string& error, bool corners_apart)
     {
         out = {};
         std::vector<uint8_t> container;
@@ -78,7 +78,7 @@ namespace XenosShader
         recompiler.pixelShaderConstantCount = 256;
         // A shader that computes its fetch indices reads the vertex data itself; one without
         // fetches can only work from the index (generated geometry, tessellated patches).
-        out.pulls_vertices = recompiler.pullsVertices = !pixel && microcodeComputesFetchIndex(microcode, dwords);
+        out.pulls_vertices = recompiler.pullsVertices = !pixel && !corners_apart && microcodeComputesFetchIndex(microcode, dwords);
         out.reads_index = recompiler.readsVertexIndex = !pixel && (out.pulls_vertices || out.vertex_fetches.empty());
         // Vertex shaders have no derivatives: they sample level 0 (XENOS_VERTEX_STAGE).
         const std::string common = pixel ? std::string(kXenosShaderCommon) : "#define XENOS_VERTEX_STAGE\n" + std::string(kXenosShaderCommon);

@@ -27,6 +27,8 @@ namespace XenosShader
 
     // interpolator_count: pixel shaders only (registers r0..r[n-1] receive TEXCOORD0..n-1).
     // sv_pos_register: pixel shader register that receives the pixel position, 0xFF for none.
+    // corners_apart: vertex shaders that compute their fetch indices read inputs all the same, because
+    // the caller has written out for each vertex what the shader would have fetched.
     bool Translate(const uint32_t* microcode, uint32_t dwords, bool pixel, uint32_t interpolator_count,
-                   uint32_t sv_pos_register, Translation& out, std::string& error);
+                   uint32_t sv_pos_register, Translation& out, std::string& error, bool corners_apart = false);
 }

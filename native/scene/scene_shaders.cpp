@@ -77,7 +77,7 @@ namespace Native::Scene
                 for (const ShaderCode::Passed& one : code.passed)
                     values = std::max(values, one.place + 1u);
             }
-            return XenosShader::Translate(code.instructions.data(), uint32_t(code.instructions.size()), code.for_pixels, values, code.position_register, out, pair.error);
+            return XenosShader::Translate(code.instructions.data(), uint32_t(code.instructions.size()), code.for_pixels, values, code.position_register, out, pair.error, true);
         };
         auto& [pixel_bytes, pictures] = m_pixels[pixels];
         if (pixel_bytes.empty())
@@ -91,8 +91,6 @@ namespace Native::Scene
         XenosShader::Translation made;
         if (!translate(pair.corner_code, made))
             return pair.error = "corners: " + pair.error, pair;
-        if (made.pulls_vertices)
-            return pair.error = "corners that a shader fetches by numbers of its own", pair;
         pair.by_number = made.reads_index;
         const std::string code = Joined(made.hlsl, pair.corner_code.passed, pair.pixel_code.passed);
         std::vector<uint8_t>& corner_bytes = m_corners[code];
